@@ -5,7 +5,22 @@ import { autoWidths, columnOffsets, moveFocus, selectionTsv, visibleRange, ROW_H
 import { addInsert, editCount, emptyEdits, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete } from "../utils/dbEdits";
 import { filterHistory, loadHistory, pushHistory, saveHistory } from "../utils/dbHistory";
 import { completionSchema, formatterLanguage, quoteIdent, quoteString } from "../utils/dbDialect";
-import { combineFilters, filterSql } from "../utils/dbFilter";
+import {
+  invalidRules,
+  mongoSuggestion,
+  newFilterRule,
+  pickedValues,
+  ruleSql,
+  rulesMongo,
+  rulesSql,
+  sortMongo,
+  sortOrder,
+  toggleSort,
+  valuesLabel,
+  type FilterRule,
+} from "../utils/dbFilter";
+import { cellKind, commonKind, extJsonKind } from "../utils/dbCell";
+import { jsonTokens } from "../utils/jsonTokens";
 import { formatReply, keyTree, quoteArg, ttlText } from "../utils/redisKeys";
 import { isTerminalSession } from "../types/domain";
 import type { DbColumn } from "../types/db";
@@ -147,14 +162,90 @@ describe("dialects and filters", () => {
     expect(ns.users.children).toEqual([{ label: "id", type: "property" }, { label: "name", type: "property" }]);
   });
 
-  it("turns column filters into SQL", () => {
-    expect(filterSql("mysql", { column: "age", op: ">", value: "30" }, true)).toBe("`age` > 30");
-    expect(filterSql("mysql", { column: "name", op: "=", value: "1 or 1=1" }, false)).toBe("`name` = '1 or 1=1'");
-    expect(filterSql("postgres", { column: "name", op: "contains", value: "50%_" })).toBe(`CAST("name" AS TEXT) ILIKE '%50\\%\\_%' ESCAPE '\\'`);
-    expect(filterSql("sqlserver", { column: "x", op: "isNull", value: "" })).toBe("[x] IS NULL");
-    expect(filterSql("sqlite", { column: "id", op: "in", value: "1, 2,x" }, true)).toBe(`"id" IN (1, 2, 'x')`);
-    expect(filterSql("sqlite", { column: "id", op: ">", value: "" })).toBeNull();
-    expect(combineFilters("sqlite", [{ column: "id", op: ">", value: "1" }], "a = 1 or b = 2", new Set(["id"]))).toBe(`"id" > 1 AND (a = 1 or b = 2)`);
+});
+
+const rule = (column: string, op: FilterRule["op"], values: string[], type: FilterRule["type"] = "text", join: FilterRule["join"] = "and"): FilterRule => ({
+  ...newFilterRule(column, type),
+  op,
+  values,
+  join,
+});
+
+describe("visual filter and sort", () => {
+  it("turns rules into SQL", () => {
+    expect(ruleSql("mysql", rule("age", ">", ["30"], "number"))).toBe("`age` > 30");
+    expect(ruleSql("mysql", rule("name", "=", ["1 or 1=1"]))).toBe("`name` = '1 or 1=1'");
+    expect(ruleSql("postgres", rule("name", "contains", ["50%_"]))).toBe(String.raw`CAST("name" AS TEXT) ILIKE '%50\%\_%' ESCAPE '\'`);
+    expect(ruleSql("sqlserver", rule("x", "isNull", []))).toBe("[x] IS NULL");
+    expect(ruleSql("sqlite", rule("id", "in", ["1", "2"], "number"))).toBe(`"id" IN (1, 2)`);
+    expect(ruleSql("sqlite", rule("id", "in", ["1", "x"], "number"))).toBeNull();
+    expect(ruleSql("sqlite", rule("id", ">", [""], "number"))).toBeNull();
+    expect(ruleSql("postgres", rule("t", "between", ["a", "b"]))).toBe(`("t" BETWEEN 'a' AND 'b')`);
+    expect(ruleSql("postgres", rule("ok", "=", ["yes"], "bool"))).toBe(`"ok" = TRUE`);
+    expect(ruleSql("mysql", rule("at", ">", ["NOW()"], "raw"))).toBe("`at` > NOW()");
+    expect(ruleSql("mysql", rule("s", "=", [""]))).toBe("`s` = ''");
+    const rules = [rule("a", "=", ["1"], "number"), rule("b", "=", ["2"], "number", "or"), { ...rule("c", "=", ["3"]), enabled: false }];
+    expect(rulesSql("sqlite", rules)).toBe(`"a" = 1 OR "b" = 2`);
+    expect(rulesSql("sqlite", rules, "x > 1")).toBe(`("a" = 1 OR "b" = 2) AND (x > 1)`);
+    expect(rulesSql("sqlite", [], "x > 1")).toBe("x > 1");
+    expect(invalidRules("sqlite", [rule("id", "=", ["abc"], "number")])).toHaveLength(1);
+    expect(valuesLabel(rule("c", "in", ["a", "b", "c", "d"]))).toBe("a, b +2");
+  });
+
+  it("sorts by header clicks and the editor", () => {
+    let s = toggleSort([], "a", false);
+    expect(sortOrder(s)).toEqual([["a", false]]);
+    s = toggleSort(s, "a", false);
+    expect(sortOrder(s)).toEqual([["a", true]]);
+    s = toggleSort(s, "b", true);
+    expect(sortOrder(s)).toEqual([["a", true], ["b", false]]);
+    expect(sortOrder(toggleSort(s, "a", false))).toEqual([]);
+    expect(sortMongo(s)).toEqual({ a: -1, b: 1 });
+  });
+
+  it("turns rules into MongoDB filters", () => {
+    expect(rulesMongo([rule("_id", "=", ["65A1b2c3d4e5f60718293a4b"], "objectId")])).toEqual({ _id: { $oid: "65a1b2c3d4e5f60718293a4b" } });
+    expect(rulesMongo([rule("n", ">=", ["9007199254740993"], "number")])).toEqual({ n: { $gte: { $numberLong: "9007199254740993" } } });
+    expect(rulesMongo([rule("s", "contains", ["a.b"]), rule("t", "notNull", [])])).toEqual({ $and: [{ s: { $regex: String.raw`a\.b`, $options: "i" } }, { t: { $ne: null } }] });
+    expect(rulesMongo([rule("a", "=", ["1"], "number"), rule("b", "in", ["x", "y"], "text", "or"), rule("c", "=", ["true"], "bool")])).toEqual({
+      $or: [{ a: 1 }, { $and: [{ b: { $in: ["x", "y"] } }, { c: true }] }],
+    });
+    expect(rulesMongo([rule("_id", "=", ["nope"], "objectId")])).toEqual({});
+    expect(rulesMongo([])).toEqual({});
+  });
+
+  it("offers found values with the type that writes them back", () => {
+    expect(mongoSuggestion({ $oid: "65a1b2c3d4e5f60718293a4b" })).toEqual({ label: "65a1b2c3d4e5f60718293a4b", value: "65a1b2c3d4e5f60718293a4b", type: "objectId" });
+    expect(mongoSuggestion(3)?.type).toBe("number");
+    expect(mongoSuggestion(null)).toBeNull();
+    const date = mongoSuggestion({ $date: "2026-01-01T00:00:00Z" })!;
+    expect(date).toMatchObject({ label: "2026-01-01T00:00:00Z", type: "raw" });
+    expect(pickedValues([mongoSuggestion("a")!, mongoSuggestion(2)!])).toEqual({ type: "raw", values: ['"a"', "2"] });
+    expect(pickedValues([mongoSuggestion("a")!, mongoSuggestion("b")!])).toEqual({ type: "text", values: ["a", "b"] });
+  });
+});
+
+describe("colours by data type", () => {
+  it("knows the kind of values", () => {
+    expect(extJsonKind({ $oid: "x" })).toBe("objectid");
+    expect(extJsonKind({ $date: "x" })).toBe("time");
+    expect(extJsonKind({ $numberLong: "1" })).toBe("number");
+    expect(extJsonKind({ a: 1 })).toBe("json");
+    expect(commonKind(["number", "other", "number"])).toBe("number");
+    expect(commonKind(["number", "text"])).toBe("other");
+    expect(cellKind("other", 3)).toBe("number");
+    expect(cellKind("other", { $bin: "00", len: 1 })).toBe("binary");
+    expect(cellKind("time", "2026")).toBe("time");
+  });
+
+  it("colours JSON", () => {
+    const kinds = jsonTokens(JSON.stringify({ _id: { $oid: "abc" }, n: 1.5, ok: true, z: null, s: "x:1", at: { $date: "2026" } }, null, 2))
+      .filter((t) => t.kind !== "punct")
+      .map((t) => `${t.kind}:${t.text}`);
+    expect(kinds).toEqual([
+      'key:"_id"', 'key:"$oid"', 'objectid:"abc"', 'key:"n"', "number:1.5", 'key:"ok"', "bool:true", 'key:"z"', "null:null",
+      'key:"s"', 'string:"x:1"', 'key:"at"', 'key:"$date"', 'date:"2026"',
+    ]);
   });
 });
 

@@ -114,6 +114,29 @@ pub fn count(engine: Engine, table: &TableRef, filter: &str) -> String {
     format!("SELECT COUNT(*) FROM {}{}", qualified(engine, table), filter_clause(filter))
 }
 
+/// Values of a column for the filter editor: distinct, not NULL, those whose text contains
+/// `search` (case-insensitive where the engine allows), sorted, at most `limit`.
+pub fn distinct(engine: Engine, table: &TableRef, column: &str, search: &str, limit: u64) -> String {
+    let col = ident(engine, column);
+    let mut conds = vec![format!("{col} IS NOT NULL")];
+    let s = search.trim();
+    if !s.is_empty() {
+        let pattern = format!("%{}%", s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let (text, like) = match engine {
+            Engine::Postgres => (format!("CAST({col} AS TEXT)"), "ILIKE"),
+            Engine::Mysql => (format!("CAST({col} AS CHAR)"), "LIKE"),
+            Engine::Sqlserver => (format!("CAST({col} AS NVARCHAR(4000))"), "LIKE"),
+            Engine::Clickhouse => (format!("toString({col})"), "ILIKE"),
+            _ => (format!("CAST({col} AS TEXT)"), "LIKE"),
+        };
+        conds.push(format!("{text} {like} {} ESCAPE {}", string(engine, &pattern), string(engine, "\\")));
+    }
+    let limit = limit.clamp(1, 1000);
+    let top = if engine == Engine::Sqlserver { format!("TOP {limit} ") } else { String::new() };
+    let tail = if engine == Engine::Sqlserver { String::new() } else { format!(" LIMIT {limit}") };
+    format!("SELECT DISTINCT {top}{col} FROM {} WHERE {} ORDER BY {col}{tail}", qualified(engine, table), conds.join(" AND "))
+}
+
 /// The statement placeholder for parameter `i` (from 1) of a column of type `db_type`.
 pub fn placeholder(engine: Engine, i: usize, db_type: &str) -> String {
     match engine {
@@ -440,5 +463,12 @@ mod tests {
         assert!(browse(Engine::Sqlserver, &req(vec![]), &[]).contains("ORDER BY (SELECT NULL) OFFSET"));
         assert_eq!(placeholder(Engine::Postgres, 2, "integer"), "$2::text::integer");
         assert_eq!(placeholder(Engine::Mysql, 2, "int"), "?");
+        assert_eq!(
+            distinct(Engine::Postgres, &t("d", "s", "t"), "name", "50%", 20),
+            r#"SELECT DISTINCT "name" FROM "s"."t" WHERE "name" IS NOT NULL AND CAST("name" AS TEXT) ILIKE '%50\%%' ESCAPE '\' ORDER BY "name" LIMIT 20"#
+        );
+        assert!(distinct(Engine::Sqlserver, &t("d", "", "t"), "x", "", 5).starts_with("SELECT DISTINCT TOP 5 [x] FROM"));
+        // MySQL string literals escape backslashes themselves.
+        assert!(distinct(Engine::Mysql, &t("d", "", "t"), "x", "a_b", 5).contains(r"LIKE '%a\\_b%' ESCAPE '\\'"));
     }
 }

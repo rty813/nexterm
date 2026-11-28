@@ -1,11 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Download, Filter, Hash, Plus, RefreshCw, Save, Undo2, Upload, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Filter, Hash, ListFilter, Plus, RefreshCw, Save, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
 import type { Cell, DbInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
 import { addInsert, editCount, emptyEdits, removeInsert, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
-import { combineFilters, type ColumnFilter, type FilterOp } from "../utils/dbFilter";
+import {
+  activeRules,
+  defaultValueType,
+  invalidRules,
+  newFilterRule,
+  rulesSql,
+  sortOrder,
+  sqlSuggestion,
+  toggleSort,
+  type FilterOp,
+  type FilterRule,
+  type SortRule,
+  type Suggestion,
+  type ValueType,
+} from "../utils/dbFilter";
+import { DbFilterPanel } from "./DbFilterPanel";
 import { quoteAlways } from "../utils/dbDialect";
 import { DbResultGrid } from "./DbResultGrid";
 import { DbCellViewer, DbExportDialog, DbImportDialog, DbSqlPreviewDialog } from "./DbDialogs";
@@ -38,10 +53,13 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   const [error, setError] = useState("");
   const [offset, setOffset] = useState(0);
   const [limit, setLimit] = useState(200);
-  const [order, setOrder] = useState<[string, boolean][]>([]);
   const [whereText, setWhereText] = useState("");
   const [where, setWhere] = useState("");
-  const [filters, setFilters] = useState<ColumnFilter[]>([]);
+  // The filter & sort editor: drafts, and what the page is loaded with.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [rules, setRules] = useState<FilterRule[]>([]);
+  const [sorts, setSorts] = useState<SortRule[]>([]);
+  const [applied, setApplied] = useState<{ rules: FilterRule[]; sorts: SortRule[] }>({ rules: [], sorts: [] });
   const [count, setCount] = useState<number | null>(null);
   const [edits, setEdits] = useState<PendingEdits>(emptyEdits);
   const [preview, setPreview] = useState<{ statements: string[]; busy: boolean; error?: string } | null>(null);
@@ -67,8 +85,12 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   }, [paneId, table]);
 
   const editable = Boolean(meta && info.editable && meta.rowKey.length && !meta.readOnlyReason);
-  const numericCols = useMemo(() => new Set(page?.columns.filter((c) => c.kind === "number").map((c) => c.name) ?? []), [page]);
-  const filterSql = useMemo(() => combineFilters(engine, filters, where, numericCols), [engine, filters, where, numericCols]);
+  const filterSql = useMemo(() => rulesSql(engine, applied.rules, where), [engine, applied.rules, where]);
+  const order = useMemo(() => sortOrder(applied.sorts), [applied.sorts]);
+  const applyPanel = (next = { rules, sorts }) => {
+    setApplied({ rules: next.rules, sorts: next.sorts });
+    setOffset(0);
+  };
 
   const load = useCallback(async () => {
     if (!meta) return;
@@ -147,23 +169,30 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     }
   };
 
+  /** A header click sorts at once (and shows in the editor). */
   const sortBy = (name: string, add: boolean) => {
     if (name === ROWID) return;
-    setOrder((cur) => {
-      const i = cur.findIndex(([n]) => n === name);
-      const next: [string, boolean] = i >= 0 ? (cur[i][1] ? [name, false] : [name, true]) : [name, false];
-      // Third click on the only sort column removes it.
-      if (i >= 0 && cur[i][1] && !add) return cur.filter((_, j) => j !== i);
-      if (add) return i >= 0 ? cur.map((x, j) => (j === i ? next : x)) : [...cur, next];
-      return [next];
-    });
-    setOffset(0);
+    const next = toggleSort(applied.sorts, name, add);
+    setSorts(next);
+    applyPanel({ rules: applied.rules, sorts: next });
   };
 
+  /** "Filter by this value" from a cell: added to the editor and applied. */
   const addFilter = (column: string, op: FilterOp, value: string) => {
-    setFilters((f) => [...f, { column, op, value }]);
-    setOffset(0);
+    const kind = columns.find((c) => c.name === column)?.kind;
+    const rule: FilterRule = { ...newFilterRule(column, defaultValueType(kind, column, false)), op, values: value === "" ? [] : [value] };
+    const next = [...applied.rules, rule];
+    setRules(next);
+    applyPanel({ rules: next, sorts: applied.sorts });
   };
+
+  const suggest = useCallback(
+    async (column: string, search: string, type: ValueType): Promise<Suggestion[]> => {
+      const cells = await db.distinct(paneId, table, column, search);
+      return cells.map((c) => sqlSuggestion(c, type)).filter((x): x is Suggestion => x !== null);
+    },
+    [paneId, table]
+  );
 
   const cellMenu = (r: number, c: number, rows: number[]): MenuItem[] => {
     const col = columns[c];
@@ -209,6 +238,15 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
         </div>
         {view === "data" && (
           <>
+            <button
+              type="button"
+              className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`}
+              onClick={() => setPanelOpen((v) => !v)}
+              title={t("db.filter.toggleTip")}
+            >
+              <ListFilter size={13} /> {t("db.filter.toggle")}
+              {activeRules(applied.rules).length + order.length > 0 && <em className="db-fp-count">{activeRules(applied.rules).length + order.length}</em>}
+            </button>
             <div className="db-where">
               <Filter size={12} />
               <span className="db-where-kw">WHERE</span>
@@ -261,20 +299,25 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
         )}
       </div>
 
-      {view === "data" && filters.length > 0 && (
-        <div className="db-filters">
-          {filters.map((f, i) => (
-            <span key={i} className="db-chip">
-              {f.column} {f.op === "isNull" ? "IS NULL" : f.op === "notNull" ? "IS NOT NULL" : `${f.op} ${f.value}`}
-              <button type="button" onClick={() => setFilters((x) => x.filter((_, j) => j !== i))}>
-                <X size={11} />
-              </button>
-            </span>
-          ))}
-          <button type="button" className="btn-ghost btn-xs" onClick={() => setFilters([])}>
-            {t("db.filter.clear")}
-          </button>
-        </div>
+      {view === "data" && panelOpen && (
+        <DbFilterPanel
+          columns={(columns.length ? columns : meta.columns.map((c) => ({ name: c.name, kind: undefined }))).filter((c) => c.name !== ROWID)}
+          mongo={false}
+          rules={rules}
+          sorts={sorts}
+          onRules={setRules}
+          onSorts={setSorts}
+          onApply={() => applyPanel()}
+          onClear={() => {
+            setRules([]);
+            setSorts([]);
+            applyPanel({ rules: [], sorts: [] });
+          }}
+          suggest={suggest}
+          invalid={invalidRules(engine, rules)}
+          preview={[filterSql && `WHERE ${filterSql}`, order.length ? `ORDER BY ${order.map(([c, d]) => `${c}${d ? " DESC" : ""}`).join(", ")}` : ""].filter(Boolean).join("  ")}
+          dirty={JSON.stringify({ rules, sorts }) !== JSON.stringify(applied)}
+        />
       )}
 
       {view === "data" ? (

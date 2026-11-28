@@ -92,3 +92,34 @@ export function sameCell(a: Cell, b: Cell): boolean {
   if (typeof a !== "object" && typeof b !== "object") return String(a) === String(b);
   return JSON.stringify(a) === JSON.stringify(b);
 }
+
+/** The kind of a MongoDB value (Extended JSON), for colouring and the filter editor. */
+export function extJsonKind(v: unknown): ColKind {
+  if (v === null || v === undefined) return "other";
+  if (typeof v === "number") return "number";
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "string") return "text";
+  if (Array.isArray(v)) return "json";
+  const o = v as Record<string, unknown>;
+  if ("$oid" in o) return "objectid";
+  if ("$date" in o || "$timestamp" in o) return "time";
+  if ("$numberLong" in o || "$numberDecimal" in o || "$numberDouble" in o || "$numberInt" in o) return "number";
+  if ("$binary" in o || "$uuid" in o) return "binary";
+  return "json";
+}
+
+/** The kind most values have (others and nulls ignored); "other" when they disagree. */
+export function commonKind(kinds: ColKind[]): ColKind {
+  const seen = kinds.filter((k) => k !== "other");
+  if (!seen.length) return "other";
+  return seen.every((k) => k === seen[0]) ? seen[0] : "other";
+}
+
+/** The kind a cell is coloured as: its column's, or for untyped columns its own value's. */
+export function cellKind(columnKind: ColKind, v: Cell): ColKind {
+  if (columnKind !== "other" || v === null) return columnKind;
+  if (typeof v === "number") return "number";
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "object" && !Array.isArray(v) && typeof (v as { $bin?: unknown }).$bin === "string") return "binary";
+  return "other";
+}

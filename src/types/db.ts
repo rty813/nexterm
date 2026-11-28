@@ -10,7 +10,8 @@ export interface CellObject {
   [key: string]: unknown;
 }
 
-export type ColKind = "number" | "bool" | "text" | "binary" | "json" | "time" | "other";
+/** "objectid" is the frontend's own (MongoDB ObjectIds); the backend sends the others. */
+export type ColKind = "number" | "bool" | "text" | "binary" | "json" | "time" | "objectid" | "other";
 
 export interface DbColumn {
   name: string;

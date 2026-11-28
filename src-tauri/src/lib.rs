@@ -17,7 +17,10 @@ mod plugin_store;
 pub mod hexdump;
 pub mod history;
 pub mod importer;
+pub mod importer_dbcommon;
+pub mod importer_dbx;
 pub mod importer_finalshell;
+pub mod importer_navicat;
 pub mod importer_mobaxterm;
 pub mod importer_securecrt;
 pub mod importer_xshell;
@@ -2168,6 +2171,8 @@ pub fn run() {
             db::commands::db_table_info,
             db::commands::db_browse,
             db::commands::db_count,
+            db::commands::db_distinct,
+            db::commands::db_mongo_distinct,
             db::commands::db_completion,
             db::commands::db_read_text,
             db::commands::db_split_sql,

@@ -8,7 +8,7 @@ import { syncErrorKey } from "../utils/configSync";
 import { ImportSourceIcon, type ImportApp } from "./ImportSourceIcon";
 
 /** Session importers whose result is reported with localized counts. */
-const SESSION_SOURCES = ["windterm_sessions", "xshell_sessions", "mobaxterm", "securecrt", "finalshell"];
+const SESSION_SOURCES = ["windterm_sessions", "xshell_sessions", "mobaxterm", "securecrt", "finalshell", "navicat", "navicat_registry", "dbx"];
 
 /** Result line: localized for the session importers that report counts, else the backend text. */
 function importFeedback(res: ImportResult, sourceType: string, t: TFunction): string {
@@ -25,7 +25,12 @@ function importFeedback(res: ImportResult, sourceType: string, t: TFunction): st
     if (res.passwordsSkipped) parts.push(t("importModal.windtermSkipped", { count: res.passwordsSkipped }));
     return parts.join(" · ");
   }
-  if (res.skipped) parts.push(t("importModal.skipped", { count: res.skipped }));
+  const database = ["navicat", "navicat_registry", "dbx"].includes(sourceType);
+  if (res.skipped) parts.push(t(database ? "importModal.skippedDb" : "importModal.skipped", { count: res.skipped }));
+  if (database) {
+    const withPassword = res.sessions.filter((session) => session.password).length;
+    if (withPassword) parts.push(t("importModal.importedPasswords", { count: withPassword }));
+  }
   if (sourceType === "securecrt") {
     const imported = res.sessions.filter((session) => session.password).length;
     if (imported) parts.push(t("importModal.importedPasswords", { count: imported }));
@@ -106,6 +111,21 @@ const APPS: AppCard[] = [
     picks: [
       { sourceType: "finalshell", dir: true, label: "finalShellDir", title: "browseFinalShellDir" },
       { sourceType: "finalshell", label: "finalShellFile", title: "browseFinalShellFile", exts: ["json"] },
+    ],
+  },
+  {
+    app: "navicat",
+    name: "Navicat",
+    sourceTypes: ["navicat_registry"],
+    picks: [{ sourceType: "navicat", label: "navicatFile", title: "browseNavicatFile", exts: ["ncx", "xml"] }],
+  },
+  {
+    app: "dbx",
+    name: "dbx",
+    sourceTypes: ["dbx"],
+    picks: [
+      { sourceType: "dbx", label: "dbxFile", title: "browseDbxFile", exts: ["db"] },
+      { sourceType: "dbx", dir: true, label: "dbxDir", title: "browseDbxDir" },
     ],
   },
   {

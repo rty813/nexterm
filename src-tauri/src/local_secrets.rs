@@ -29,7 +29,7 @@ const SETTINGS_SLOTS: &[(&str, &[u8])] = &[
 ];
 
 #[cfg(windows)]
-fn dpapi(input: &[u8], purpose: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn dpapi(input: &[u8], purpose: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
     use std::{ptr, slice};
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
@@ -59,7 +59,7 @@ fn dpapi(input: &[u8], purpose: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8
 }
 
 #[cfg(not(windows))]
-fn dpapi(_: &[u8], _: &[u8], _: bool) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn dpapi(_: &[u8], _: &[u8], _: bool) -> Result<Zeroizing<Vec<u8>>> {
     anyhow::bail!("Windows user data protection is unavailable")
 }
 

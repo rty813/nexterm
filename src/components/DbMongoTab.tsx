@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, ChevronLeft, ChevronRight, Copy, Hash, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, ChevronLeft, ChevronRight, Copy, Hash, ListFilter, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { Cell, DbColumn, DbInfo, TableRef } from "../types/db";
 import { confirmAsk } from "../utils/confirm";
+import { commonKind, extJsonKind } from "../utils/dbCell";
+import { invalidMongoRules, mongoSuggestion, rulesMongo, sortMongo, type FilterRule, type SortRule, type Suggestion } from "../utils/dbFilter";
+import { DbFilterPanel } from "./DbFilterPanel";
+import { JsonView } from "./JsonView";
 import { DbSqlEditor } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
 import { DbModal } from "./DbDialogs";
@@ -21,10 +25,13 @@ interface Props {
 
 /** Top-level fields of the documents, for the table view. */
 function docColumns(docs: Doc[]): DbColumn[] {
-  const seen = new Map<string, number>();
-  for (const d of docs.slice(0, 200)) for (const k of Object.keys(d)) seen.set(k, (seen.get(k) ?? 0) + 1);
+  const seen = new Map<string, ReturnType<typeof extJsonKind>[]>();
+  for (const d of docs.slice(0, 200)) for (const [k, v] of Object.entries(d)) seen.set(k, [...(seen.get(k) ?? []), extJsonKind(v)]);
   const keys = [...seen.keys()].sort((a, b) => (a === "_id" ? -1 : b === "_id" ? 1 : 0));
-  return keys.map((k) => ({ name: k, dbType: "", kind: "other" }));
+  return keys.map((k) => {
+    const kind = commonKind(seen.get(k) ?? []);
+    return { name: k, dbType: kind === "objectid" ? "ObjectId" : "", kind };
+  });
 }
 
 function asCell(v: unknown): Cell {
@@ -57,6 +64,10 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const [asTable, setAsTable] = useState(false);
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [rules, setRules] = useState<FilterRule[]>([]);
+  const [sorts, setSorts] = useState<SortRule[]>([]);
+  const [appliedPanel, setAppliedPanel] = useState("");
   const ro = info.readOnly;
 
   const load = useCallback(async () => {
@@ -118,6 +129,29 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   };
 
   const columns = useMemo(() => docColumns(docs), [docs]);
+  // Fields seen so far stay offered in the editor when a filter matches few documents.
+  const [knownFields, setKnownFields] = useState<DbColumn[]>([]);
+  useEffect(() => {
+    setKnownFields((cur) => [...cur, ...columns.filter((c) => !cur.some((x) => x.name === c.name))]);
+  }, [columns]);
+
+  /** The editor writes the find filter and sort (shown in the boxes, editable) and runs it. */
+  const applyPanel = (r = rules, s = sorts) => {
+    const f = rulesMongo(r);
+    const so = sortMongo(s);
+    setFilter(Object.keys(f).length ? JSON.stringify(f) : "");
+    setSort(Object.keys(so).length ? JSON.stringify(so) : "");
+    setAppliedPanel(JSON.stringify({ r, s }));
+    setMode("find");
+    apply();
+  };
+  const suggest = useCallback(
+    async (field: string, search: string): Promise<Suggestion[]> => {
+      const values = await db.mongoDistinct(paneId, collection.database, collection.name, field, search);
+      return values.map(mongoSuggestion).filter((x): x is Suggestion => x !== null);
+    },
+    [paneId, collection]
+  );
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && apply();
 
   return (
@@ -141,6 +175,9 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
         <button type="button" className="btn-primary btn-xs" onClick={apply} disabled={loading}>
           <RefreshCw size={12} className={loading ? "spin" : ""} /> {t("db.mongo.run")}
         </button>
+        <button type="button" className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`} onClick={() => setPanelOpen((v) => !v)} title={t("db.filter.toggleTip")}>
+          <ListFilter size={13} /> {t("db.filter.toggle")}
+        </button>
         <span className="db-spacer" />
         <button type="button" className={`btn-ghost btn-xs ${asTable ? "active" : ""}`} title={t("db.mongo.tableView")} onClick={() => setAsTable((v) => !v)}>
           {asTable ? <Braces size={13} /> : <Table2 size={13} />}
@@ -151,6 +188,26 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           </button>
         )}
       </div>
+      {panelOpen && (
+        <DbFilterPanel
+          columns={knownFields.map((c) => ({ name: c.name, kind: c.kind }))}
+          mongo
+          rules={rules}
+          sorts={sorts}
+          onRules={setRules}
+          onSorts={setSorts}
+          onApply={() => applyPanel()}
+          onClear={() => {
+            setRules([]);
+            setSorts([]);
+            applyPanel([], []);
+          }}
+          suggest={suggest}
+          invalid={invalidMongoRules(rules)}
+          preview={[filter, sort].filter(Boolean).join("  ")}
+          dirty={appliedPanel !== JSON.stringify({ r: rules, s: sorts }) && (rules.length > 0 || sorts.length > 0)}
+        />
+      )}
       {mode === "aggregate" && (
         <div className="db-mongo-pipeline">
           <DbSqlEditor value={pipeline} onChange={setPipeline} language="json" onRun={() => apply()} />
@@ -181,7 +238,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
                   </>
                 )}
               </div>
-              <pre className="db-mongo-json">{JSON.stringify(d, null, 2)}</pre>
+              <JsonView value={d} className="db-mongo-json" />
             </div>
           ))}
         </div>

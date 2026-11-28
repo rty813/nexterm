@@ -57,6 +57,14 @@ export const db = {
     need();
     return invoke("db_count", { instanceId, table, filter });
   },
+  distinct(instanceId: string, table: TableRef, column: string, search: string): Promise<Cell[]> {
+    need();
+    return invoke("db_distinct", { instanceId, table, column, search });
+  },
+  mongoDistinct(instanceId: string, database: string, collection: string, field: string, search: string): Promise<unknown[]> {
+    need();
+    return invoke("db_mongo_distinct", { instanceId, database, collection, field, search });
+  },
   completion(instanceId: string, database: string, schema: string): Promise<{ name: string; kind: string; columns: string[] }[]> {
     need();
     return invoke("db_completion", { instanceId, database, schema });

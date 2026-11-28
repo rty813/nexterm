@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, KeyRound } from "lucide-react";
 import type { Cell, DbColumn } from "../types/db";
-import { cellText, editText, parseEditInput } from "../utils/dbCell";
+import { cellKind, cellText, editText, parseEditInput } from "../utils/dbCell";
 import {
   ROW_HEIGHT,
   autoWidths,
@@ -262,7 +262,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       const isEditing = editing?.pos.row === r && editing.pos.col === c;
       const cls = [
         "db-cell",
-        v === null ? "is-null" : "",
+        v === null ? "is-null" : `k-${cellKind(col.kind, v)}`,
         col.kind === "number" ? "is-num" : "",
         selected ? "selected" : "",
         focus ? "focus" : "",
@@ -329,7 +329,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                 >
                   {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
                   <span className="db-hname">{c.name}</span>
-                  {c.dbType && <span className="db-htype">{c.dbType}</span>}
+                  {c.dbType && <span className={`db-htype k-${c.kind}`}>{c.dbType}</span>}
                   {s >= 0 && (sort[s][1] ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
                   <span
                     className="db-hresize"

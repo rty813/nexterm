@@ -174,5 +174,13 @@ pub(crate) mod tests {
         assert_eq!(sets[0].rows[0][3], serde_json::json!(i64::MAX.to_string()));
         let upd = c.run("update t set name = 'x' where id > 1", 10).await.unwrap();
         assert_eq!(upd[0].affected, Some(2));
+
+        // Values for the filter editor: distinct, not NULL, `%` / `_` searched literally.
+        c.run("insert into t (name) values ('50%_off'), ('50 off'), ('x'), (NULL)", 10).await.unwrap();
+        let t = crate::db::model::TableRef { database: "main".into(), schema: String::new(), name: "t".into(), kind: String::new() };
+        let all = c.run(&crate::db::dialect::distinct(Engine::Sqlite, &t, "name", "", 100), 100).await.unwrap();
+        assert_eq!(all[0].texts(0), vec!["50 off", "50%_off", "x", "é"]);
+        let hit = c.run(&crate::db::dialect::distinct(Engine::Sqlite, &t, "name", "0%_", 100), 100).await.unwrap();
+        assert_eq!(hit[0].texts(0), vec!["50%_off"]);
     }
 }

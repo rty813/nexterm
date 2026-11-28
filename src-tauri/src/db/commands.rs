@@ -127,6 +127,18 @@ pub async fn db_count(ctx: State<'_, AppContext>, instance_id: String, table: Ta
     n.parse::<u64>().map_err(|_| format!("无法读取行数：{n}"))
 }
 
+/// Values of a column for the filter editor (distinct, matching `search`).
+#[tauri::command]
+pub async fn db_distinct(ctx: State<'_, AppContext>, instance_id: String, table: TableRef, column: String, search: String) -> R<Vec<Value>> {
+    let p = pane(&ctx, &instance_id)?;
+    if !p.engine().is_sql() {
+        return Err("not a SQL database".into());
+    }
+    let mut g = p.conn("meta", &meta_db(&p, &table)).await.map_err(err)?;
+    let set = g.conn().query_limited(&dialect::distinct(p.engine(), &table, &column, &search, 200), 200).await.map_err(err)?;
+    Ok(set.rows.into_iter().filter_map(|r| r.into_iter().next()).collect())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionTable {
@@ -562,6 +574,13 @@ fn mongo_client(p: &PaneDb) -> R<&mongodb::Client> {
 pub async fn db_mongo_find(ctx: State<'_, AppContext>, instance_id: String, request: mongo::FindRequest) -> R<mongo::Docs> {
     let p = pane(&ctx, &instance_id)?;
     mongo::find(mongo_client(&p)?, &request).await.map_err(err)
+}
+
+/// Values of a field for the filter editor.
+#[tauri::command]
+pub async fn db_mongo_distinct(ctx: State<'_, AppContext>, instance_id: String, database: String, collection: String, field: String, search: String) -> R<Vec<Value>> {
+    let p = pane(&ctx, &instance_id)?;
+    mongo::distinct(mongo_client(&p)?, &database, &collection, &field, &search, 200).await.map_err(err)
 }
 
 #[tauri::command]

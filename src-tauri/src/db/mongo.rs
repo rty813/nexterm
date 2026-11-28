@@ -173,6 +173,32 @@ pub async fn find(client: &Client, req: &FindRequest) -> Result<Docs> {
     Ok(Docs { docs, has_more })
 }
 
+/// Values of a field for the filter editor: distinct, not null, those whose text contains
+/// `search` (case-insensitive), sorted, at most `limit` (as Extended JSON).
+pub async fn distinct(client: &Client, db: &str, coll: &str, field: &str, search: &str, limit: u64) -> Result<Vec<Value>> {
+    let path = format!("${field}");
+    let mut pipeline = vec![doc! {"$match": {field: {"$ne": Bson::Null, "$exists": true}}}];
+    let s = search.trim();
+    if !s.is_empty() {
+        let escaped: String = s.chars().flat_map(|c| if ".*+?^${}()|[]\\".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+        pipeline.push(doc! {"$match": {"$expr": {"$regexMatch": {
+            "input": {"$convert": {"input": path.clone(), "to": "string", "onError": "", "onNull": ""}},
+            "regex": escaped, "options": "i",
+        }}}});
+    }
+    pipeline.push(doc! {"$group": {"_id": path}});
+    pipeline.push(doc! {"$sort": {"_id": 1}});
+    pipeline.push(doc! {"$limit": limit.clamp(1, 1000) as i64});
+    let mut cur = client.database(db).collection::<Document>(coll).aggregate(pipeline).await?;
+    let mut out = Vec::new();
+    while let Some(d) = cur.try_next().await? {
+        if let Some(v) = d.get("_id") {
+            out.push(bson_json(v.clone()));
+        }
+    }
+    Ok(out)
+}
+
 pub async fn count(client: &Client, db: &str, coll: &str, filter: &str) -> Result<u64> {
     let c = client.database(db).collection::<Document>(coll);
     let f = parse_doc(filter)?;

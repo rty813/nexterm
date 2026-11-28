@@ -86,6 +86,7 @@ rust_xlsxwriter = { version = "0.104", features = ["constant_memory"] }
 csv = "1.4"
 bson = { version = "3.1", features = ["serde_json-1"] }
 md-5 = "0.10"
+mongodb = { version = "3.10", default-features = false, features = ["rustls-tls", "socks5-proxy", "dns-resolver", "compat-3-3-0", "bson-3"] }
 
 # 0.11.0 acknowledges only the training payload, not the packet size. Strict
 # servers then withhold audio. Drop these overrides once #2294 is released.
