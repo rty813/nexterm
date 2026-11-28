@@ -29,7 +29,7 @@ import { BatchLoginDialog } from "./BatchLoginDialog";
 
 type SortKey = "label" | "group" | "protocol" | "target";
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
+const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
 
 function uid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto

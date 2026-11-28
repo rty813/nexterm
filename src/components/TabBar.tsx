@@ -10,7 +10,7 @@ import { canReuseSsh, duplicateReusesSsh } from "../utils/duplicate";
 import { titleShowsHost } from "../utils/hostname";
 import { formatDuration } from "../utils/commandWatch";
 import { canInjectShellIntegration, type RunningCommand } from "../utils/runningCommand";
-import type { PaneGroup, SplitDirection, SyncChannel, TabMouseAction, TerminalLeafNode } from "../types/domain";
+import { isTerminalSession, type PaneGroup, type SplitDirection, type SyncChannel, type TabMouseAction, type TerminalLeafNode } from "../types/domain";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { compactMenu, useContextMenu, type MenuItem } from "./ContextMenu";
 import { TAB_COLORS, type TabMark } from "./TerminalPane";
@@ -217,6 +217,8 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
     const point = { clientX: e.clientX, clientY: e.clientY };
     onSelectTab(leaf.paneId);
     const single = group.tabs.length < 2;
+    // Database panes have no screen or shell: no sharing, shell integration or command watch.
+    const terminal = isTerminalSession(leaf.session);
     // The duplicate shortcut is shown on the item it triggers.
     const reuseByShortcut = duplicateReusesSsh(reuseSshConnection, leaf);
     const [windows, shellStatus] = await Promise.all([
@@ -238,7 +240,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           shortcut: keymap["tab.lock"],
           onClick: () => onToggleLock(leaf.paneId),
         },
-        {
+        terminal && {
           label: commandWatches[leaf.paneId] ? t("cmdNotify.cancel") : t("cmdNotify.arm"),
           shortcut: keymap["terminal.notifyWhenDone"],
           checked: Boolean(commandWatches[leaf.paneId]),
@@ -256,12 +258,12 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
           onClick: () => onDuplicateTab(leaf.paneId, true),
         },
         { label: t("pane.reconnect"), shortcut: keymap["tab.reconnect"], onClick: () => onReconnectTab(leaf.paneId) },
-        {
+        terminal && {
           label: t(shellStatus?.loading ? "si.menuLoading" : shellStatus?.detected ? "si.menuDetected" : shellStatus ? "si.menuNotDetected" : "si.menu"),
           disabled: Boolean(shellStatus?.loading) || !canInjectShellIntegration(leaf.session.protocol, leaf.status),
           onClick: () => onInjectShellIntegration(leaf.paneId),
         },
-        {
+        terminal && {
           label: relayConfigured || shareOfPane(shares, leaf.paneId) ? t("share.menu") : t("share.menuNoRelay"),
           checked: Boolean(shareOfPane(shares, leaf.paneId)),
           disabled: !relayConfigured && !shareOfPane(shares, leaf.paneId),

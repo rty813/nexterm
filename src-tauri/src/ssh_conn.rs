@@ -958,22 +958,50 @@ pub(crate) async fn jump_tunnel(
     jump: &JumpHostConfig,
     sink: &Arc<dyn TerminalSink>,
 ) -> Result<(BoxedStream, JumpTunnel)> {
-    let mut cfg = client::Config { preferred: compat_preferred(), ..Default::default() };
-    cfg.keepalive_interval = Some(Duration::from_secs(session.keep_alive_secs.max(15)));
-    cfg.keepalive_max = 3;
-    cfg.inactivity_timeout = None;
-    let cfg = Arc::new(cfg);
-    let handle = connect_and_authenticate_jump(&cfg, instance_id, session, jump, sink).await?;
-    let channel = handle
-        .channel_open_direct_tcpip(session.host.trim(), session.port as u32, "127.0.0.1", 0)
-        .await
-        .with_context(|| {
-            format!(
-                "无法通过跳板机 {}:{} 建立到 {}:{} 的隧道",
-                jump.host, jump.port, session.host, session.port
-            )
-        })?;
-    Ok((Box::new(channel.into_stream()), JumpTunnel { _handle: handle }))
+    let jump_session = JumpSession::connect(instance_id, session, jump, sink).await?;
+    let stream = jump_session.open(session.host.trim(), session.port).await?;
+    Ok((stream, JumpTunnel { _handle: jump_session.handle }))
+}
+
+/// A login to a session's jump host that opens any number of direct-tcpip channels
+/// (database panes: one per connection the driver makes).
+pub(crate) struct JumpSession {
+    handle: client::Handle<SshHandler>,
+    label: String,
+}
+
+impl JumpSession {
+    pub(crate) async fn connect(
+        instance_id: &str,
+        session: &SessionConfig,
+        jump: &JumpHostConfig,
+        sink: &Arc<dyn TerminalSink>,
+    ) -> Result<Self> {
+        let mut cfg = client::Config { preferred: compat_preferred(), ..Default::default() };
+        cfg.keepalive_interval = Some(Duration::from_secs(session.keep_alive_secs.max(15)));
+        cfg.keepalive_max = 3;
+        cfg.inactivity_timeout = None;
+        let cfg = Arc::new(cfg);
+        let handle = connect_and_authenticate_jump(&cfg, instance_id, session, jump, sink).await?;
+        Ok(Self { handle, label: format!("{}:{}", jump.host, jump.port) })
+    }
+
+    /// A stream to `host:port` as seen from the jump host.
+    /// Boxed: callers in generic code cannot otherwise prove the future `Send` (CLAUDE.md).
+    pub(crate) fn open<'a>(&'a self, host: &'a str, port: u16) -> futures_util::future::BoxFuture<'a, Result<BoxedStream>> {
+        Box::pin(async move {
+            let channel = self
+                .handle
+                .channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)
+                .await
+                .with_context(|| format!("无法通过跳板机 {} 建立到 {}:{} 的隧道", self.label, host, port))?;
+            Ok(Box::new(channel.into_stream()) as BoxedStream)
+        })
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
 }
 
 async fn connect_and_authenticate_jump(

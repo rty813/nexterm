@@ -37,7 +37,7 @@ chrono = { version = "0.4", features = ["serde"] }
 serialport = { version = "4", default-features = false }
 tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
-windows-sys = { version = "0.52", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Com"] }
+windows-sys = { version = "0.52", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Com", "Win32_NetworkManagement_Dns"] }
 windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
 tauri-plugin-window-state = "2"
 ring = "0.17"
@@ -74,6 +74,18 @@ ironrdp-tls = { version = "0.3", features = ["native-tls"] }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 smallvec = "1"
 vnc-rs = "0.6"
+rusqlite = { version = "0.43", features = ["bundled", "column_decltype"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
+tokio-postgres = "0.7"
+postgres-native-tls = "0.5"
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls", "winauth", "chrono"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+native-tls = "0.2"
+tokio-native-tls = "0.3"
+rust_xlsxwriter = { version = "0.104", features = ["constant_memory"] }
+csv = "1.4"
+bson = { version = "3.1", features = ["serde_json-1"] }
+md-5 = "0.10"
 
 # 0.11.0 acknowledges only the training payload, not the packet size. Strict
 # servers then withhold audio. Drop these overrides once #2294 is released.

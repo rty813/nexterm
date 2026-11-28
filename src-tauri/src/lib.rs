@@ -7,6 +7,7 @@ pub mod background;
 pub mod charset;
 pub mod commands;
 pub mod credentials;
+pub mod db;
 pub mod desktop;
 pub mod fonts;
 pub mod git_bash;
@@ -83,6 +84,8 @@ pub struct AppContext {
     pub close_action: AtomicU8,
     /// RDP / VNC panes.
     pub desktops: desktop::DesktopManager,
+    /// Database panes.
+    pub databases: db::DbManager,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
     pub ask_before_quit: AtomicBool,
     /// Set once the user confirmed quitting.
@@ -921,7 +924,7 @@ fn report_locked_sessions(window: tauri::WebviewWindow, count: usize) {
 fn request_quit(app: &AppHandle) {
     use tauri::Emitter;
     if let Some(ctx) = app.try_state::<AppContext>() {
-        let open = ctx.connections.count();
+        let open = ctx.connections.count() + ctx.databases.count();
         if open > 0 && ctx.ask_before_quit.load(Ordering::Relaxed) && !ctx.quit_confirmed.load(Ordering::Relaxed) {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
@@ -1653,6 +1656,7 @@ fn disconnect_terminal(
     ctx.connections.disconnect(&instance_id);
     // Closing a tab goes through here for every pane kind.
     ctx.desktops.disconnect(&instance_id);
+    ctx.databases.disconnect(&instance_id);
     crate::adb::logcat::stop(&instance_id);
     mcp::forget(&instance_id);
     crate::sftp::forget_instance(&app, &instance_id);
@@ -1950,6 +1954,7 @@ pub fn run() {
                 connections: ConnectionManager::new(),
                 close_action: AtomicU8::new(close_action(&settings)),
                 desktops: desktop::DesktopManager::default(),
+                databases: db::DbManager::default(),
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
@@ -2051,7 +2056,7 @@ pub fn run() {
                 }
                 // Ask before ending open sessions (WindTerm: askBeforeCloseWindow).
                 if let Some(ctx) = window.app_handle().try_state::<AppContext>() {
-                    let open = ctx.connections.count();
+                    let open = ctx.connections.count() + ctx.databases.count();
                     if open > 0
                         && ctx.ask_before_quit.load(Ordering::Relaxed)
                         && !ctx.quit_confirmed.load(Ordering::Relaxed)
@@ -2157,6 +2162,33 @@ pub fn run() {
             adb::commands::adb_processes,
             adb::commands::adb_foreground,
             adb::commands::adb_kill,
+            db::commands::db_connect,
+            db::commands::db_disconnect,
+            db::commands::db_tree,
+            db::commands::db_table_info,
+            db::commands::db_browse,
+            db::commands::db_count,
+            db::commands::db_completion,
+            db::commands::db_read_text,
+            db::commands::db_split_sql,
+            db::commands::db_run,
+            db::commands::db_cancel,
+            db::commands::db_tab_close,
+            db::commands::db_edit_preview,
+            db::commands::db_edit_apply,
+            db::commands::db_export,
+            db::commands::db_import_preview,
+            db::commands::db_import_csv,
+            db::commands::db_run_file,
+            db::commands::db_redis_scan,
+            db::commands::db_redis_key,
+            db::commands::db_redis_write,
+            db::commands::db_redis_command,
+            db::commands::db_mongo_find,
+            db::commands::db_mongo_count,
+            db::commands::db_mongo_aggregate,
+            db::commands::db_mongo_write,
+            db::commands::db_mongo_command,
             adb::commands::adb_logcat_start,
             adb::commands::adb_logcat_stop,
             adb::commands::adb_logcat_clear,

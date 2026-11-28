@@ -20,12 +20,19 @@ pub enum ProtocolType {
     Vnc,
     /// Android device through the adb server (`adb/`, `adb_conn.rs`).
     Adb,
+    /// Database client pane (`db/`); the engine is `SessionConfig::db`.
+    Database,
 }
 
 impl ProtocolType {
     /// RDP / VNC: a graphical pane driven by `desktop::`, not the terminal pipeline.
     pub fn is_desktop(&self) -> bool {
         matches!(self, ProtocolType::Rdp | ProtocolType::Vnc)
+    }
+
+    /// Panes that are not terminals and never go through `ConnectionManager`.
+    pub fn is_terminal(&self) -> bool {
+        !self.is_desktop() && *self != ProtocolType::Database
     }
 }
 
@@ -126,6 +133,9 @@ pub struct SessionConfig {
     /// ADB device and view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adb: Option<AdbConfig>,
+    /// Database engine and options (`db/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db: Option<DbConfig>,
     /// Frontend-only options (terminal keys, bell, tab color, ...) kept verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -158,6 +168,54 @@ impl AdbConfig {
     pub fn is_wlan(&self) -> bool {
         self.connect == "wlan"
     }
+}
+
+/// Database session options (`SessionConfig::db`). The server is `host` / `port`, the login
+/// `username` / `password` (or `credential_id`). `engine` stays a string so that a later
+/// engine never needs a new `ProtocolType`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DbConfig {
+    /// "mysql" | "postgres" | "sqlite" | "sqlserver" | "redis" | "mongodb" | "clickhouse".
+    #[serde(default)]
+    pub engine: String,
+    /// A server speaking the engine's protocol: "mariadb", "tidb", "oceanbase", "doris",
+    /// "starrocks" (MySQL); "redshift", "opengauss", "greenplum" (PostgreSQL). Empty: the engine itself.
+    #[serde(default)]
+    pub variant: String,
+    /// Database opened first (MySQL / PostgreSQL / SQL Server / MongoDB / ClickHouse).
+    #[serde(default)]
+    pub database: String,
+    /// SQLite database file.
+    #[serde(default)]
+    pub file: String,
+    /// Refuse writes (enforced by the server where it can be, see `db::sql`).
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<DbTls>,
+    /// Engine-specific options, read by `db::config` when connecting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<serde_json::Value>,
+    /// Pane state (open tabs, tree width): frontend only, kept verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DbTls {
+    /// "disable" | "prefer" | "require" (no certificate check) | "verify-ca" | "verify-full".
+    #[serde(default)]
+    pub mode: String,
+    /// PEM file with the CA certificate(s), added to the system roots.
+    #[serde(default)]
+    pub ca_file: String,
+    /// Client certificate and key (PEM), for servers that require one.
+    #[serde(default)]
+    pub client_cert: String,
+    #[serde(default)]
+    pub client_key: String,
 }
 
 /// RDP / VNC session options (`SessionConfig::desktop`).

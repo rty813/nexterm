@@ -61,6 +61,17 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
+      # Database drivers use SChannel (native-tls) or rustls + ring: a feature that pulls in
+      # aws-lc-rs or a vendored OpenSSL would need NASM / Perl to build (see CLAUDE.md, db/).
+      - name: No aws-lc / OpenSSL in the Windows build
+        shell: bash
+        run: |
+          for c in aws-lc-sys openssl-sys; do
+            if cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -i "$c" 2>/dev/null | grep -q .; then
+              echo "::error::$c is in the Windows dependency graph"; exit 1
+            fi
+          done
+
       - name: Tauri build
         run: npm run tauri:build
 

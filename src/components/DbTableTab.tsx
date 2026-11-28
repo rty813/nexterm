@@ -1,0 +1,432 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ChevronLeft, ChevronRight, Download, Filter, Hash, Plus, RefreshCw, Save, Undo2, Upload, X } from "lucide-react";
+import { db } from "../services/db";
+import type { Cell, DbInfo, ResultSet, TableInfo, TableRef } from "../types/db";
+import type { DbEngine } from "../types/domain";
+import { addInsert, editCount, emptyEdits, removeInsert, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
+import { combineFilters, type ColumnFilter, type FilterOp } from "../utils/dbFilter";
+import { quoteAlways } from "../utils/dbDialect";
+import { DbResultGrid } from "./DbResultGrid";
+import { DbCellViewer, DbExportDialog, DbImportDialog, DbSqlPreviewDialog } from "./DbDialogs";
+import type { MenuItem } from "./ContextMenu";
+
+const ROWID = "__rowid__";
+const PAGE_SIZES = [100, 200, 500, 1000, 5000];
+
+interface Props {
+  paneId: string;
+  info: DbInfo;
+  table: TableRef;
+  initialView: "data" | "structure";
+  visible: boolean;
+  onToast: (msg: string) => void;
+  /** Unsaved edits (closing the tab asks). */
+  onDirty: (dirty: boolean) => void;
+  onQuery: (sql: string) => void;
+}
+
+/** A table's rows (paged, filtered, sorted, editable) and its structure. */
+export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery }) => {
+  const { t } = useTranslation();
+  const engine = info.engine as DbEngine;
+  const [view, setView] = useState(initialView);
+  const [meta, setMeta] = useState<TableInfo | null>(null);
+  const [metaError, setMetaError] = useState("");
+  const [page, setPage] = useState<ResultSet | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(200);
+  const [order, setOrder] = useState<[string, boolean][]>([]);
+  const [whereText, setWhereText] = useState("");
+  const [where, setWhere] = useState("");
+  const [filters, setFilters] = useState<ColumnFilter[]>([]);
+  const [count, setCount] = useState<number | null>(null);
+  const [edits, setEdits] = useState<PendingEdits>(emptyEdits);
+  const [preview, setPreview] = useState<{ statements: string[]; busy: boolean; error?: string } | null>(null);
+  const [viewer, setViewer] = useState<{ row: number; col: number } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const pending = editCount(edits);
+  useEffect(() => {
+    onDirty(pending > 0);
+  }, [pending, onDirty]);
+
+  useEffect(() => {
+    let alive = true;
+    void db
+      .tableInfo(paneId, table)
+      .then((m) => alive && setMeta(m))
+      .catch((e) => alive && setMetaError(String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [paneId, table]);
+
+  const editable = Boolean(meta && info.editable && meta.rowKey.length && !meta.readOnlyReason);
+  const numericCols = useMemo(() => new Set(page?.columns.filter((c) => c.kind === "number").map((c) => c.name) ?? []), [page]);
+  const filterSql = useMemo(() => combineFilters(engine, filters, where, numericCols), [engine, filters, where, numericCols]);
+
+  const load = useCallback(async () => {
+    if (!meta) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await db.browse(paneId, { table, filter: filterSql, order, offset, limit, rowid: meta.rowid }, meta.rowKey.filter((k) => k !== ROWID));
+      setPage(res);
+      setEdits(emptyEdits());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [paneId, table, meta, filterSql, order, offset, limit]);
+
+  useEffect(() => {
+    if (meta && view === "data") void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta, filterSql, order, offset, limit, reloadKey]);
+
+  useEffect(() => {
+    setCount(null);
+  }, [filterSql]);
+
+  const columns = page?.columns ?? [];
+  const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.name, i])), [columns]);
+  const loaded = page?.rows.length ?? 0;
+  const rowCount = loaded + edits.inserts.length;
+
+  const rowAt = useCallback(
+    (r: number): Cell[] => {
+      if (r >= loaded) {
+        const ins = edits.inserts[r - loaded] ?? {};
+        return columns.map((c) => (c.name in ins ? ins[c.name] : null));
+      }
+      const row = page!.rows[r];
+      return columns.map((c, i) => shownCell(edits, r, c.name, row[i]));
+    },
+    [page, columns, edits, loaded]
+  );
+
+  const keyOf = (r: number): Record<string, Cell> => {
+    const row = page!.rows[r];
+    return Object.fromEntries((meta?.rowKey ?? []).map((k) => [k, row[colIndex.get(k) ?? -1] ?? null]));
+  };
+
+  const onEdit = (r: number, c: number, value: Cell) => {
+    const col = columns[c];
+    if (!col || col.name === ROWID) return;
+    if (r >= loaded) setEdits((e) => setInsertCell(e, r - loaded, col.name, value));
+    else setEdits((e) => setCell(e, r, col.name, value, page!.rows[r][c]));
+  };
+
+  const save = async () => {
+    const list = toRowEdits(edits, keyOf);
+    if (!list.length) return;
+    try {
+      const statements = await db.editPreview(paneId, table, list);
+      setPreview({ statements, busy: false });
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  const commit = async () => {
+    if (!preview) return;
+    setPreview({ ...preview, busy: true, error: undefined });
+    try {
+      const n = await db.editApply(paneId, table, toRowEdits(edits, keyOf));
+      setPreview(null);
+      onToast(t("db.edit.saved", { count: n }));
+      setReloadKey((k) => k + 1);
+    } catch (e) {
+      setPreview({ ...preview, busy: false, error: String(e) });
+    }
+  };
+
+  const sortBy = (name: string, add: boolean) => {
+    if (name === ROWID) return;
+    setOrder((cur) => {
+      const i = cur.findIndex(([n]) => n === name);
+      const next: [string, boolean] = i >= 0 ? (cur[i][1] ? [name, false] : [name, true]) : [name, false];
+      // Third click on the only sort column removes it.
+      if (i >= 0 && cur[i][1] && !add) return cur.filter((_, j) => j !== i);
+      if (add) return i >= 0 ? cur.map((x, j) => (j === i ? next : x)) : [...cur, next];
+      return [next];
+    });
+    setOffset(0);
+  };
+
+  const addFilter = (column: string, op: FilterOp, value: string) => {
+    setFilters((f) => [...f, { column, op, value }]);
+    setOffset(0);
+  };
+
+  const cellMenu = (r: number, c: number, rows: number[]): MenuItem[] => {
+    const col = columns[c];
+    if (!col) return [];
+    const v = rowAt(r)[c];
+    const text = v === null ? "" : typeof v === "object" ? "" : String(v);
+    const items: MenuItem[] = [
+      {
+        label: t("db.filter.by"),
+        children: [
+          { label: v === null ? `${col.name} IS NULL` : `${col.name} = ${text}`, disabled: typeof v === "object" && v !== null, onClick: () => addFilter(col.name, v === null ? "isNull" : "=", text) },
+          { label: v === null ? `${col.name} IS NOT NULL` : `${col.name} <> ${text}`, disabled: typeof v === "object" && v !== null, onClick: () => addFilter(col.name, v === null ? "notNull" : "!=", text) },
+          { label: `${col.name} IS NULL`, onClick: () => addFilter(col.name, "isNull", "") },
+        ],
+      },
+    ];
+    if (editable) {
+      const dataRows = rows.filter((x) => x < loaded);
+      items.push({ label: t("db.edit.deleteRows", { count: dataRows.length || 1 }), danger: true, onClick: () => setEdits((e) => toggleDelete(e, dataRows.length ? dataRows : [r])) });
+      if (r >= loaded) items.push({ label: t("db.edit.removeNew"), onClick: () => setEdits((e) => removeInsert(e, r - loaded)) });
+    }
+    return items;
+  };
+
+  if (metaError) return <div className="db-tab-error">{metaError}</div>;
+  if (!meta) return <div className="db-tab-loading">{t("db.loading")}</div>;
+
+  const readOnlyNote = meta.readOnlyReason ? t(`db.edit.readOnly.${meta.readOnlyReason}`) : "";
+  const hidden = meta.rowid ? new Set([ROWID]) : undefined;
+  const pageEnd = offset + loaded;
+  const viewerCol = viewer ? columns[viewer.col] : null;
+
+  return (
+    <div className="db-table-tab" style={{ display: visible ? "flex" : "none" }}>
+      <div className="db-toolbar">
+        <div className="db-seg">
+          <button type="button" className={`btn-ghost btn-xs ${view === "data" ? "active" : ""}`} onClick={() => setView("data")}>
+            {t("db.table.data")}
+          </button>
+          <button type="button" className={`btn-ghost btn-xs ${view === "structure" ? "active" : ""}`} onClick={() => setView("structure")}>
+            {t("db.table.structure")}
+          </button>
+        </div>
+        {view === "data" && (
+          <>
+            <div className="db-where">
+              <Filter size={12} />
+              <span className="db-where-kw">WHERE</span>
+              <input
+                className="text-input"
+                value={whereText}
+                placeholder={t("db.filter.placeholder")}
+                onChange={(e) => setWhereText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    setWhere(whereText);
+                    setOffset(0);
+                  }
+                }}
+                onBlur={() => whereText !== where && (setWhere(whereText), setOffset(0))}
+              />
+            </div>
+            <button type="button" className="btn-ghost btn-xs" title={t("db.refresh")} onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+              <RefreshCw size={13} className={loading ? "spin" : ""} />
+            </button>
+            {editable && (
+              <>
+                <span className="db-sep" />
+                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.addRow")} onClick={() => setEdits((e) => addInsert(e))}>
+                  <Plus size={13} />
+                </button>
+                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.discard")} disabled={!pending} onClick={() => setEdits(emptyEdits())}>
+                  <Undo2 size={13} />
+                </button>
+                <button type="button" className={`btn-xs ${pending ? "btn-primary" : "btn-ghost"}`} disabled={!pending} onClick={() => void save()}>
+                  <Save size={13} /> {pending ? t("db.edit.save", { count: pending }) : t("db.edit.saveNone")}
+                </button>
+              </>
+            )}
+            <span className="db-sep" />
+            {info.editable && (
+              <button type="button" className="btn-ghost btn-xs" title={t("db.import.title")} onClick={() => setImporting(true)} disabled={meta.kind === "view"}>
+                <Upload size={13} />
+              </button>
+            )}
+            <button type="button" className="btn-ghost btn-xs" title={t("db.export.title")} onClick={() => setExporting(true)}>
+              <Download size={13} />
+            </button>
+          </>
+        )}
+        {view === "structure" && (
+          <button type="button" className="btn-ghost btn-xs" onClick={() => onQuery(`SELECT * FROM ${quoteAlways(engine, table.name)}`)}>
+            {t("db.tree.selectQuery")}
+          </button>
+        )}
+      </div>
+
+      {view === "data" && filters.length > 0 && (
+        <div className="db-filters">
+          {filters.map((f, i) => (
+            <span key={i} className="db-chip">
+              {f.column} {f.op === "isNull" ? "IS NULL" : f.op === "notNull" ? "IS NOT NULL" : `${f.op} ${f.value}`}
+              <button type="button" onClick={() => setFilters((x) => x.filter((_, j) => j !== i))}>
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+          <button type="button" className="btn-ghost btn-xs" onClick={() => setFilters([])}>
+            {t("db.filter.clear")}
+          </button>
+        </div>
+      )}
+
+      {view === "data" ? (
+        <>
+          {error ? (
+            <div className="db-tab-error">{error}</div>
+          ) : (
+            <DbResultGrid
+              columns={columns}
+              rowCount={rowCount}
+              rowAt={rowAt}
+              rowBase={offset}
+              hidden={hidden}
+              keyColumns={meta.rowKey}
+              sort={order}
+              onSort={sortBy}
+              onEdit={editable ? onEdit : undefined}
+              onOpenCell={(row, col) => setViewer({ row, col })}
+              extraMenu={cellMenu}
+              rowState={(r) =>
+                r >= loaded
+                  ? { inserted: true }
+                  : { deleted: edits.deletes.has(r), changed: edits.updates.has(r) ? new Set(edits.updates.get(r)!.keys()) : undefined }
+              }
+              emptyText={loading ? t("db.loading") : t("db.grid.noRows")}
+            />
+          )}
+          <div className="db-statusbar">
+            <span>{readOnlyNote || (editable ? t("db.edit.editHint") : "")}</span>
+            <span className="db-spacer" />
+            <button type="button" className="btn-ghost btn-xs" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - limit))}>
+              <ChevronLeft size={13} />
+            </button>
+            <span>
+              {loaded ? `${offset + 1}–${pageEnd}` : "0"}
+              {count !== null ? ` / ${count.toLocaleString()}` : ""}
+            </span>
+            <button type="button" className="btn-ghost btn-xs" disabled={loaded < limit || loading} onClick={() => setOffset(offset + limit)}>
+              <ChevronRight size={13} />
+            </button>
+            <select className="text-input db-page-size" value={limit} onChange={(e) => (setLimit(Number(e.target.value)), setOffset(0))}>
+              {PAGE_SIZES.map((n) => (
+                <option key={n} value={n}>
+                  {t("db.table.perPage", { count: n })}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              title={t("db.table.count")}
+              onClick={() => void db.count(paneId, table, filterSql).then(setCount, (e) => onToast(String(e)))}
+            >
+              <Hash size={13} />
+            </button>
+          </div>
+        </>
+      ) : (
+        <DbStructure meta={meta} />
+      )}
+
+      {viewer && viewerCol && (
+        <DbCellViewer
+          column={viewerCol.name}
+          dbType={viewerCol.dbType}
+          kind={viewerCol.kind}
+          value={rowAt(viewer.row)[viewer.col]}
+          onClose={() => setViewer(null)}
+          onSave={editable && viewerCol.name !== ROWID ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
+        />
+      )}
+      {preview && <DbSqlPreviewDialog statements={preview.statements} busy={preview.busy} error={preview.error} onConfirm={() => void commit()} onClose={() => setPreview(null)} />}
+      {exporting && (
+        <DbExportDialog
+          paneId={paneId}
+          name={table.name}
+          source={{ kind: "table", request: { table, filter: filterSql, order, offset: 0, limit: 0, rowid: false }, key: meta.rowKey.filter((k) => k !== ROWID) }}
+          onClose={() => setExporting(false)}
+          onDone={onToast}
+        />
+      )}
+      {importing && (
+        <DbImportDialog
+          paneId={paneId}
+          table={table}
+          columns={meta.columns.map((c) => c.name)}
+          onClose={() => setImporting(false)}
+          onDone={(m) => (onToast(m), setReloadKey((k) => k + 1))}
+        />
+      )}
+    </div>
+  );
+};
+
+const DbStructure: React.FC<{ meta: TableInfo }> = ({ meta }) => {
+  const { t } = useTranslation();
+  return (
+    <div className="db-structure">
+      <h4>{t("db.table.columns")}</h4>
+      <table className="manager-table db-structure-table">
+        <thead>
+          <tr>
+            <th>{t("db.table.colName")}</th>
+            <th>{t("db.table.colType")}</th>
+            <th>{t("db.table.colNull")}</th>
+            <th>{t("db.table.colDefault")}</th>
+            <th>{t("db.table.colKey")}</th>
+            <th>{t("db.table.colComment")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {meta.columns.map((c) => (
+            <tr key={c.name}>
+              <td className="db-mono">{c.name}</td>
+              <td className="db-mono">{c.dbType}</td>
+              <td>{c.nullable ? "✓" : ""}</td>
+              <td className="db-mono">{c.default ?? ""}</td>
+              <td>{[c.key ? "PK" : "", c.auto ? "AUTO" : ""].filter(Boolean).join(" ")}</td>
+              <td>{c.comment ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {meta.indexes.length > 0 && (
+        <>
+          <h4>{t("db.table.indexes")}</h4>
+          <table className="manager-table db-structure-table">
+            <thead>
+              <tr>
+                <th>{t("db.table.colName")}</th>
+                <th>{t("db.table.indexColumns")}</th>
+                <th>{t("db.table.unique")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {meta.indexes.map((i) => (
+                <tr key={i.name}>
+                  <td className="db-mono">{i.name}</td>
+                  <td className="db-mono">{i.columns.join(", ")}</td>
+                  <td>{i.primary ? "PRIMARY" : i.unique ? "UNIQUE" : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {meta.ddl && (
+        <>
+          <h4>DDL</h4>
+          <pre className="db-sql-preview">{meta.ddl}</pre>
+        </>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,94 @@
+// Showing and editing database cells (Rust `db/value.rs`).
+import type { Cell, CellObject, ColKind } from "../types/db";
+
+function obj(v: Cell): CellObject | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as CellObject) : null;
+}
+
+export function isCut(v: Cell): boolean {
+  return obj(v)?.cut === true;
+}
+
+export function isBinary(v: Cell): boolean {
+  return typeof obj(v)?.$bin === "string";
+}
+
+/** Text for the grid (one line, shortened). NULL is shown by the caller. */
+export function cellText(v: Cell, max = 500): string {
+  if (v === null) return "";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number") return String(v);
+  if (typeof v === "string") return oneLine(v, max);
+  const o = obj(v);
+  if (o?.$bin !== undefined) {
+    const hex = String(o.$bin);
+    const shown = hex.length > 64 ? `${hex.slice(0, 64)}…` : hex;
+    return `0x${shown} (${formatBytes(o.len ?? hex.length / 2)})`;
+  }
+  if (o?.$text !== undefined) return oneLine(String(o.$text), max);
+  return oneLine(JSON.stringify(v), max);
+}
+
+function oneLine(s: string, max: number): string {
+  const flat = s.length > max ? `${s.slice(0, max)}…` : s;
+  return flat.replace(/\r\n|\r|\n/g, "↵").replace(/\t/g, "  ");
+}
+
+/** Full text (cell viewer, copy). */
+export function cellFullText(v: Cell): string {
+  if (v === null) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  const o = obj(v);
+  if (o?.$bin !== undefined) return `0x${o.$bin}`;
+  if (o?.$text !== undefined) return String(o.$text);
+  return JSON.stringify(v, null, 2);
+}
+
+/** Copy text: tab-separated values as spreadsheets paste them. */
+export function cellCopyText(v: Cell, nullText = "NULL"): string {
+  if (v === null) return nullText;
+  const t = cellFullText(v);
+  return /[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function isNumericKind(kind: ColKind): boolean {
+  return kind === "number";
+}
+
+/**
+ * The cell for text typed into the grid editor. Numbers stay text (the server converts;
+ * big integers and decimals keep every digit), `0x…` in a binary column is bytes.
+ */
+export function parseEditInput(text: string, kind: ColKind): Cell {
+  if (kind === "binary") {
+    const hex = text.trim().replace(/^0x/i, "");
+    if (/^([0-9a-f]{2})*$/i.test(hex)) return { $bin: hex.toLowerCase(), len: hex.length / 2 };
+  }
+  if (kind === "bool") {
+    const t = text.trim().toLowerCase();
+    if (["true", "1", "t", "yes"].includes(t)) return true;
+    if (["false", "0", "f", "no"].includes(t)) return false;
+  }
+  return text;
+}
+
+/** The text the editor starts with for a cell. */
+export function editText(v: Cell): string {
+  if (v === null) return "";
+  return cellFullText(v);
+}
+
+/** Whether an edited value is the original one ("5" typed over 5 counts as unchanged). */
+export function sameCell(a: Cell, b: Cell): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  if (typeof a !== "object" && typeof b !== "object") return String(a) === String(b);
+  return JSON.stringify(a) === JSON.stringify(b);
+}

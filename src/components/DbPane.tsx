@@ -1,0 +1,511 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Boxes, Database, FileCode2, KeyRound, Plus, RotateCw, Table2, Terminal, X } from "lucide-react";
+import { db } from "../services/db";
+import { setDbPaneDirty } from "../services/dbPanes";
+import type { DbInfo, TableRef } from "../types/db";
+import type { TerminalLeafNode } from "../types/domain";
+import { dbConfigOf, dbEngineLabel, dbTargetSummary } from "../utils/dbSession";
+import { confirmAsk } from "../utils/confirm";
+import { DbObjectTree } from "./DbObjectTree";
+import { DbEditorTab } from "./DbEditorTab";
+import { DbTableTab } from "./DbTableTab";
+import { DbRedisBrowser } from "./DbRedisBrowser";
+import { DbMongoConsole, DbMongoTab } from "./DbMongoTab";
+import { DbExportDialog, DbImportDialog } from "./DbDialogs";
+import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
+import type { MenuItem } from "./ContextMenu";
+import "../styles/db.css";
+
+interface DbPaneProps {
+  leaf: TerminalLeafNode;
+  visible: boolean;
+  isActive: boolean;
+  extras: PaneExtras;
+  onActivate: (paneId: string) => void;
+  onReconnectPane: (paneId: string, creds?: ReconnectCredentials) => void;
+}
+
+type TabKind = "editor" | "table" | "mongo" | "mongoConsole";
+
+interface DbTab {
+  id: string;
+  kind: TabKind;
+  title: string;
+  table?: TableRef;
+  view?: "data" | "structure";
+  database: string;
+  schema: string;
+  sql: string;
+}
+
+const noop = () => {};
+let seq = 0;
+const newId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+const DRAFT_KEY = "nexterm.db.drafts";
+function loadDraft(sessionId: string): string {
+  try {
+    return JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}")[sessionId] ?? "";
+  } catch {
+    return "";
+  }
+}
+function saveDraft(sessionId: string, sql: string): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}");
+    if (sql.trim()) all[sessionId] = sql.slice(0, 200_000);
+    else delete all[sessionId];
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(all));
+  } catch {
+    /* drafts are a convenience */
+  }
+}
+
+/**
+ * A database session: object tree on the left, tabs (SQL editors, tables, collections) on
+ * the right; Redis gets its key browser instead. The backend keeps the connections
+ * (`src-tauri/src/db/`); this pane only asks for what it shows.
+ */
+export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras, onActivate, onReconnectPane }) => {
+  const { t } = useTranslation();
+  const paneId = leaf.paneId;
+  const session = leaf.session;
+  const cfg = dbConfigOf(session);
+  const [info, setInfo] = useState<DbInfo | null>(null);
+  const [databases, setDatabases] = useState<string[]>([]);
+  const [tabs, setTabs] = useState<DbTab[]>([]);
+  const [active, setActive] = useState("");
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [treeWidth, setTreeWidth] = useState(260);
+  const [schemaVersion, setSchemaVersion] = useState(0);
+  const schemaChanged = useCallback(() => setSchemaVersion((v) => v + 1), []);
+  const [exporting, setExporting] = useState<TableRef | null>(null);
+  const [importing, setImporting] = useState<{ table: TableRef; columns: string[] } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // ---- login: asked when the server refused it.
+  const [authOpen, setAuthOpen] = useState(false);
+  const [userInput, setUserInput] = useState(session.username);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [remember, setRemember] = useState(true);
+
+  // ---- connect (again on every reconnect)
+  useEffect(() => {
+    if (authOpen) return;
+    let alive = true;
+    setInfo(null);
+    void db
+      .connect(paneId, session)
+      .then(async (i) => {
+        if (!alive) return;
+        setInfo(i);
+        if (i.engine !== "redis") {
+          const dbs = await db.tree(paneId, []).catch(() => []);
+          if (alive) setDatabases(dbs.map((d) => d.name));
+        }
+      })
+      // The pane shows failures from `terminal-state`; a superseded attempt is not one.
+      .catch((e) => alive && console.warn("db connect failed", e));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, leaf.reconnectCount, authOpen]);
+
+  // No saved password and the connection failed: ask for the login (once per attempt).
+  const askedFor = useRef(-1);
+  useEffect(() => {
+    if (leaf.status !== "error" || cfg.engine === "sqlite" || askedFor.current === leaf.reconnectCount) return;
+    if (session.password || session.credentialId) return;
+    askedFor.current = leaf.reconnectCount;
+    setUserInput(session.username);
+    setAuthOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaf.status, leaf.reconnectCount]);
+
+  // A first editor tab once connected (SQL engines), with the last draft.
+  useEffect(() => {
+    if (!info || tabs.length || info.engine === "redis" || info.engine === "mongodb") return;
+    const id = newId();
+    setTabs([{ id, kind: "editor", title: "", database: info.database, schema: "", sql: loadDraft(session.id) }]);
+    setActive(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info]);
+
+  // Closing the app tab: the backend drops every connection; also tell the app what would be lost.
+  const anyDirty = Object.values(dirty).some(Boolean);
+  useEffect(() => {
+    setDbPaneDirty(paneId, anyDirty ? "edits" : null);
+    return () => setDbPaneDirty(paneId, null);
+  }, [paneId, anyDirty]);
+
+  const openTab = useCallback((tab: Omit<DbTab, "id">, reuse?: (t: DbTab) => boolean) => {
+    setTabs((list) => {
+      const found = reuse ? list.find(reuse) : undefined;
+      if (found) {
+        setActive(found.id);
+        return found.kind === "table" && tab.view && found.view !== tab.view ? list.map((x) => (x.id === found.id ? { ...x, view: tab.view } : x)) : list;
+      }
+      const id = newId();
+      setActive(id);
+      return [...list, { ...tab, id }];
+    });
+  }, []);
+
+  const openObject = useCallback(
+    (table: TableRef, view: "data" | "structure" = "data") => {
+      const same = (x: DbTab) => Boolean(x.table && x.table.database === table.database && x.table.schema === table.schema && x.table.name === table.name);
+      if (info?.engine === "mongodb") {
+        openTab({ kind: "mongo", title: table.name, table, database: table.database, schema: "", sql: "" }, same);
+      } else {
+        openTab({ kind: "table", title: table.name, table, view, database: table.database, schema: table.schema, sql: "" }, same);
+      }
+    },
+    [info, openTab]
+  );
+
+  const newQuery = useCallback(
+    (database: string, schema: string, sql = "") => {
+      if (info?.engine === "mongodb") {
+        openTab({ kind: "mongoConsole", title: database || "admin", database, schema: "", sql: "" });
+        return;
+      }
+      openTab({ kind: "editor", title: "", database: database || info?.database || "", schema, sql });
+    },
+    [info, openTab]
+  );
+
+  const closeTab = async (id: string) => {
+    const tab = tabs.find((x) => x.id === id);
+    if (!tab) return;
+    if (dirty[id] && !(await confirmAsk(t(tab.kind === "editor" ? "db.confirm.closeTx" : "db.confirm.closeEdits")))) return;
+    if (tab.kind === "editor") db.tabClose(paneId, id);
+    setTabs((list) => {
+      const i = list.findIndex((x) => x.id === id);
+      const next = list.filter((x) => x.id !== id);
+      if (active === id) setActive(next[Math.min(i, next.length - 1)]?.id ?? "");
+      return next;
+    });
+    setDirty((d) => {
+      const { [id]: _, ...rest } = d;
+      void _;
+      return rest;
+    });
+  };
+
+  const setTabDirty = useCallback((id: string, v: boolean) => setDirty((d) => (d[id] === v ? d : { ...d, [id]: v })), []);
+  const dirtySetters = useRef(new Map<string, (v: boolean) => void>());
+  const dirtyFor = (id: string) => {
+    let f = dirtySetters.current.get(id);
+    if (!f) {
+      f = (v: boolean) => setTabDirty(id, v);
+      dirtySetters.current.set(id, f);
+    }
+    return f;
+  };
+  const sqlSetters = useRef(new Map<string, (sql: string) => void>());
+  const sqlFor = (id: string, first: boolean) => {
+    let f = sqlSetters.current.get(id);
+    if (!f) {
+      f = (sql: string) => {
+        if (first) saveDraft(session.id, sql);
+      };
+      sqlSetters.current.set(id, f);
+    }
+    return f;
+  };
+  const titleSetters = useRef(new Map<string, (title: string) => void>());
+  const titleFor = (id: string) => {
+    let f = titleSetters.current.get(id);
+    if (!f) {
+      f = (title: string) => setTabs((list) => list.map((x) => (x.id === id && x.title !== title ? { ...x, title } : x)));
+      titleSetters.current.set(id, f);
+    }
+    return f;
+  };
+
+  const tableMenu = (table: TableRef): MenuItem[] => {
+    if (!info || info.engine === "mongodb") return [];
+    const items: MenuItem[] = [{ label: t("db.export.title"), onClick: () => setExporting(table) }];
+    if (info.editable && table.kind !== "view") {
+      items.push({
+        label: t("db.import.title"),
+        onClick: () =>
+          void db.tableInfo(paneId, table).then(
+            (m) => setImporting({ table, columns: m.columns.map((c) => c.name) }),
+            (e) => extras.onToast(String(e))
+          ),
+      });
+    }
+    return items;
+  };
+
+  // App-level pane commands.
+  useEffect(() => {
+    const api: PaneApi = {
+      copy: () => document.execCommand("copy"),
+      paste: noop,
+      selectAll: noop,
+      clear: noop,
+      find: noop,
+      focus: () => containerRef.current?.focus(),
+      toggleTimestamps: noop,
+      reset: noop,
+      clearScrollback: noop,
+      saveToFile: noop,
+      pasteText: noop,
+      foldAll: noop,
+      unfoldAll: noop,
+      sendText: noop,
+      onekey: noop,
+    };
+    extras.registerTerminal(paneId, api);
+    return () => extras.registerTerminal(paneId, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId]);
+
+  // Tree / tabs splitter.
+  const dragging = useRef(false);
+  useEffect(() => {
+    const move = (e: MouseEvent) => {
+      if (!dragging.current || !containerRef.current) return;
+      const r = containerRef.current.getBoundingClientRect();
+      setTreeWidth(Math.min(600, Math.max(160, e.clientX - r.left)));
+    };
+    const up = () => (dragging.current = false);
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    return () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+  }, []);
+
+  const failed = leaf.status === "disconnected" || leaf.status === "error";
+  const connecting = leaf.status === "connecting" || (!info && !failed);
+  const firstEditor = tabs.find((x) => x.kind === "editor")?.id;
+  const tabIcon = (k: TabKind) =>
+    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "mongoConsole" ? <Terminal size={12} /> : <Table2 size={12} />;
+  const title = useMemo(() => dbTargetSummary(session), [session]);
+
+  const submitAuth = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthOpen(false);
+    const password = passwordInput;
+    setPasswordInput("");
+    onReconnectPane(paneId, { username: userInput.trim(), password, remember });
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="db-pane"
+      tabIndex={-1}
+      onMouseDown={() => onActivate(paneId)}
+      data-active={isActive || undefined}
+      style={{ display: visible ? "flex" : "none" }}
+    >
+      {info && info.engine === "redis" ? (
+        <DbRedisBrowser paneId={paneId} info={info} visible={visible} onToast={extras.onToast} />
+      ) : info ? (
+        <>
+          <div className="db-side" style={{ width: treeWidth }}>
+            <div className="db-side-head" title={title}>
+              <Database size={13} />
+              <span className="db-side-title">{dbEngineLabel(cfg)}</span>
+              <span className="db-side-version">{info.version}</span>
+              {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
+            </div>
+            <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
+          </div>
+          <div className="db-vsplit" onMouseDown={() => (dragging.current = true)} />
+          <div className="db-main">
+            <div className="db-tabs">
+              {tabs.map((tab) => (
+                <div
+                  key={tab.id}
+                  className={`db-tab ${tab.id === active ? "active" : ""}`}
+                  onClick={() => setActive(tab.id)}
+                  onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
+                  title={tab.table ? `${tab.table.database}${tab.table.schema ? `.${tab.table.schema}` : ""}.${tab.table.name}` : tab.title}
+                >
+                  {tabIcon(tab.kind)}
+                  <span className="db-tab-title">{tab.kind === "editor" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
+                  {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
+                  <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("db.newQuery")} onClick={() => newQuery(info.database, "")}>
+                <Plus size={13} />
+              </button>
+            </div>
+            <div className="db-tab-body">
+              {tabs.length === 0 && (
+                <div className="db-placeholder">
+                  <Database size={28} />
+                  <span>{info.engine === "mongodb" ? t("db.mongo.pick") : t("db.pickTable")}</span>
+                </div>
+              )}
+              {tabs.map((tab) => {
+                const shown = tab.id === active;
+                switch (tab.kind) {
+                  case "editor":
+                    return (
+                      <DbEditorTab
+                        key={tab.id}
+                        paneId={paneId}
+                        tabId={tab.id}
+                        sessionId={session.id}
+                        info={info}
+                        databases={databases}
+                        initialDatabase={tab.database}
+                        initialSchema={tab.schema}
+                        initialSql={tab.sql}
+                        visible={shown}
+                        onToast={extras.onToast}
+                        onDirty={dirtyFor(tab.id)}
+                        onSqlChange={sqlFor(tab.id, tab.id === firstEditor)}
+                        onTitle={titleFor(tab.id)}
+                        onSchemaChange={schemaChanged}
+                      />
+                    );
+                  case "table":
+                    return (
+                      <DbTableTab
+                        key={tab.id}
+                        paneId={paneId}
+                        info={info}
+                        table={tab.table!}
+                        initialView={tab.view ?? "data"}
+                        visible={shown}
+                        onToast={extras.onToast}
+                        onDirty={dirtyFor(tab.id)}
+                        onQuery={(sql) => newQuery(tab.table!.database, tab.table!.schema, sql)}
+                      />
+                    );
+                  case "mongo":
+                    return <DbMongoTab key={tab.id} paneId={paneId} info={info} collection={tab.table!} visible={shown} onToast={extras.onToast} />;
+                  case "mongoConsole":
+                    return <DbMongoConsole key={tab.id} paneId={paneId} database={tab.database} visible={shown} />;
+                }
+              })}
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="db-connecting">
+          {connecting ? (
+            <>
+              <Database size={28} />
+              <span>{t("db.connecting", { target: title })}</span>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {authOpen && (
+        <div className="pane-auth-overlay" onMouseDown={(e) => e.stopPropagation()}>
+          <form className="pane-auth-card" onSubmit={submitAuth}>
+            <div className="pane-auth-header">
+              <KeyRound size={16} />
+              <span>
+                {t("db.authTitle")} — {title}
+              </span>
+            </div>
+            <input type="text" className="text-input" autoFocus={!userInput.trim()} placeholder={t("db.user")} value={userInput} onChange={(e) => setUserInput(e.target.value)} />
+            <input
+              type="password"
+              className="text-input"
+              autoFocus={Boolean(userInput.trim())}
+              placeholder={t("db.password")}
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+            />
+            <div className="pane-auth-footer">
+              <label className="checkbox-row">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                <span>{t("pane.rememberPwd")}</span>
+              </label>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setAuthOpen(false)}>
+                {t("db.cancel")}
+              </button>
+              <button type="submit" className="btn-primary btn-sm">
+                {t("pane.connectNow")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {failed && !authOpen && (
+        <div className="pane-disconnect-banner">
+          <span>
+            {leaf.status === "error" ? t("pane.connFailed") : t("pane.sessionEnded")}
+            {leaf.statusMessage ? `: ${leaf.statusMessage}` : ""}
+          </span>
+          <div className="banner-actions">
+            {cfg.engine !== "sqlite" && (
+              <button
+                type="button"
+                className="btn-ghost btn-xs"
+                onClick={() => {
+                  setUserInput(session.username);
+                  setAuthOpen(true);
+                }}
+              >
+                {t("desktop.enterCredentials")}
+              </button>
+            )}
+            <button type="button" className="btn-primary btn-xs" onClick={() => onReconnectPane(paneId)}>
+              <RotateCw size={12} /> {t("pane.reconnect")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {exporting && (
+        <DbExportDialog
+          paneId={paneId}
+          name={exporting.name}
+          source={{ kind: "table", request: { table: exporting, filter: "", order: [], offset: 0, limit: 0, rowid: false }, key: [] }}
+          onClose={() => setExporting(null)}
+          onDone={extras.onToast}
+        />
+      )}
+      {importing && <DbImportDialog paneId={paneId} table={importing.table} columns={importing.columns} onClose={() => setImporting(null)} onDone={extras.onToast} />}
+    </div>
+  );
+};
+
+/** A rendering error in a database pane stays in the pane (the rest of the window keeps working). */
+export class DbPaneBoundary extends React.Component<{ children: React.ReactNode; onRetry: () => void; retryLabel: string; title: string }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(e: unknown) {
+    return { error: e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e) };
+  }
+  componentDidCatch(e: unknown) {
+    console.error("database pane crashed", e);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="db-crashed">
+        <strong>{this.props.title}</strong>
+        <pre>{this.state.error}</pre>
+        <button
+          type="button"
+          className="btn-primary btn-xs"
+          onClick={() => {
+            this.setState({ error: null });
+            this.props.onRetry();
+          }}
+        >
+          {this.props.retryLabel}
+        </button>
+      </div>
+    );
+  }
+}

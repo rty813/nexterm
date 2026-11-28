@@ -557,6 +557,9 @@ impl ConnectionManager {
         if config.protocol.is_desktop() {
             anyhow::bail!("RDP / VNC 会话是远程桌面窗格，不经过终端连接");
         }
+        if !config.protocol.is_terminal() {
+            anyhow::bail!("数据库会话不是终端，不经过终端连接");
+        }
         // A running log keeps recording across reconnects of the same pane.
         let (log, reuse): (SharedLog, Option<SshLink>) = {
             let map = lock(&self.sessions);
@@ -642,7 +645,8 @@ impl ConnectionManager {
             | ProtocolType::Custom
             | ProtocolType::Serial
             | ProtocolType::Rdp
-            | ProtocolType::Vnc => {
+            | ProtocolType::Vnc
+            | ProtocolType::Database => {
                 let is_serial = config.protocol == ProtocolType::Serial;
                 let spawned = if is_serial {
                     spawn_serial_session(instance_id.clone(), config, Arc::clone(&scoped_sink))

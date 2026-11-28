@@ -273,6 +273,7 @@ fn parse_windterm_sessions_with_login(
             skip_host_key_check: obj.get("ssh.verifyServerFingerprint").and_then(|v| v.as_bool()) == Some(false),
             desktop: None,
             adb: None,
+            db: None,
             extra: match get_str("session.dataType") {
                 Some(t) if t.eq_ignore_ascii_case("binary") => {
                     [("dataType".to_string(), Value::from("binary"))].into_iter().collect()

@@ -1,6 +1,7 @@
 import React from "react";
 import {
   Cpu,
+  Database,
   GitBranch,
   Monitor,
   MonitorPlay,
@@ -82,6 +83,12 @@ export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
       return (
         <span className="proto-badge proto-serial" title="Serial">
           <Usb size={size} />
+        </span>
+      );
+    case "database":
+      return (
+        <span className="proto-badge proto-database" title="Database">
+          <Database size={size} />
         </span>
       );
     case "adb":

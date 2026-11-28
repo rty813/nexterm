@@ -10,11 +10,40 @@ export type ProtocolType =
   | "telnet"
   | "rdp"
   | "vnc"
-  | "adb";
+  | "adb"
+  | "database";
 
 /** RDP / VNC: graphical panes (`DesktopPane`), not terminals. */
 export function isDesktopProtocol(protocol: ProtocolType | undefined): boolean {
   return protocol === "rdp" || protocol === "vnc";
+}
+
+/** Database engines (Rust `db::config::Engine`). */
+export type DbEngine = "mysql" | "postgres" | "sqlite" | "sqlserver" | "redis" | "mongodb" | "clickhouse";
+
+export type DbTlsMode = "" | "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
+
+/** Database session options (Rust `DbConfig`). The server is `host` / `port`. */
+export interface DbConfig {
+  engine: DbEngine;
+  /** A server speaking the engine's protocol: "mariadb", "tidb", ... ("" the engine itself). */
+  variant: string;
+  database: string;
+  /** SQLite database file. */
+  file: string;
+  readOnly: boolean;
+  tls?: { mode: DbTlsMode; caFile: string; clientCert: string; clientKey: string } | null;
+  /** Engine options: redis {db}, mongodb {uri, authSource, replicaSet, directConnection},
+   *  sqlserver {auth, instance}, clickhouse {https}, sqlite {create}, all {queryTimeout, connectTimeout}. */
+  options?: Record<string, unknown> | null;
+  /** Pane state (frontend only). */
+  view?: Record<string, unknown> | null;
+}
+
+/** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */
+export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | undefined): boolean {
+  if (!s) return true;
+  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && !(s.protocol === "adb" && s.adb?.view === "logcat");
 }
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
@@ -160,6 +189,8 @@ export interface SessionConfig {
   jumpHost?: JumpHostConfig | null;
   /** ADB device and view (shell terminal or logcat tab). */
   adb?: AdbConfig | null;
+  /** Database engine and options (protocol "database"). */
+  db?: DbConfig | null;
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;

@@ -1116,6 +1116,9 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         (Some(key), None) => {
             let sessions = saved_sessions(ctx)?;
             let s = find_session(&sessions, key)?;
+            if !s.protocol.is_terminal() || s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
+                return Err(format!("「{}」不是终端会话（数据库 / 远程桌面 / Logcat），不能用 MCP 读屏或输入，请让用户在 Nexterm 里打开。", s.label));
+            }
             request.session_id = Some(s.id.clone());
             request.label = s.label.clone();
             request.summary = session_summary(s);
@@ -1123,6 +1126,10 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         (None, Some(t)) => {
             if t.contains(['\n', '\r']) || t.chars().count() > 300 {
                 return Err("target 必须是一行快速连接地址".into());
+            }
+            const DB_SCHEMES: &[&str] = &["mysql", "mariadb", "postgres", "postgresql", "pg", "sqlserver", "mssql", "redis", "rediss", "mongodb", "mongodb+srv", "clickhouse", "sqlite"];
+            if t.split_once("://").is_some_and(|(scheme, _)| DB_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())) {
+                return Err("数据库连接不是终端，不能用 MCP 读屏或输入，请让用户在 Nexterm 里打开。".into());
             }
             request.target = Some(t.to_string());
             request.label = t.to_string();
