@@ -13,7 +13,9 @@ import {
   rulesSql,
   sortOrder,
   sqlSuggestion,
-  toggleSort,
+  opArity,
+  quickFilterOps,
+  setSortDir,
   type FilterOp,
   type FilterNode,
   type FilterRule,
@@ -207,10 +209,10 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     }
   };
 
-  /** A header click sorts at once (and shows in the editor). */
-  const sortBy = (name: string, add: boolean) => {
+  /** The header menu sorts at once (and shows in the editor). */
+  const sortBy = (name: string, dir: "asc" | "desc" | null, add: boolean) => {
     if (name === ROWID) return;
-    const next = toggleSort(applied.sorts, name, add);
+    const next = setSortDir(applied.sorts, name, dir, add);
     setSorts(next);
     applyPanel({ rules: applied.rules, sorts: next });
   };
@@ -236,16 +238,21 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     const col = columns[c];
     if (!col) return [];
     const v = rowAt(r)[c];
-    const text = v === null ? "" : typeof v === "object" ? "" : String(v);
+    // Binary and cut values cannot be compared: only NULL checks.
+    const comparable = v === null || typeof v !== "object";
+    const text = comparable && v !== null ? String(v) : "";
+    const short = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+    const ops = quickFilterOps(comparable ? v : null, col.kind !== "number" && col.kind !== "bool" && col.kind !== "time");
     const items: MenuItem[] = [
       {
         label: t("db.filter.by"),
-        children: [
-          { label: v === null ? `${col.name} IS NULL` : `${col.name} = ${text}`, disabled: typeof v === "object" && v !== null, onClick: () => addFilter(col.name, v === null ? "isNull" : "=", text) },
-          { label: v === null ? `${col.name} IS NOT NULL` : `${col.name} <> ${text}`, disabled: typeof v === "object" && v !== null, onClick: () => addFilter(col.name, v === null ? "notNull" : "!=", text) },
-          { label: `${col.name} IS NULL`, onClick: () => addFilter(col.name, "isNull", "") },
-        ],
+        children: ops.map((op) => ({
+          label: opArity(op) === 0 ? `${col.name} ${t(`db.filter.ops.${op}`)}` : `${col.name} ${t(`db.filter.ops.${op}`)} ${short}`,
+          onClick: () => addFilter(col.name, op, opArity(op) === 0 ? "" : text),
+        })),
       },
+      { label: t("db.grid.sortAscBy", { column: col.name }), onClick: () => sortBy(col.name, "asc", false) },
+      { label: t("db.grid.sortDescBy", { column: col.name }), onClick: () => sortBy(col.name, "desc", false) },
     ];
     if (editable) {
       const dataRows = rows.filter((x) => x < loaded);
@@ -387,7 +394,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 hidden={hidden}
                 keyColumns={meta.rowKey}
                 sort={order}
-                onSort={sortBy}
+                onSortSet={sortBy}
                 onEdit={editable ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
                 onOpenCell={(row, col) => setViewer({ row: abs(row), col })}
                 onOpenRow={(r) => setRowView(abs(r))}

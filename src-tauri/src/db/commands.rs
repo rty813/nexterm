@@ -22,7 +22,28 @@ use crate::AppContext;
 type R<T> = Result<T, String>;
 
 fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
+    tidy_error(&format!("{e:#}"))
+}
+
+/// MongoDB driver errors end in the labels and a dump of the server's raw reply; the message
+/// before them says everything ("Kind: Command failed: Error code 67 (CannotCreateIndex): …").
+fn tidy_error(text: &str) -> String {
+    let cut = [", labels: {", ", labels: Some("].iter().filter_map(|m| text.find(m)).min();
+    let t = match cut {
+        Some(i) => &text[..i],
+        None => text,
+    };
+    t.strip_prefix("Kind: ").unwrap_or(t).to_string()
+}
+
+#[cfg(test)]
+mod error_tests {
+    #[test]
+    fn tidies_driver_errors() {
+        let raw = r#"Kind: Command failed: Error code 67 (CannotCreateIndex): TTL indexes are single-field indexes, labels: {}, source: None, server response: Some(RawDocumentBuf { data: "fd00" })"#;
+        assert_eq!(super::tidy_error(raw), "Command failed: Error code 67 (CannotCreateIndex): TTL indexes are single-field indexes");
+        assert_eq!(super::tidy_error("plain"), "plain");
+    }
 }
 
 fn pane(ctx: &AppContext, instance_id: &str) -> R<Arc<PaneDb>> {

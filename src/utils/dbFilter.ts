@@ -488,3 +488,23 @@ export function timeForPicker(v: string): string {
   const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(:\d{2})?)/.exec(v.trim());
   return m ? `${m[1]}T${m[2]}` : "";
 }
+
+/**
+ * Sets the sort of a column from the header menu: `dir` null takes the column out; `add`
+ * keeps the other columns (the column keeps its place, or is added last), otherwise it replaces them.
+ */
+export function setSortDir(sorts: SortRule[], column: string, dir: "asc" | "desc" | null, add: boolean): SortRule[] {
+  const live = sorts.filter((s) => s.enabled);
+  if (dir === null) return live.filter((s) => s.column !== column);
+  const desc = dir === "desc";
+  if (!add) return [newSortRule(column, desc)];
+  return live.some((s) => s.column === column) ? live.map((s) => (s.column === column ? { ...s, desc } : s)) : [...live, newSortRule(column, desc)];
+}
+
+/** Conditions a cell's value offers in its "Filter by this value" menu. */
+export function quickFilterOps(value: unknown, textual: boolean): FilterOp[] {
+  if (value === null || value === undefined) return ["isNull", "notNull"];
+  const ops: FilterOp[] = ["=", "!=", "<", "<=", ">", ">="];
+  if (textual) ops.push("contains", "notContains", "startsWith", "endsWith");
+  return [...ops, "isNull", "notNull"];
+}

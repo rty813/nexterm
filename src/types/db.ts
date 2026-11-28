@@ -199,4 +199,6 @@ export type MongoWrite =
   | { op: "insert"; doc: unknown }
   | { op: "replace"; id: unknown; doc: unknown }
   | { op: "delete"; id: unknown }
+  /** One field (dotted path) of a document; `value` is its Extended JSON text. */
+  | { op: "set"; id: unknown; field: string; value: string }
   | { op: "dropCollection" };

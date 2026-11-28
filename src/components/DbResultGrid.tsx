@@ -41,9 +41,19 @@ interface DbResultGridProps {
   hidden?: Set<string>;
   /** Present: cells can be edited. */
   onEdit?: (row: number, col: number, value: Cell) => void;
-  /** Header click: sort by this column. */
+  /** The order shown in the header (arrows). */
   sort?: [string, boolean][];
-  onSort?: (column: string, add: boolean) => void;
+  /** Present: double-clicking (or right-clicking) a header offers ascending / descending.
+   *  `add` keeps the other sort columns; `dir` null takes this column out. */
+  onSortSet?: (column: string, dir: "asc" | "desc" | null, add: boolean) => void;
+  /** A header double-click; true when it was handled (the sort menu does not open). */
+  onHeaderDoubleClick?: (column: string) => boolean;
+  /** Extra items for the header menu. */
+  headerMenu?: (column: string) => MenuItem[];
+  /** A cell double-click; true when it was handled (no editing then). */
+  onCellDoubleClick?: (row: number, col: number) => boolean;
+  /** Edits reach `onEdit` as the text typed (the caller converts it). */
+  rawEdit?: boolean;
   onOpenCell?: (row: number, col: number) => void;
   /** Extra items for the cell menu. */
   extraMenu?: (row: number, col: number, selectedRows: number[]) => MenuItem[];
@@ -59,7 +69,7 @@ interface DbResultGridProps {
 
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSort, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -155,7 +165,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const commitEdit = (text: string, setNull = false) => {
     if (!editing || !onEdit) return;
     const col = colAt(editing.pos.col);
-    onEdit(editing.pos.row, col, setNull ? null : parseEditInput(text, columns[col].kind));
+    onEdit(editing.pos.row, col, setNull ? null : rawEdit ? text : parseEditInput(text, columns[col].kind));
     setEditing(null);
     scroll.current?.focus();
   };
@@ -242,6 +252,30 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     openMenu(e, items);
   };
 
+  /** The header menu: sort ascending / descending (alone or after the others), and the caller's items. */
+  const openHeaderMenu = (e: React.MouseEvent, name: string) => {
+    e.preventDefault();
+    const items: MenuItem[] = [];
+    if (onSortSet) {
+      const cur = sort.find(([n]) => n === name);
+      const others = sort.some(([n]) => n !== name);
+      items.push(
+        { label: t("db.grid.sortAsc"), checked: cur ? !cur[1] && sort.length === 1 : false, onClick: () => onSortSet(name, "asc", false) },
+        { label: t("db.grid.sortDesc"), checked: cur ? cur[1] && sort.length === 1 : false, onClick: () => onSortSet(name, "desc", false) }
+      );
+      if (others) {
+        items.push(
+          { label: t("db.grid.sortAddAsc"), onClick: () => onSortSet(name, "asc", true) },
+          { label: t("db.grid.sortAddDesc"), onClick: () => onSortSet(name, "desc", true) }
+        );
+      }
+      if (cur) items.push({ label: t("db.grid.sortOff"), onClick: () => onSortSet(name, null, true) });
+    }
+    const extra = headerMenu?.(name) ?? [];
+    if (extra.length) items.push(...(items.length ? [{ type: "separator" } as MenuItem] : []), ...extra);
+    if (items.length) openMenu(e, items);
+  };
+
   // Column resize
   const resizing = useRef<{ i: number; x: number; w: number } | null>(null);
   useEffect(() => {
@@ -285,7 +319,9 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
           style={{ left: offsets[c], width: offsets[c + 1] - offsets[c] }}
           onMouseDown={(e) => onCellDown(e, { row: r, col: c })}
           onMouseEnter={() => onCellEnter({ row: r, col: c })}
-          onDoubleClick={() => startEdit({ row: r, col: c })}
+          onDoubleClick={() => {
+            if (!onCellDoubleClick?.(r, colAt(c))) startEdit({ row: r, col: c });
+          }}
           onContextMenu={(e) => menu(e, { row: r, col: c })}
         >
           {isEditing ? (
@@ -349,7 +385,10 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                   className="db-hcell"
                   style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci] }}
                   title={`${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
-                  onClick={(e) => onSort?.(c.name, e.shiftKey)}
+                  onDoubleClick={(e) => {
+                    if (!onHeaderDoubleClick?.(c.name)) openHeaderMenu(e, c.name);
+                  }}
+                  onContextMenu={(e) => openHeaderMenu(e, c.name)}
                 >
                   {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
                   <span className="db-hname">{c.name}</span>
@@ -358,6 +397,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                   <span
                     className="db-hresize"
                     onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
                     onMouseDown={(e) => {
                       e.stopPropagation();
                       resizing.current = { i: ci, x: e.clientX, w: offsets[ci + 1] - offsets[ci] };

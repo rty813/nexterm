@@ -422,9 +422,13 @@ describe("time values and MongoDB fields in the grid", () => {
     expect(m.getPath(docs[0], "tags.0")).toBe("t");
     expect(m.getPath(docs[0], "addr.nope.x")).toBeUndefined();
     expect(m.docColumns(docs).map((c) => c.name)).toEqual(["_id", "name", "addr", "tags"]);
-    expect(m.docColumns(docs, new Set(["addr"])).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo", "tags"]);
+    expect(m.docColumns(docs, new Set(["addr"])).map((c) => c.name)).toEqual(["_id", "name", "addr", "addr.city", "addr.geo", "tags"]);
     const both = new Set(["addr", "addr.geo"]);
-    expect(m.docColumns(docs, both).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo.lat", "tags"]);
+    expect(m.docColumns(docs, both).map((c) => c.name)).toEqual(["_id", "name", "addr", "addr.city", "addr.geo", "addr.geo.lat", "tags"]);
+    expect(m.docColumns(docs, new Set(["tags"])).map((c) => c.name)).toEqual(["_id", "name", "addr", "tags", "tags.0"]);
+    expect(m.isExpandable([1])).toBe(true);
+    expect(m.isExpandable([])).toBe(false);
+    expect(m.isExpandable({ $date: "x" })).toBe(false);
     expect(m.expandedParent("addr.geo.lat", both)).toBe("addr.geo");
     expect(m.expandedParent("addr.city", both)).toBe("addr");
     expect(m.expandedParent("name", both)).toBeNull();
@@ -439,9 +443,61 @@ describe("time values and MongoDB fields in the grid", () => {
     expect(m.sortPairs('{"a": -1, "b": 1}')).toEqual([["a", true], ["b", false]]);
     expect(m.sortPairs("nope")).toEqual([]);
     const f = await import("../utils/dbFilter");
-    expect(f.rulesMongo([m.quickRule("_id", { $oid: "65a1b2c3d4e5f60718293a4b" }, false)])).toEqual({ _id: { $oid: "65a1b2c3d4e5f60718293a4b" } });
-    expect(f.rulesMongo([m.quickRule("n", 3, true)])).toEqual({ n: { $ne: 3 } });
-    expect(f.rulesMongo([m.quickRule("x", null, false)])).toEqual({ x: null });
-    expect(f.rulesMongo([m.quickRule("x", undefined, true)])).toEqual({ x: { $ne: null } });
+    expect(f.rulesMongo([m.quickRule("_id", { $oid: "65a1b2c3d4e5f60718293a4b" }, "=")])).toEqual({ _id: { $oid: "65a1b2c3d4e5f60718293a4b" } });
+    expect(f.rulesMongo([m.quickRule("n", 3, "!=")])).toEqual({ n: { $ne: 3 } });
+    expect(f.rulesMongo([m.quickRule("n", 3, ">=")])).toEqual({ n: { $gte: 3 } });
+    expect(f.rulesMongo([m.quickRule("at", { $date: "2026-11-28T00:00:00Z" }, "<")])).toEqual({ at: { $lt: { $date: "2026-11-28T00:00:00.000Z" } } });
+    expect(f.rulesMongo([m.quickRule("s", "a.b", "startsWith")])).toEqual({ s: { $regex: String.raw`^a\.b`, $options: "i" } });
+    expect(f.rulesMongo([m.quickRule("x", null, "=")])).toEqual({ x: null });
+    expect(f.rulesMongo([m.quickRule("x", undefined, "notNull")])).toEqual({ x: { $ne: null } });
+    expect(f.quickFilterOps(null, true)).toEqual(["isNull", "notNull"]);
+    expect(f.quickFilterOps(3, false)).toEqual(["=", "!=", "<", "<=", ">", ">=", "isNull", "notNull"]);
+    expect(f.quickFilterOps("x", true)).toContain("contains");
+  });
+});
+
+describe("sorting from headers and editing MongoDB values", () => {
+  it("sets a column's sort", async () => {
+    const f = await import("../utils/dbFilter");
+    let s = f.setSortDir([], "a", "asc", false);
+    expect(f.sortOrder(s)).toEqual([["a", false]]);
+    s = f.setSortDir(s, "b", "desc", true);
+    expect(f.sortOrder(s)).toEqual([["a", false], ["b", true]]);
+    s = f.setSortDir(s, "a", "desc", true);
+    expect(f.sortOrder(s)).toEqual([["a", true], ["b", true]]);
+    expect(f.sortOrder(f.setSortDir(s, "b", "asc", false))).toEqual([["b", false]]);
+    expect(f.sortOrder(f.setSortDir(s, "a", null, true))).toEqual([["b", true]]);
+  });
+
+  it("keeps the type of an edited value", async () => {
+    const m = await import("../utils/dbMongo");
+    expect(m.editedValue("x", " y ")).toEqual({ value: " y " });
+    expect(m.editedValue(1.5, "2e3")).toEqual({ value: 2000 });
+    expect(m.editedValue(1, "abc")).toEqual({ error: "number" });
+    expect(m.editedValue(true, "false")).toEqual({ value: false });
+    expect(m.editedValue(true, "maybe")).toEqual({ error: "bool" });
+    expect(m.editedValue({ $oid: "a" }, 'ObjectId("65A1B2C3D4E5F60718293A4B")')).toEqual({ value: { $oid: "65a1b2c3d4e5f60718293a4b" } });
+    expect(m.editedValue({ $oid: "a" }, "nope")).toEqual({ error: "objectId" });
+    expect(m.editedValue({ $date: "x" }, "2026-11-28T10:00:00Z")).toEqual({ value: { $date: "2026-11-28T10:00:00.000Z" } });
+    expect(m.editedValue({ $numberLong: "1" }, "9007199254740993")).toEqual({ value: { $numberLong: "9007199254740993" } });
+    expect(m.editedValue(null, "5")).toEqual({ value: 5 });
+    expect(m.editedValue(undefined, "hello")).toEqual({ value: "hello" });
+    const d = { _id: 1, a: { b: 1 }, l: [1, 2] };
+    expect(m.setPath(d, "a.b", 2)).toEqual({ _id: 1, a: { b: 2 }, l: [1, 2] });
+    expect(m.setPath(d, "l.1", 9)).toEqual({ _id: 1, a: { b: 1 }, l: [1, 9] });
+    expect(m.setPath(d, "new.x", true)).toEqual({ ...d, new: { x: true } });
+    expect(d.a.b).toBe(1);
+  });
+
+  it("describes and creates indexes", async () => {
+    const m = await import("../utils/dbMongo");
+    expect(m.describeIndexKeys({ ts: -1, device: 1, body: "text" })).toBe("ts ↓, device ↑, body (text)");
+    expect(m.numberOf({ $numberLong: "12" })).toBe(12);
+    expect(m.indexFlags({ name: "x", key: {}, unique: true, expireAfterSeconds: 60 })).toEqual([{ key: "unique" }, { key: "ttl", value: "60" }]);
+    const ok = m.indexCommand({ keys: '{"ts": -1, "device": 1}', name: "", unique: true, sparse: false, ttl: "3600", partial: "" });
+    expect("command" in ok && ok.command("c")).toBe('{"createIndexes": "c", "indexes": [{"key": {"ts": -1, "device": 1}, "name": "ts_-1_device_1", "unique": true, "expireAfterSeconds": 3600}]}');
+    expect(m.indexCommand({ keys: "[]", name: "", unique: false, sparse: false, ttl: "", partial: "" })).toEqual({ error: "keys" });
+    expect(m.indexCommand({ keys: '{"a": 1}', name: "", unique: false, sparse: false, ttl: "x", partial: "" })).toEqual({ error: "ttl" });
+    expect(m.indexCommand({ keys: '{"a": 1}', name: "", unique: false, sparse: false, ttl: "", partial: "{" })).toEqual({ error: "partial" });
   });
 });

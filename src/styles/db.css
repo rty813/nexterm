@@ -1734,3 +1734,63 @@
   border: 0;
   padding: 0;
 }
+
+/* The loading spinner and bar show that a query runs: they keep moving even when the system asks
+   for less motion (app.css then stops every animation after one round). */
+@keyframes db-spin {
+  to { transform: rotate(360deg); }
+}
+.db-loading .db-spinner {
+  animation: db-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .db-loading .db-spinner {
+    animation-duration: 1.2s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .db-loading .db-loading-bar::after {
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* ---------- MongoDB indexes ---------- */
+.db-mongo-indexes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.db-ix-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.db-ix-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.db-ix-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-panel);
+}
+.db-ix-card span {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+}
+.db-ix-card strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.db-mongo-indexes .db-chip {
+  margin-right: 4px;
+}

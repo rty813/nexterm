@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, Copy, Download, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, Copy, Download, KeyRound, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { Cell, DbInfo, TableRef } from "../types/db";
@@ -14,15 +14,19 @@ import {
   rulesMongo,
   sortMongo,
   sortOrder,
-  toggleSort,
+  opArity,
+  quickFilterOps,
+  setSortDir,
+  type FilterOp,
   type FilterNode,
   type SortRule,
   type Suggestion,
 } from "../utils/dbFilter";
-import { collapseField, docColumns, expandedParent, fieldPath, getPath, isSubDocument, quickRule, sortPairs } from "../utils/dbMongo";
+import { collapseField, docColumns, editedValue, expandedParent, fieldPath, getPath, isExpandable, quickRule, setPath, sortPairs } from "../utils/dbMongo";
 import { loadDisplayPage, loadFetchSize, pageSlice, saveDisplayPage, saveFetchSize } from "../utils/dbRows";
 import { loadMongoView, saveMongoView } from "../utils/dbRecent";
 import { DbFilterPanel } from "./DbFilterPanel";
+import { DbMongoIndexes } from "./DbMongoIndexes";
 import { JsonTree, extScalar, type JsonPath } from "./JsonTree";
 import { DbSqlEditor } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
@@ -72,9 +76,13 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [asTable, setAsTable] = useState(() => loadMongoView() === "table");
+  /** The collection's statistics and indexes instead of its documents. */
+  const [showIndexes, setShowIndexes] = useState(false);
   /** Table view: sub-documents shown as columns of their fields (double-click a cell). */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [exporting, setExporting] = useState(false);
+  /** One value shown whole (the cell menu's "View whole value"). */
+  const [valueView, setValueView] = useState<{ field: string; value: unknown } | null>(null);
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
   const [detail, setDetail] = useState<Doc | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -233,33 +241,71 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     apply();
   };
 
-  /** Double-click: a sub-document becomes columns of its fields; other values open the document. */
-  const openCell = (r: number, c: number) => {
+  const editable = !ro && mode === "find";
+  /** A sub-document or array: its column is followed by columns of what it holds. */
+  const toggleExpand = (field: string) => setExpanded((e) => (e.has(field) ? collapseField(e, field) : new Set([...e, field])));
+  const expandableField = (field: string) => expanded.has(field) || docs.some((d) => isExpandable(getPath(d, field)));
+
+  /** Double-click: a sub-document (or an expanded column) opens / closes; a value is edited. */
+  const cellDoubleClick = (r: number, c: number): boolean => {
+    const col = columns[c];
+    if (!col) return true;
+    const v = getPath(pageDocs[r], col.name);
+    if (isExpandable(v) || expanded.has(col.name)) {
+      toggleExpand(col.name);
+      return true;
+    }
+    if (!editable) return true;
+    if (col.name === "_id" || col.name.startsWith("_id.") || pageDocs[r]._id === undefined) {
+      onToast(t("db.mongo.idReadOnly"));
+      return true;
+    }
+    return false;
+  };
+
+  /** A value typed over a cell: written at once with $set, keeping its type. */
+  const editCell = async (r: number, c: number, cell: Cell) => {
     const col = columns[c];
     const d = pageDocs[r];
-    if (col && isSubDocument(getPath(d, col.name))) setExpanded((e) => new Set([...e, col.name]));
-    else setDetail(d);
+    if (!col || !d || d._id === undefined || col.name === "_id") return;
+    const before = getPath(d, col.name);
+    const result = cell === null ? { value: null } : editedValue(before, String(cell));
+    if ("error" in result) {
+      onToast(t(`db.mongo.editError.${result.error}`, { field: col.name }));
+      return;
+    }
+    if (JSON.stringify(result.value) === JSON.stringify(before ?? null) && before !== undefined) return;
+    try {
+      await db.mongoWrite(paneId, collection.database, collection.name, { op: "set", id: d._id, field: col.name, value: JSON.stringify(result.value) });
+      const at = slice.start + r;
+      setDocs((all) => all.map((x, i) => (i === at ? setPath(x, col.name, result.value) : x)));
+      onToast(t("db.mongo.savedField", { field: col.name }));
+    } catch (e) {
+      onToast(String(e));
+    }
   };
-  const columnMenu = (field: string, value: unknown): MenuItem[] => {
+
+  const columnMenu = (field: string, value?: unknown): MenuItem[] => {
     const items: MenuItem[] = [];
-    if (isSubDocument(value)) items.push({ label: t("db.mongo.expandField", { field }), onClick: () => setExpanded((e) => new Set([...e, field])) });
+    if (expanded.has(field)) items.push({ label: t("db.mongo.collapseField", { field }), onClick: () => toggleExpand(field) });
+    else if (value === undefined ? expandableField(field) : isExpandable(value)) items.push({ label: t("db.mongo.expandField", { field }), onClick: () => toggleExpand(field) });
     const parent = expandedParent(field, expanded);
-    if (parent) items.push({ label: t("db.mongo.collapseField", { field: parent }), onClick: () => setExpanded((e) => collapseField(e, parent)) });
+    if (parent) items.push({ label: t("db.mongo.collapseField", { field: parent }), onClick: () => toggleExpand(parent) });
     if (expanded.size) items.push({ label: t("db.mongo.collapseAll"), onClick: () => setExpanded(new Set()) });
     return items.length ? [...items, { type: "separator" }] : [];
   };
 
-  /** A header click sorts by the field (ascending, descending, off; Shift keeps the others). */
-  const sortBy = (field: string, add: boolean) => {
+  /** The header menu sorts by the field at once (and shows in the editor). */
+  const sortBy = (field: string, dir: "asc" | "desc" | null, add: boolean) => {
     const current = sortPairs(sort).map(([c, desc]) => newSortRule(c, desc));
-    const next = toggleSort(current, field, add);
+    const next = setSortDir(current, field, dir, add);
     setSorts(next);
     applyPanel(rules, next);
   };
 
   /** "Filter by this value": a condition added to the editor and run. */
-  const filterBy = (field: string, value: unknown, not: boolean) => {
-    const next: FilterNode[] = [...rules, quickRule(field, value, not)];
+  const filterBy = (field: string, value: unknown, op: FilterOp) => {
+    const next: FilterNode[] = [...rules, quickRule(field, value, op)];
     setRules(next);
     applyPanel(next, sorts);
   };
@@ -267,12 +313,18 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const fieldMenu = (field: string, value: unknown): MenuItem[] => {
     const shown = value === undefined ? "" : (asCell(value) ?? "null").toString();
     const short = shown.length > 40 ? `${shown.slice(0, 40)}…` : shown;
+    // A sub-document or array is only checked for being there.
+    const ops = quickFilterOps(isExpandable(value) ? null : value, typeof value === "string");
     return [
-      { label: t("db.mongo.filterEq", { field, value: short }), onClick: () => filterBy(field, value, false) },
-      { label: t("db.mongo.filterNe", { field, value: short }), onClick: () => filterBy(field, value, true) },
-      { type: "separator" },
-      { label: t("db.mongo.sortAsc", { field }), onClick: () => (setSorts([newSortRule(field)]), applyPanel(rules, [newSortRule(field)])) },
-      { label: t("db.mongo.sortDesc", { field }), onClick: () => (setSorts([newSortRule(field, true)]), applyPanel(rules, [newSortRule(field, true)])) },
+      {
+        label: t("db.filter.by"),
+        children: ops.map((op) => ({
+          label: opArity(op) === 0 ? `${field} ${t(`db.filter.ops.${op}`)}` : `${field} ${t(`db.filter.ops.${op}`)} ${short}`,
+          onClick: () => filterBy(field, value, op),
+        })),
+      },
+      { label: t("db.mongo.sortAsc", { field }), onClick: () => sortBy(field, "asc", false) },
+      { label: t("db.mongo.sortDesc", { field }), onClick: () => sortBy(field, "desc", false) },
       { type: "separator" },
       { label: t("db.mongo.copyValue"), onClick: () => void backend.writeClipboard(typeof value === "string" ? value : JSON.stringify(value, null, 2)) },
       { label: t("db.mongo.copyPath"), onClick: () => void backend.writeClipboard(field) },
@@ -291,6 +343,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     [paneId, collection]
   );
   const setView = (table: boolean) => {
+    setShowIndexes(false);
     setAsTable(table);
     saveMongoView(table ? "table" : "docs");
   };
@@ -373,11 +426,14 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
         </button>
         <span className="db-spacer" />
         <div className="db-seg" title={t("db.mongo.tableView")}>
-          <button type="button" className={`btn-ghost btn-xs ${!asTable ? "active" : ""}`} onClick={() => setView(false)}>
+          <button type="button" className={`btn-ghost btn-xs ${!asTable && !showIndexes ? "active" : ""}`} onClick={() => setView(false)}>
             <Braces size={13} /> {t("db.mongo.docsView")}
           </button>
-          <button type="button" className={`btn-ghost btn-xs ${asTable ? "active" : ""}`} onClick={() => setView(true)}>
+          <button type="button" className={`btn-ghost btn-xs ${asTable && !showIndexes ? "active" : ""}`} onClick={() => setView(true)}>
             <Table2 size={13} /> {t("db.mongo.gridView")}
+          </button>
+          <button type="button" className={`btn-ghost btn-xs ${showIndexes ? "active" : ""}`} title={t("db.mongo.ix.tip")} onClick={() => setShowIndexes(true)}>
+            <KeyRound size={13} /> {t("db.mongo.ix.view")}
           </button>
         </div>
         {mode === "find" && (
@@ -417,7 +473,10 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           <DbSqlEditor value={pipeline} onChange={setPipeline} language="json" onRun={() => apply()} />
         </div>
       )}
-      <div className="db-grid-wrap">
+      {showIndexes && (
+        <DbMongoIndexes paneId={paneId} database={collection.database} collection={collection.name} readOnly={ro} visible={visible && showIndexes} onToast={onToast} />
+      )}
+      <div className="db-grid-wrap" style={{ display: showIndexes ? "none" : undefined }}>
         {error ? (
           <div className="db-tab-error">{error}</div>
         ) : asTable ? (
@@ -428,9 +487,18 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             rowBase={skip + slice.start}
             resetKey={`${skip}:${slice.page}`}
             sort={mode === "find" ? sortPairs(sort) : []}
-            onSort={mode === "find" ? sortBy : undefined}
+            onSortSet={mode === "find" ? sortBy : undefined}
+            onHeaderDoubleClick={(field) => {
+              if (!expandableField(field)) return false;
+              toggleExpand(field);
+              return true;
+            }}
+            headerMenu={(field) => columnMenu(field)}
+            onCellDoubleClick={cellDoubleClick}
+            onEdit={editable ? (r, c, v) => void editCell(r, c, v) : undefined}
+            rawEdit
             onOpenRow={(r) => setDetail(pageDocs[r])}
-            onOpenCell={openCell}
+            onOpenCell={(r, c) => columns[c] && setValueView({ field: columns[c].name, value: getPath(pageDocs[r], columns[c].name) })}
             extraMenu={(r, c) => {
               const col = columns[c];
               if (!col) return [];
@@ -459,7 +527,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
         <DbLoading loading={loading} onCancel={mode === "find" ? cancelLoad : undefined} />
       </div>
       {mode === "find" && (
-        <div className="db-statusbar">
+        <div className="db-statusbar" style={{ display: showIndexes ? "none" : undefined }}>
           <span>{asTable ? t("db.mongo.gridHint") : t("db.mongo.ejsonHint")}</span>
           <span className="db-spacer" />
           <DbPager
@@ -515,6 +583,13 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           onClose={() => setExporting(false)}
           onDone={onToast}
         />
+      )}
+      {valueView && (
+        <DbModal title={valueView.field} onClose={() => setValueView(null)} wide>
+          <div className="db-row-json">
+            <JsonTree value={valueView.value ?? null} openDepth={4} />
+          </div>
+        </DbModal>
       )}
       {editing && (
         <DbModal

@@ -320,6 +320,10 @@ async fn mongodb() {
     let found = mongo::find(client, &mongo::FindRequest { database: "nexterm_live".into(), collection: coll.into(), limit: 10, ..Default::default() }).await.unwrap();
     assert_eq!(serde_json::Value::from(found.docs[0].clone())["n"], json!({"$numberLong": "9007199254740993"}));
     mongo::write(client, "nexterm_live", coll, mongo::WriteOp::Replace { id: id.clone(), doc: json!({"s": "b"}) }).await.unwrap();
+    mongo::write(client, "nexterm_live", coll, mongo::WriteOp::Set { id: id.clone(), field: "sub.at".into(), value: r#"{"$date": "2026-11-28T00:00:00Z"}"#.into() }).await.unwrap();
+    let set = mongo::find(client, &mongo::FindRequest { database: "nexterm_live".into(), collection: coll.into(), limit: 10, ..Default::default() }).await.unwrap();
+    assert_eq!(serde_json::Value::from(set.docs[0].clone())["sub"]["at"], json!({"$date": "2026-11-28T00:00:00Z"}));
+    assert!(mongo::write(client, "nexterm_live", coll, mongo::WriteOp::Set { id: id.clone(), field: "_id".into(), value: "1".into() }).await.is_err());
     let agg = mongo::aggregate(client, "nexterm_live", coll, r#"[{"$match": {"s": "b"}}]"#, 10, false).await.unwrap();
     assert_eq!(agg.docs.len(), 1);
     assert!(mongo::aggregate(client, "nexterm_live", coll, r#"[{"$out": "x"}]"#, 10, true).await.is_err());
