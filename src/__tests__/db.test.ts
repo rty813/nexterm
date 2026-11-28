@@ -296,3 +296,72 @@ describe("quick connect database URLs", () => {
     expect(parseQuickConnectInput("root@db.example.com")!.protocol).toBe("ssh");
   });
 });
+
+describe("rows per page and export limits", () => {
+  it("reads typed row counts", async () => {
+    const { parseRowLimit, loadPageSize, savePageSize } = await import("../utils/dbRows");
+    expect(parseRowLimit(" 1,000 ")).toBe(1000);
+    expect(parseRowLimit("0")).toBeNull();
+    expect(parseRowLimit("1.5")).toBeNull();
+    expect(parseRowLimit("-3")).toBeNull();
+    expect(parseRowLimit("2000001", 1_000_000)).toBeNull();
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(loadPageSize(storage)).toBe(200);
+    savePageSize(3000, storage);
+    expect(loadPageSize(storage)).toBe(3000);
+    store.set("nexterm.db.pageSize", "abc");
+    expect(loadPageSize(storage)).toBe(200);
+  });
+});
+
+describe("conditions in parentheses", () => {
+  it("compiles groups to SQL and MongoDB", async () => {
+    const f = await import("../utils/dbFilter");
+    const a = rule("a", "=", ["1"], "number");
+    const b = rule("b", "=", ["2"], "number");
+    const c = rule("c", "=", ["3"], "number", "or");
+    const nodes = [a, f.newFilterGroup([b, c])];
+    expect(f.rulesSql("sqlite", nodes)).toBe(`"a" = 1 AND ("b" = 2 OR "c" = 3)`);
+    expect(f.rulesSql("sqlite", nodes, "x > 1")).toBe(`"a" = 1 AND ("b" = 2 OR "c" = 3) AND (x > 1)`);
+    expect(f.rulesMongo(nodes)).toEqual({ $and: [{ a: 1 }, { $or: [{ b: 2 }, { c: 3 }] }] });
+    // A group of one term needs no parentheses; an empty or switched-off one is left out.
+    expect(f.rulesSql("sqlite", [a, f.newFilterGroup([b], "or")])).toBe(`"a" = 1 OR "b" = 2`);
+    expect(f.rulesSql("sqlite", [a, { ...f.newFilterGroup([b, c]), enabled: false }])).toBe(`"a" = 1`);
+    expect(f.activeRules([a, { ...f.newFilterGroup([b, c]), enabled: false }])).toHaveLength(1);
+    expect(f.invalidRules("sqlite", [f.newFilterGroup([rule("n", "=", ["x"], "number")])])).toHaveLength(1);
+  });
+
+  it("edits the tree", async () => {
+    const f = await import("../utils/dbFilter");
+    const a = rule("a", "=", ["1"], "number");
+    const b = rule("b", "=", ["2"], "number", "or");
+    let nodes: import("../utils/dbFilter").FilterNode[] = f.wrapNode([a, b], b.id);
+    const g = nodes[1] as import("../utils/dbFilter").FilterGroup;
+    expect(g.join).toBe("or");
+    expect((g.children[0] as typeof a).join).toBe("and");
+    const c = rule("c", "=", ["3"], "number", "or");
+    nodes = f.appendTo(nodes, g.id, c);
+    expect(f.rulesSql("sqlite", nodes)).toBe(`"a" = 1 OR ("b" = 2 OR "c" = 3)`);
+    nodes = f.updateNode(nodes, c.id, { join: "and" });
+    expect(f.rulesSql("sqlite", nodes)).toBe(`"a" = 1 OR ("b" = 2 AND "c" = 3)`);
+    const d = rule("d", "isNull", []);
+    nodes = f.insertAfter(nodes, b.id, d);
+    expect((nodes[1] as typeof g).children.map((n) => n.id)).toEqual([b.id, d.id, c.id]);
+    expect(f.rulesSql("sqlite", f.unwrapGroup(nodes, g.id))).toBe(`"a" = 1 OR "b" = 2 AND "d" IS NULL AND "c" = 3`);
+    // Removing the last condition in parentheses removes them too.
+    nodes = f.removeNode(f.removeNode(f.removeNode(nodes, b.id), c.id), d.id);
+    expect(nodes.map((n) => n.id)).toEqual([a.id]);
+  });
+
+  it("lists nested MongoDB fields", async () => {
+    const { mongoFieldPaths } = await import("../utils/dbFilter");
+    const paths = mongoFieldPaths([
+      { name: "x", _id: { $oid: "a" }, addr: { city: "c", geo: { lat: 1 } }, tags: [{ k: 1 }] },
+      { name: "y", n: 2 },
+    ]);
+    expect(paths.map((p) => p.name)).toEqual(["_id", "name", "addr", "addr.city", "addr.geo", "addr.geo.lat", "tags", "n"]);
+    expect(paths[0]).toMatchObject({ kind: "objectid", type: "ObjectId" });
+    expect(paths.find((p) => p.name === "addr.geo.lat")?.kind).toBe("number");
+  });
+});

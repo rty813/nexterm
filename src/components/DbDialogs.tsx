@@ -5,6 +5,7 @@ import { backend } from "../services/backend";
 import { db } from "../services/db";
 import type { Cell, ColKind, CsvPreview, ExportFormat, ExportOptions, ExportSource, TableRef } from "../types/db";
 import { cellFullText, formatBytes, isCut, parseEditInput } from "../utils/dbCell";
+import { parseRowLimit } from "../utils/dbRows";
 import { DbSqlEditor } from "./DbSqlEditor";
 
 const Modal: React.FC<{ title: string; onClose: () => void; wide?: boolean; children: React.ReactNode; footer?: React.ReactNode }> = ({ title, onClose, wide, children, footer }) => (
@@ -125,13 +126,22 @@ const FORMATS: { id: ExportFormat; ext: string; name: string }[] = [
 /** Export a table or a query's rows to a file. */
 export const DbExportDialog: React.FC<{
   paneId: string;
+  /** What is exported: the filtered table, or a statement. */
   source: ExportSource;
+  /** The same table without the filter (offered when a filter is applied). */
+  unfiltered?: ExportSource;
+  /** The filter, shown next to the choice. */
+  filterText?: string;
   /** File name without extension, and the table name for INSERT statements. */
   name: string;
   onClose: () => void;
   onDone: (msg: string) => void;
-}> = ({ paneId, source, name, onClose, onDone }) => {
+}> = ({ paneId, source, unfiltered, filterText, name, onClose, onDone }) => {
   const { t } = useTranslation();
+  const [scope, setScope] = useState<"filtered" | "all">("filtered");
+  const [limitRows, setLimitRows] = useState(false);
+  const [maxText, setMaxText] = useState("1000");
+  const maxRows = limitRows ? parseRowLimit(maxText) : 0;
   const [format, setFormat] = useState<ExportFormat>("csv");
   const [header, setHeader] = useState(true);
   const [bom, setBom] = useState(true);
@@ -143,15 +153,17 @@ export const DbExportDialog: React.FC<{
   const execId = useRef(`export-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const start = async () => {
+    if (maxRows === null) return;
     const f = FORMATS.find((x) => x.id === format)!;
     const safe = name.replace(/[\\/:*?"<>|]+/g, "_") || "export";
     const path = await backend.pickSavePath(t("db.export.title"), `${safe}.${f.ext}`, [{ name: f.name, extensions: [f.ext] }]);
     if (!path) return;
     setBusy(true);
     setError("");
-    const options: ExportOptions = { format, bom, header, nullText, tableName };
+    const options: ExportOptions = { format, bom, header, nullText, tableName, maxRows };
+    const from = scope === "all" && unfiltered ? unfiltered : source;
     try {
-      const n = await db.exportData(paneId, { execId: execId.current, source, path, options }, (p) => p.type === "rows" && setRows(p.done));
+      const n = await db.exportData(paneId, { execId: execId.current, source: from, path, options }, (p) => p.type === "rows" && setRows(p.done));
       onDone(t("db.export.done", { count: n, path }));
       onClose();
     } catch (e) {
@@ -171,13 +183,52 @@ export const DbExportDialog: React.FC<{
           <button type="button" className="btn-ghost" onClick={() => (busy ? db.cancel(paneId, execId.current) : onClose())}>
             {busy ? t("db.stop") : t("db.cancel")}
           </button>
-          <button type="button" className="btn-primary" onClick={() => void start()} disabled={busy}>
+          <button type="button" className="btn-primary" onClick={() => void start()} disabled={busy || maxRows === null}>
             {t("db.export.choose")}
           </button>
         </>
       }
     >
       <div className="db-form">
+        {unfiltered && (
+          <div className="field">
+            <span>{t("db.export.scope")}</span>
+            <label className="checkbox-row">
+              <input type="radio" name="db-export-scope" checked={scope === "filtered"} onChange={() => setScope("filtered")} disabled={busy} />
+              <span>{t("db.export.filtered")}</span>
+            </label>
+            {filterText && (
+              <code className="db-export-filter" title={filterText}>
+                WHERE {filterText}
+              </code>
+            )}
+            <label className="checkbox-row">
+              <input type="radio" name="db-export-scope" checked={scope === "all"} onChange={() => setScope("all")} disabled={busy} />
+              <span>{t("db.export.allData")}</span>
+            </label>
+          </div>
+        )}
+        <div className="field">
+          <span>{t("db.export.rows")}</span>
+          <label className="checkbox-row">
+            <input type="radio" name="db-export-rows" checked={!limitRows} onChange={() => setLimitRows(false)} disabled={busy} />
+            <span>{t("db.export.allRows")}</span>
+          </label>
+          <label className="checkbox-row db-export-limit">
+            <input type="radio" name="db-export-rows" checked={limitRows} onChange={() => setLimitRows(true)} disabled={busy} />
+            <span>{t("db.export.atMost")}</span>
+            <input
+              className={`text-input ${limitRows && maxRows === null ? "invalid" : ""}`}
+              inputMode="numeric"
+              value={maxText}
+              onFocus={() => setLimitRows(true)}
+              onChange={(e) => (setMaxText(e.target.value), setLimitRows(true))}
+              disabled={busy}
+            />
+            <span>{t("db.export.rowsUnit")}</span>
+          </label>
+          {limitRows && maxRows === null && <span className="db-modal-error">{t("db.export.badLimit")}</span>}
+        </div>
         <label className="field">
           <span>{t("db.export.format")}</span>
           <select className="text-input" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} disabled={busy}>

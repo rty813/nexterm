@@ -119,6 +119,8 @@ export interface ExportOptions {
   header: boolean;
   nullText: string;
   tableName: string;
+  /** At most this many rows; 0 for all. */
+  maxRows: number;
 }
 
 export type ExportSource =

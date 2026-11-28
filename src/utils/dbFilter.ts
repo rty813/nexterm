@@ -2,7 +2,7 @@
 // ORDER BY or MongoDB filter / sort they stand for.
 import type { DbEngine } from "../types/domain";
 import type { Cell, ColKind } from "../types/db";
-import { cellFullText } from "./dbCell";
+import { cellFullText, commonKind, extJsonKind } from "./dbCell";
 import { quoteAlways, quoteString } from "./dbDialect";
 
 export type FilterOp =
@@ -39,6 +39,19 @@ export interface FilterRule {
   type: ValueType;
 }
 
+/** Conditions in parentheses. */
+export interface FilterGroup {
+  id: string;
+  enabled: boolean;
+  /** How it joins the nodes before it. */
+  join: "and" | "or";
+  children: FilterNode[];
+}
+
+export type FilterNode = FilterRule | FilterGroup;
+
+export const isGroup = (n: FilterNode): n is FilterGroup => "children" in n;
+
 export interface SortRule {
   id: string;
   enabled: boolean;
@@ -69,6 +82,10 @@ export function newFilterRule(column: string, type: ValueType = "text"): FilterR
   return { id: ruleId(), enabled: true, join: "and", column, op: "=", values: [], type };
 }
 
+export function newFilterGroup(children: FilterNode[], join: "and" | "or" = "and"): FilterGroup {
+  return { id: ruleId(), enabled: true, join, children };
+}
+
 export function newSortRule(column: string, desc = false): SortRule {
   return { id: ruleId(), enabled: true, column, desc };
 }
@@ -93,8 +110,56 @@ export function ruleComplete(r: FilterRule): boolean {
   return a === 1 && (r.op === "=" || r.op === "!=") && r.type === "text" ? true : v.every((x) => x !== "");
 }
 
-export function activeRules(rules: FilterRule[]): FilterRule[] {
-  return rules.filter((r) => r.enabled && ruleComplete(r));
+/** The rules of enabled nodes (a rule in a switched-off group is off too). */
+function enabledRules(nodes: FilterNode[]): FilterRule[] {
+  return nodes.flatMap((n) => (!n.enabled ? [] : isGroup(n) ? enabledRules(n.children) : [n]));
+}
+
+/** Rules in use: enabled (with every group around them) and complete. */
+export function activeRules(nodes: FilterNode[]): FilterRule[] {
+  return enabledRules(nodes).filter(ruleComplete);
+}
+
+// ---- editing the tree ----
+
+function mapNodes(nodes: FilterNode[], f: (n: FilterNode) => FilterNode[]): FilterNode[] {
+  return nodes.flatMap((n) => f(n).map((m) => (m === n && isGroup(m) ? { ...m, children: mapNodes(m.children, f) } : m)));
+}
+
+export function updateNode(nodes: FilterNode[], id: string, patch: Partial<FilterRule> | Partial<FilterGroup>): FilterNode[] {
+  return mapNodes(nodes, (n) => (n.id === id ? [{ ...n, ...patch } as FilterNode] : [n]));
+}
+
+/** Removes a node; a group left empty goes too. */
+export function removeNode(nodes: FilterNode[], id: string): FilterNode[] {
+  const prune = (list: FilterNode[]): FilterNode[] =>
+    list.flatMap((n): FilterNode[] => {
+      if (!isGroup(n)) return [n];
+      const children = prune(n.children);
+      return children.length ? [{ ...n, children }] : [];
+    });
+  return prune(mapNodes(nodes, (n) => (n.id === id ? [] : [n])));
+}
+
+/** `node` right after the node `id`, in the same parentheses. */
+export function insertAfter(nodes: FilterNode[], id: string, node: FilterNode): FilterNode[] {
+  return mapNodes(nodes, (n) => (n.id === id ? [n, node] : [n]));
+}
+
+/** `node` at the end of the group `id` (null: of the top level). */
+export function appendTo(nodes: FilterNode[], id: string | null, node: FilterNode): FilterNode[] {
+  if (id === null) return [...nodes, node];
+  return mapNodes(nodes, (n) => (n.id === id && isGroup(n) ? [{ ...n, children: [...n.children, node] }] : [n]));
+}
+
+/** Puts the node in parentheses (a group holding just it). */
+export function wrapNode(nodes: FilterNode[], id: string): FilterNode[] {
+  return mapNodes(nodes, (n) => (n.id === id ? [newFilterGroup([{ ...n, join: "and" }], n.join)] : [n]));
+}
+
+/** Takes the parentheses away: the nodes of the group take its place. */
+export function unwrapGroup(nodes: FilterNode[], id: string): FilterNode[] {
+  return mapNodes(nodes, (n) => (n.id === id && isGroup(n) ? n.children.map((c, i) => (i === 0 ? { ...c, join: n.join } : c)) : [n]));
 }
 
 // ---- SQL ----
@@ -163,22 +228,32 @@ export function ruleSql(engine: DbEngine, r: FilterRule): string | null {
   }
 }
 
-/** The WHERE condition of the enabled rules, AND the free-text condition typed in the bar. */
-export function rulesSql(engine: DbEngine, rules: FilterRule[], free = ""): string {
+/** Enabled nodes joined (AND binds tighter than OR); a group of several terms in parentheses. */
+function nodesSql(engine: DbEngine, nodes: FilterNode[]): { expr: string; terms: number; hasOr: boolean } {
   let expr = "";
-  let first = true;
+  let terms = 0;
   let hasOr = false;
-  for (const r of rules) {
-    if (!r.enabled) continue;
-    const s = ruleSql(engine, r);
+  for (const n of nodes) {
+    if (!n.enabled) continue;
+    let s: string | null;
+    if (isGroup(n)) {
+      const inner = nodesSql(engine, n.children);
+      s = inner.terms === 0 ? null : inner.terms > 1 ? `(${inner.expr})` : inner.expr;
+    } else s = ruleSql(engine, n);
     if (!s) continue;
-    if (first) expr = s;
+    if (terms === 0) expr = s;
     else {
-      expr += r.join === "or" ? ` OR ${s}` : ` AND ${s}`;
-      hasOr ||= r.join === "or";
+      expr += n.join === "or" ? ` OR ${s}` : ` AND ${s}`;
+      hasOr ||= n.join === "or";
     }
-    first = false;
+    terms++;
   }
+  return { expr, terms, hasOr };
+}
+
+/** The WHERE condition of the enabled rules, AND the free-text condition typed in the bar. */
+export function rulesSql(engine: DbEngine, rules: FilterNode[], free = ""): string {
+  const { expr, hasOr } = nodesSql(engine, rules);
   const w = free.trim();
   if (!w) return expr;
   if (!expr) return w;
@@ -186,8 +261,8 @@ export function rulesSql(engine: DbEngine, rules: FilterRule[], free = ""): stri
 }
 
 /** Rules that are enabled but cannot be used (a value does not fit its type). */
-export function invalidRules(engine: DbEngine, rules: FilterRule[]): string[] {
-  return rules.filter((r) => r.enabled && ruleComplete(r) && !ruleSql(engine, r)).map((r) => r.id);
+export function invalidRules(engine: DbEngine, rules: FilterNode[]): string[] {
+  return activeRules(rules).filter((r) => !ruleSql(engine, r)).map((r) => r.id);
 }
 
 export function sortOrder(sorts: SortRule[]): [string, boolean][] {
@@ -285,23 +360,28 @@ export function ruleMongo(r: FilterRule): Record<string, unknown> | null {
   }
 }
 
-/** The filter document of the enabled rules (AND before OR, as in SQL). */
-export function rulesMongo(rules: FilterRule[]): Record<string, unknown> {
+/** Enabled nodes as one condition (AND before OR, as in SQL); null when none is usable. */
+function nodesMongo(nodes: FilterNode[]): Record<string, unknown> | null {
   const groups: Record<string, unknown>[][] = [];
-  for (const r of rules) {
-    if (!r.enabled) continue;
-    const c = ruleMongo(r);
+  for (const n of nodes) {
+    if (!n.enabled) continue;
+    const c = isGroup(n) ? nodesMongo(n.children) : ruleMongo(n);
     if (!c) continue;
-    if (!groups.length || r.join === "or") groups.push([c]);
+    if (!groups.length || n.join === "or") groups.push([c]);
     else groups[groups.length - 1].push(c);
   }
   const and = (g: Record<string, unknown>[]) => (g.length === 1 ? g[0] : { $and: g });
-  if (!groups.length) return {};
+  if (!groups.length) return null;
   return groups.length === 1 ? and(groups[0]) : { $or: groups.map(and) };
 }
 
-export function invalidMongoRules(rules: FilterRule[]): string[] {
-  return rules.filter((r) => r.enabled && ruleComplete(r) && !ruleMongo(r)).map((r) => r.id);
+/** The filter document of the enabled rules. */
+export function rulesMongo(rules: FilterNode[]): Record<string, unknown> {
+  return nodesMongo(rules) ?? {};
+}
+
+export function invalidMongoRules(rules: FilterNode[]): string[] {
+  return activeRules(rules).filter((r) => !ruleMongo(r)).map((r) => r.id);
 }
 
 export function sortMongo(sorts: SortRule[]): Record<string, 1 | -1> {
@@ -359,4 +439,26 @@ export function valuesLabel(r: FilterRule): string {
   if (a === 2) return v.length === 2 ? `${v[0]} ~ ${v[1]}` : "";
   if (a === "many") return v.length > 2 ? `${v.slice(0, 2).join(", ")} +${v.length - 2}` : v.join(", ");
   return v[0] ?? "";
+}
+
+/**
+ * Field paths of MongoDB documents for the field picker: top-level fields and the fields of
+ * sub-documents (`address.city`), not inside arrays; `_id` first, then in the order seen.
+ */
+export function mongoFieldPaths(docs: Record<string, unknown>[], maxDepth = 4): { name: string; kind: ColKind; type: string }[] {
+  const seen = new Map<string, ColKind[]>();
+  const walk = (o: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [k, v] of Object.entries(o)) {
+      const path = prefix ? `${prefix}.${k}` : k;
+      const kind = extJsonKind(v);
+      seen.set(path, [...(seen.get(path) ?? []), kind]);
+      if (kind === "json" && v && typeof v === "object" && !Array.isArray(v) && depth < maxDepth) walk(v as Record<string, unknown>, path, depth + 1);
+    }
+  };
+  for (const d of docs.slice(0, 500)) walk(d, "", 1);
+  const names = [...seen.keys()].sort((a, b) => (a === "_id" ? -1 : b === "_id" ? 1 : 0));
+  return names.map((name) => {
+    const kind = commonKind(seen.get(name) ?? []);
+    return { name, kind, type: kind === "objectid" ? "ObjectId" : kind === "other" ? "" : kind };
+  });
 }

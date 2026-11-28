@@ -42,6 +42,18 @@ pub struct ExportOptions {
     /// The table name in INSERT statements.
     #[serde(default)]
     pub table_name: String,
+    /// At most this many rows (0: all of them).
+    #[serde(default)]
+    pub max_rows: u64,
+}
+
+/// Rows to read in the next page of a table export: `page`, fewer near `max_rows`, 0 when done.
+pub fn next_page(done: u64, max_rows: u64, page: u64) -> u64 {
+    if max_rows == 0 {
+        page
+    } else {
+        max_rows.saturating_sub(done).min(page)
+    }
 }
 
 fn yes() -> bool {
@@ -383,13 +395,22 @@ mod tests {
     fn export(format: Format) -> String {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out");
-        let opts = ExportOptions { format, bom: false, header: true, null_text: "NULL".into(), table_name: "t".into() };
+        let opts = ExportOptions { format, bom: false, header: true, null_text: "NULL".into(), table_name: "t".into(), max_rows: 0 };
         let mut e = Exporter::new(&path, opts, Engine::Mysql).unwrap();
         e.columns(&cols()).unwrap();
         e.row(&cols(), &[json!(1), json!(1), json!("a,\"b\"")]).unwrap();
         e.row(&cols(), &[json!(2), json!(2), json!(null)]).unwrap();
         assert_eq!(e.finish().unwrap(), 2);
         std::fs::read_to_string(&path).unwrap()
+    }
+
+    #[test]
+    fn pages_up_to_the_row_limit() {
+        assert_eq!(next_page(0, 0, 5000), 5000);
+        assert_eq!(next_page(10_000, 0, 5000), 5000);
+        assert_eq!(next_page(0, 1200, 5000), 1200);
+        assert_eq!(next_page(5000, 7000, 5000), 2000);
+        assert_eq!(next_page(7000, 7000, 5000), 0);
     }
 
     #[test]
@@ -405,7 +426,7 @@ mod tests {
     fn exports_excel() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.xlsx");
-        let opts = ExportOptions { format: Format::Xlsx, bom: false, header: true, null_text: String::new(), table_name: String::new() };
+        let opts = ExportOptions { format: Format::Xlsx, bom: false, header: true, null_text: String::new(), table_name: String::new(), max_rows: 0 };
         let mut e = Exporter::new(&path, opts, Engine::Mysql).unwrap();
         e.columns(&cols()).unwrap();
         e.row(&cols(), &[json!(1), json!(1), json!("a")]).unwrap();

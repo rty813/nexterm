@@ -6,7 +6,8 @@ import { backend } from "../services/backend";
 import type { Cell, DbColumn, DbInfo, TableRef } from "../types/db";
 import { confirmAsk } from "../utils/confirm";
 import { commonKind, extJsonKind } from "../utils/dbCell";
-import { invalidMongoRules, mongoSuggestion, rulesMongo, sortMongo, type FilterRule, type SortRule, type Suggestion } from "../utils/dbFilter";
+import type { FieldOption } from "./DbFieldPicker";
+import { invalidMongoRules, mongoFieldPaths, mongoSuggestion, rulesMongo, sortMongo, type FilterNode, type SortRule, type Suggestion } from "../utils/dbFilter";
 import { DbFilterPanel } from "./DbFilterPanel";
 import { JsonView } from "./JsonView";
 import { DbSqlEditor } from "./DbSqlEditor";
@@ -65,7 +66,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [rules, setRules] = useState<FilterRule[]>([]);
+  const [rules, setRules] = useState<FilterNode[]>([]);
   const [sorts, setSorts] = useState<SortRule[]>([]);
   const [appliedPanel, setAppliedPanel] = useState("");
   const ro = info.readOnly;
@@ -130,10 +131,11 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
 
   const columns = useMemo(() => docColumns(docs), [docs]);
   // Fields seen so far stay offered in the editor when a filter matches few documents.
-  const [knownFields, setKnownFields] = useState<DbColumn[]>([]);
+  const [knownFields, setKnownFields] = useState<FieldOption[]>([]);
   useEffect(() => {
-    setKnownFields((cur) => [...cur, ...columns.filter((c) => !cur.some((x) => x.name === c.name))]);
-  }, [columns]);
+    const paths = mongoFieldPaths(docs);
+    setKnownFields((cur) => [...cur, ...paths.filter((c) => !cur.some((x) => x.name === c.name))]);
+  }, [docs]);
 
   /** The editor writes the find filter and sort (shown in the boxes, editable) and runs it. */
   const applyPanel = (r = rules, s = sorts) => {
@@ -190,7 +192,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       </div>
       {panelOpen && (
         <DbFilterPanel
-          columns={knownFields.map((c) => ({ name: c.name, kind: c.kind }))}
+          columns={knownFields}
           mongo
           rules={rules}
           sorts={sorts}

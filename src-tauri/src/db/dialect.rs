@@ -74,6 +74,9 @@ fn filter_clause(filter: &str) -> String {
     if f.is_empty() { String::new() } else { format!(" WHERE ({f})") }
 }
 
+/// Most rows a table page holds (also what "all rows", `limit` 0, keeps).
+pub const BROWSE_ALL: u64 = 1_000_000;
+
 /// One page of a table. `key` orders SQL Server pages when no order is chosen.
 pub fn browse(engine: Engine, req: &BrowseRequest, key: &[String]) -> String {
     let cols = if req.rowid && engine == Engine::Sqlite { "rowid AS \"__rowid__\", *" } else { "*" };
@@ -94,7 +97,8 @@ pub fn browse(engine: Engine, req: &BrowseRequest, key: &[String]) -> String {
     if !order.is_empty() {
         sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
     }
-    let limit = req.limit.clamp(1, 100_000);
+    // 0 = all rows: one more than are kept, so that the result shows it was cut.
+    let limit = if req.limit == 0 { BROWSE_ALL + 1 } else { req.limit.min(BROWSE_ALL) };
     if engine == Engine::Sqlserver {
         // OFFSET needs an ORDER BY.
         if order.is_empty() {
@@ -461,6 +465,9 @@ mod tests {
         assert_eq!(browse(Engine::Postgres, &req(vec![]), &["id".into()]), "SELECT * FROM \"t\" WHERE (id > 1) ORDER BY \"id\" LIMIT 50 OFFSET 100");
         assert_eq!(browse(Engine::Sqlite, &req(vec![]), &[]), "SELECT rowid AS \"__rowid__\", * FROM \"d\".\"t\" WHERE (id > 1) ORDER BY rowid LIMIT 50 OFFSET 100");
         assert!(browse(Engine::Sqlserver, &req(vec![]), &[]).contains("ORDER BY (SELECT NULL) OFFSET"));
+        let all = BrowseRequest { offset: 0, limit: 0, ..req(vec![]) };
+        assert!(browse(Engine::Mysql, &all, &[]).ends_with(" LIMIT 1000001"));
+        assert!(browse(Engine::Sqlserver, &all, &[]).ends_with(" OFFSET 0 ROWS FETCH NEXT 1000001 ROWS ONLY"));
         assert_eq!(placeholder(Engine::Postgres, 2, "integer"), "$2::text::integer");
         assert_eq!(placeholder(Engine::Mysql, 2, "int"), "?");
         assert_eq!(

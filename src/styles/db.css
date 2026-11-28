@@ -746,6 +746,29 @@
   flex-direction: column;
   gap: 10px;
 }
+.db-export-filter {
+  margin-left: 22px;
+  padding: 3px 6px;
+  border-radius: var(--r-sm, 4px);
+  background: var(--bg-app);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.db-export-limit .text-input {
+  width: 110px;
+  height: 26px;
+}
+.text-input.invalid {
+  border-color: var(--danger, #e06c75);
+}
+.db-page-custom {
+  width: 84px;
+  height: 24px;
+}
 .db-cell-view {
   height: 55vh;
   border: 1px solid var(--border-subtle);
@@ -1201,7 +1224,7 @@
   padding-bottom: 0;
 }
 .db-fp-join {
-  width: 66px;
+  width: 74px;
   flex-shrink: 0;
 }
 .db-fp-where {
@@ -1360,4 +1383,110 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
+}
+.db-page-cut {
+  color: var(--warning, #e5c07b);
+}
+
+/* ---------- filter: parentheses and the field picker ---------- */
+.db-fp-group.off .db-fp-group-body,
+.db-fp-group.off .db-fp-paren {
+  opacity: 0.45;
+}
+.db-fp-group-body {
+  border-left: 1px dashed var(--border-strong);
+  margin-left: 30px;
+}
+.db-fp-paren {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1;
+}
+.db-fp-group-end {
+  min-height: 18px;
+  padding-left: 30px;
+}
+.db-fp-pop-title {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.db-fp-pop-title span {
+  font-family: var(--font-mono);
+  color: var(--fg-primary);
+}
+.db-field {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.db-field .text-input {
+  width: 100%;
+  padding-right: 22px;
+  font-family: var(--font-mono);
+}
+.db-field-arrow {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.db-field-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 40;
+  min-width: 100%;
+  width: max-content;
+  max-width: 420px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm, 4px);
+  background: var(--bg-elevated, var(--bg-panel));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.db-field-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.db-field-item.hi {
+  background: var(--accent-soft, rgba(80, 140, 255, 0.18));
+}
+.db-field-item.current .db-field-name {
+  font-weight: 600;
+}
+.db-field-name {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.db-field-type {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.db-field-type.k-number { color: var(--db-k-number); }
+.db-field-type.k-time { color: var(--db-k-time); }
+.db-field-type.k-bool { color: var(--db-k-bool); }
+.db-field-type.k-json { color: var(--db-k-json); }
+.db-field-type.k-binary { color: var(--db-k-binary); }
+.db-field-type.k-objectid { color: var(--db-k-objectid); }
+.db-field-custom {
+  font-style: italic;
+  color: var(--accent);
 }

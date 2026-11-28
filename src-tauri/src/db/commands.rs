@@ -114,7 +114,7 @@ pub async fn db_browse(ctx: State<'_, AppContext>, instance_id: String, request:
     }
     let sql = dialect::browse(engine, &request, &key);
     let mut g = p.conn("meta", &meta_db(&p, &request.table)).await.map_err(err)?;
-    let limit = request.limit.clamp(1, 100_000) as usize;
+    let limit = if request.limit == 0 { dialect::BROWSE_ALL } else { request.limit.clamp(1, dialect::BROWSE_ALL) } as usize;
     g.conn().query_limited(&sql, limit).await.map_err(err)
 }
 
@@ -350,6 +350,7 @@ pub async fn db_export(
     let engine = p.engine();
     let token = p.register(&exec_id);
     let slot = format!("export:{exec_id}");
+    let max_rows = options.max_rows;
     let mut exp = Exporter::new(&PathBuf::from(&path), options, engine).map_err(err)?;
     let result: anyhow::Result<()> = async {
         match source {
@@ -359,7 +360,8 @@ pub async fn db_export(
                     anyhow::bail!("只读会话不能执行修改数据的语句");
                 }
                 let mut g = p.conn(&slot, &database).await?;
-                let sets = p.run_on(&mut g, &exec_id, &token, &sql, EXPORT_QUERY_MAX).await?;
+                let keep = if max_rows == 0 { EXPORT_QUERY_MAX } else { (max_rows as usize).min(EXPORT_QUERY_MAX) };
+                let sets = p.run_on(&mut g, &exec_id, &token, &sql, keep).await?;
                 let set = sets.into_iter().find(|s| !s.columns.is_empty()).unwrap_or_default();
                 exp.columns(&set.columns)?;
                 for (i, row) in set.rows.iter().enumerate() {
@@ -372,24 +374,27 @@ pub async fn db_export(
             ExportSource::Table { mut request, key } => {
                 let mut g = p.conn(&slot, &meta_db(&p, &request.table)).await?;
                 request.offset = 0;
-                request.limit = EXPORT_PAGE;
                 request.rowid = false;
                 loop {
                     if token.is_cancelled() {
                         anyhow::bail!("已取消");
                     }
+                    request.limit = transfer::next_page(exp.rows, max_rows, EXPORT_PAGE);
+                    if request.limit == 0 {
+                        break;
+                    }
                     let sql = dialect::browse(engine, &request, &key);
-                    let sets = p.run_on(&mut g, &exec_id, &token, &sql, EXPORT_PAGE as usize).await?;
+                    let sets = p.run_on(&mut g, &exec_id, &token, &sql, request.limit as usize).await?;
                     let set = sets.into_iter().next().unwrap_or_default();
                     exp.columns(&set.columns)?;
                     for row in &set.rows {
                         exp.row(&set.columns, row)?;
                     }
                     let _ = channel.send(Progress::Rows { done: exp.rows, failed: 0 });
-                    if (set.rows.len() as u64) < EXPORT_PAGE {
+                    if (set.rows.len() as u64) < request.limit {
                         break;
                     }
-                    request.offset += EXPORT_PAGE;
+                    request.offset += request.limit;
                 }
             }
         }

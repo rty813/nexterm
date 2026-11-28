@@ -1,33 +1,40 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownUp, Check, Filter, Loader2, Plus, Search, Trash2, X } from "lucide-react";
-import type { ColKind } from "../types/db";
+import { ArrowDownUp, Brackets, Check, Filter, Loader2, Plus, Search, Trash2, Unlink, X } from "lucide-react";
 import {
   FILTER_OPS,
+  appendTo,
   defaultValueType,
+  insertAfter,
+  isGroup,
+  newFilterGroup,
   newFilterRule,
   newSortRule,
   opArity,
   pickedValues,
+  removeNode,
+  unwrapGroup,
+  updateNode,
   valuesLabel,
+  wrapNode,
+  type FilterGroup,
+  type FilterNode,
   type FilterOp,
   type FilterRule,
   type SortRule,
   type Suggestion,
   type ValueType,
 } from "../utils/dbFilter";
+import { DbFieldPicker, type FieldOption } from "./DbFieldPicker";
 
-export interface FilterColumn {
-  name: string;
-  kind?: ColKind;
-}
+export type FilterColumn = FieldOption;
 
 interface Props {
   columns: FilterColumn[];
   mongo: boolean;
-  rules: FilterRule[];
+  rules: FilterNode[];
   sorts: SortRule[];
-  onRules: (rules: FilterRule[]) => void;
+  onRules: (rules: FilterNode[]) => void;
   onSorts: (sorts: SortRule[]) => void;
   onApply: () => void;
   onClear: () => void;
@@ -43,6 +50,8 @@ interface Props {
 
 const VALUE_TYPES: ValueType[] = ["text", "number", "bool", "raw"];
 const MONGO_VALUE_TYPES: ValueType[] = ["text", "number", "bool", "objectId", "raw"];
+/** Indent of each level of parentheses. */
+const INDENT = 22;
 
 /** The visual filter & sort editor of a table or collection (above its grid). */
 export const DbFilterPanel: React.FC<Props> = ({ columns, mongo, rules, sorts, onRules, onSorts, onApply, onClear, suggest, invalid, preview, dirty }) => {
@@ -51,109 +60,132 @@ export const DbFilterPanel: React.FC<Props> = ({ columns, mongo, rules, sorts, o
   const kindOf = (c: string) => columns.find((x) => x.name === c)?.kind;
   const first = columns[0]?.name ?? "";
 
-  const setRule = (id: string, patch: Partial<FilterRule>) => onRules(rules.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  const addRule = (after?: string) => {
-    const r = newFilterRule(first, defaultValueType(kindOf(first), first, mongo));
-    const i = after ? rules.findIndex((x) => x.id === after) + 1 : rules.length;
-    onRules([...rules.slice(0, i), r, ...rules.slice(i)]);
-  };
+  const newRule = () => newFilterRule(first, defaultValueType(kindOf(first), first, mongo));
+  const setNode = (id: string, patch: Partial<FilterRule> | Partial<FilterGroup>) => onRules(updateNode(rules, id, patch));
   const setSort = (id: string, patch: Partial<SortRule>) => onSorts(sorts.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   const addSort = () => {
     const used = new Set(sorts.map((s) => s.column));
     onSorts([...sorts, newSortRule(columns.find((c) => !used.has(c.name))?.name ?? first)]);
   };
 
-  const columnField = (value: string, onChange: (v: string) => void) =>
-    mongo ? (
-      <input className="text-input db-fp-col" list="db-fp-fields" value={value} placeholder={t("db.filter.field")} onChange={(e) => onChange(e.target.value)} />
+  const joinCell = (n: FilterNode, index: number, depth: number) =>
+    index === 0 ? (
+      <span className="db-fp-join db-fp-where">{depth === 0 ? t("db.filter.where") : ""}</span>
     ) : (
-      <select className="text-input db-fp-col" value={value} onChange={(e) => onChange(e.target.value)}>
-        {!columns.some((c) => c.name === value) && <option value={value}>{value}</option>}
-        {columns.map((c) => (
-          <option key={c.name} value={c.name}>
-            {c.name}
-          </option>
-        ))}
+      <select className="text-input db-fp-join" value={n.join} onChange={(e) => setNode(n.id, { join: e.target.value as "and" | "or" })}>
+        <option value="and">AND</option>
+        <option value="or">OR</option>
       </select>
     );
 
+  const ruleRow = (r: FilterRule, index: number, depth: number) => {
+    const arity = opArity(r.op);
+    const label = valuesLabel(r);
+    return (
+      <div key={r.id} className={`db-fp-row ${r.enabled ? "" : "off"} ${invalid.includes(r.id) ? "invalid" : ""}`} style={{ marginLeft: depth * INDENT }}>
+        <input type="checkbox" checked={r.enabled} onChange={(e) => setNode(r.id, { enabled: e.target.checked })} title={t("db.filter.enable")} />
+        {joinCell(r, index, depth)}
+        <DbFieldPicker
+          className="db-fp-col"
+          value={r.column}
+          options={columns}
+          onChange={(column) => setNode(r.id, { column, type: defaultValueType(kindOf(column), column, mongo), values: [] })}
+        />
+        <select className="text-input db-fp-op" value={r.op} onChange={(e) => setNode(r.id, { op: e.target.value as FilterOp })}>
+          {FILTER_OPS.map((op) => (
+            <option key={op} value={op}>
+              {t(`db.filter.ops.${op}`)}
+            </option>
+          ))}
+        </select>
+        {arity !== 0 && (
+          <span className="db-fp-value-wrap">
+            <button type="button" className={`db-fp-value ${label ? "" : "empty"}`} onClick={() => setEditing(editing === r.id ? null : r.id)} title={label || undefined}>
+              {label || "<?>"}
+            </button>
+            {editing === r.id && (
+              <ValueEditor
+                rule={r}
+                suggest={suggest}
+                onClose={() => setEditing(null)}
+                onDone={(patch) => {
+                  setNode(r.id, patch);
+                  setEditing(null);
+                }}
+              />
+            )}
+          </span>
+        )}
+        {arity !== 0 && (
+          <select className="text-input db-fp-type" value={r.type} onChange={(e) => setNode(r.id, { type: e.target.value as ValueType })} title={t("db.filter.valueType")}>
+            {(mongo ? MONGO_VALUE_TYPES : VALUE_TYPES).map((vt) => (
+              <option key={vt} value={vt}>
+                {t(`db.filter.types.${mongo && vt === "raw" ? "json" : vt}`)}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="db-spacer" />
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.addAfter")} onClick={() => onRules(insertAfter(rules, r.id, newRule()))}>
+          <Plus size={12} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.wrap")} onClick={() => onRules(wrapNode(rules, r.id))}>
+          <Brackets size={12} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.remove")} onClick={() => onRules(removeNode(rules, r.id))}>
+          <X size={12} />
+        </button>
+      </div>
+    );
+  };
+
+  const groupRows = (g: FilterGroup, index: number, depth: number) => (
+    <div key={g.id} className={`db-fp-group ${g.enabled ? "" : "off"}`}>
+      <div className="db-fp-row db-fp-group-head" style={{ marginLeft: depth * INDENT }}>
+        <input type="checkbox" checked={g.enabled} onChange={(e) => setNode(g.id, { enabled: e.target.checked })} title={t("db.filter.enableGroup")} />
+        {joinCell(g, index, depth)}
+        <span className="db-fp-paren">(</span>
+        <span className="db-spacer" />
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.addInGroup")} onClick={() => onRules(appendTo(rules, g.id, newRule()))}>
+          <Plus size={12} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.unwrap")} onClick={() => onRules(unwrapGroup(rules, g.id))}>
+          <Unlink size={12} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.removeGroup")} onClick={() => onRules(removeNode(rules, g.id))}>
+          <X size={12} />
+        </button>
+      </div>
+      <div className="db-fp-group-body">{nodeRows(g.children, depth + 1)}</div>
+      <div className="db-fp-row db-fp-group-end" style={{ marginLeft: depth * INDENT }}>
+        <span className="db-fp-paren">)</span>
+      </div>
+    </div>
+  );
+
+  const nodeRows = (nodes: FilterNode[], depth: number): React.ReactNode[] =>
+    nodes.map((n, i) => (isGroup(n) ? groupRows(n, i, depth) : ruleRow(n, i, depth)));
+
   return (
     <div className="db-filter-panel" onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && onApply()}>
-      {mongo && (
-        <datalist id="db-fp-fields">
-          {columns.map((c) => (
-            <option key={c.name} value={c.name} />
-          ))}
-        </datalist>
-      )}
       <div className="db-fp-head">
         <Filter size={12} />
         <strong>{t("db.filter.title")}</strong>
-        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.add")} onClick={() => addRule()} disabled={!columns.length && !mongo}>
+        <button type="button" className="btn-ghost btn-xs" title={t("db.filter.add")} onClick={() => onRules(appendTo(rules, null, newRule()))} disabled={!columns.length && !mongo}>
           <Plus size={12} />
+        </button>
+        <button
+          type="button"
+          className="btn-ghost btn-xs"
+          title={t("db.filter.addGroup")}
+          onClick={() => onRules(appendTo(rules, null, newFilterGroup([newRule()])))}
+          disabled={!columns.length && !mongo}
+        >
+          <Brackets size={12} />
         </button>
       </div>
       {rules.length === 0 && <div className="db-fp-empty">{t("db.filter.none")}</div>}
-      {rules.map((r, i) => {
-        const arity = opArity(r.op);
-        const label = valuesLabel(r);
-        return (
-          <div key={r.id} className={`db-fp-row ${r.enabled ? "" : "off"} ${invalid.includes(r.id) ? "invalid" : ""}`}>
-            <input type="checkbox" checked={r.enabled} onChange={(e) => setRule(r.id, { enabled: e.target.checked })} title={t("db.filter.enable")} />
-            {i === 0 ? (
-              <span className="db-fp-join db-fp-where">{t("db.filter.where")}</span>
-            ) : (
-              <select className="text-input db-fp-join" value={r.join} onChange={(e) => setRule(r.id, { join: e.target.value as "and" | "or" })}>
-                <option value="and">AND</option>
-                <option value="or">OR</option>
-              </select>
-            )}
-            {columnField(r.column, (column) => setRule(r.id, { column, type: defaultValueType(kindOf(column), column, mongo), values: [] }))}
-            <select className="text-input db-fp-op" value={r.op} onChange={(e) => setRule(r.id, { op: e.target.value as FilterOp })}>
-              {FILTER_OPS.map((op) => (
-                <option key={op} value={op}>
-                  {t(`db.filter.ops.${op}`)}
-                </option>
-              ))}
-            </select>
-            {arity !== 0 && (
-              <span className="db-fp-value-wrap">
-                <button type="button" className={`db-fp-value ${label ? "" : "empty"}`} onClick={() => setEditing(editing === r.id ? null : r.id)} title={label || undefined}>
-                  {label || "<?>"}
-                </button>
-                {editing === r.id && (
-                  <ValueEditor
-                    rule={r}
-                    mongo={mongo}
-                    suggest={suggest}
-                    onClose={() => setEditing(null)}
-                    onDone={(patch) => {
-                      setRule(r.id, patch);
-                      setEditing(null);
-                    }}
-                  />
-                )}
-              </span>
-            )}
-            {arity !== 0 && (
-              <select className="text-input db-fp-type" value={r.type} onChange={(e) => setRule(r.id, { type: e.target.value as ValueType })} title={t("db.filter.valueType")}>
-                {(mongo ? MONGO_VALUE_TYPES : VALUE_TYPES).map((vt) => (
-                  <option key={vt} value={vt}>
-                    {t(`db.filter.types.${mongo && vt === "raw" ? "json" : vt}`)}
-                  </option>
-                ))}
-              </select>
-            )}
-            <span className="db-spacer" />
-            <button type="button" className="btn-ghost btn-xs" title={t("db.filter.addAfter")} onClick={() => addRule(r.id)}>
-              <Plus size={12} />
-            </button>
-            <button type="button" className="btn-ghost btn-xs" title={t("db.filter.remove")} onClick={() => onRules(rules.filter((x) => x.id !== r.id))}>
-              <X size={12} />
-            </button>
-          </div>
-        );
-      })}
+      {nodeRows(rules, 0)}
 
       <div className="db-fp-head">
         <ArrowDownUp size={12} />
@@ -165,7 +197,7 @@ export const DbFilterPanel: React.FC<Props> = ({ columns, mongo, rules, sorts, o
       {sorts.map((s) => (
         <div key={s.id} className={`db-fp-row ${s.enabled ? "" : "off"}`}>
           <input type="checkbox" checked={s.enabled} onChange={(e) => setSort(s.id, { enabled: e.target.checked })} />
-          {columnField(s.column, (column) => setSort(s.id, { column }))}
+          <DbFieldPicker className="db-fp-col" value={s.column} options={columns} onChange={(column) => setSort(s.id, { column })} />
           <select className="text-input db-fp-op" value={s.desc ? "desc" : "asc"} onChange={(e) => setSort(s.id, { desc: e.target.value === "desc" })}>
             <option value="asc">{t("db.filter.asc")}</option>
             <option value="desc">{t("db.filter.desc")}</option>
@@ -194,14 +226,14 @@ export const DbFilterPanel: React.FC<Props> = ({ columns, mongo, rules, sorts, o
   );
 };
 
-/** The popup of a rule's value: typed value(s), its type, and values found in the column. */
+/** The popup of a rule's value: typed value(s) and values found in the column. The operator and
+ *  the value type are chosen in the row itself. */
 const ValueEditor: React.FC<{
   rule: FilterRule;
-  mongo: boolean;
   suggest: Props["suggest"];
   onClose: () => void;
   onDone: (patch: Partial<FilterRule>) => void;
-}> = ({ rule, mongo, suggest, onClose, onDone }) => {
+}> = ({ rule, suggest, onClose, onDone }) => {
   const { t } = useTranslation();
   const [op, setOp] = useState(rule.op);
   const [type, setType] = useState(rule.type);
@@ -270,20 +302,6 @@ const ValueEditor: React.FC<{
     setInput("");
   };
 
-  /** Another operator keeps the values typed so far. */
-  const changeOp = (next: FilterOp) => {
-    const a = opArity(next);
-    const current = arity === 1 ? (input ? [input] : []) : values;
-    if (a === 1) {
-      setInput(current[0] ?? "");
-      setValues(current.slice(0, 1));
-    } else if (a === "many" || a === 2) {
-      setValues(a === 2 ? current.slice(0, 2) : current);
-      setInput("");
-    }
-    setOp(next);
-  };
-
   const done = () => {
     let v = values;
     if (arity === 1) v = [input];
@@ -293,6 +311,9 @@ const ValueEditor: React.FC<{
 
   return (
     <div className="db-fp-pop" ref={box} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="db-fp-pop-title">
+        <span>{rule.column}</span> {t(`db.filter.ops.${op}`)}
+      </div>
       <div className="db-fp-pop-row">
         {arity === 2 ? (
           <>
@@ -317,22 +338,6 @@ const ValueEditor: React.FC<{
             }}
           />
         )}
-      </div>
-      <div className="db-fp-pop-row">
-        <select className="text-input" value={op} onChange={(e) => changeOp(e.target.value as FilterOp)}>
-          {FILTER_OPS.filter((o) => opArity(o) !== 0).map((o) => (
-            <option key={o} value={o}>
-              {t(`db.filter.ops.${o}`)}
-            </option>
-          ))}
-        </select>
-        <select className="text-input" value={type} onChange={(e) => setType(e.target.value as ValueType)}>
-          {(mongo ? MONGO_VALUE_TYPES : VALUE_TYPES).map((vt) => (
-            <option key={vt} value={vt}>
-              {t(`db.filter.types.${mongo && vt === "raw" ? "json" : vt}`)}
-            </option>
-          ))}
-        </select>
       </div>
       {arity === "many" && values.length > 0 && (
         <div className="db-fp-chips">
