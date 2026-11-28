@@ -1,7 +1,10 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use anyhow::{Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::credentials::Credential;
@@ -123,10 +126,18 @@ impl Storage {
 
     /// The saved sessions; none without a file. A file this Windows account cannot open,
     /// or a damaged one, is set aside (renamed) so the app still starts, and reported.
+    /// Sessions written by a newer build that this one does not understand are left out
+    /// here and kept in the file by [`Self::save_sessions`].
     fn read_sessions(&self) -> Result<Option<Vec<SessionConfig>>> {
         let path = self.sessions_path();
-        let read = Kind::Sessions.read(&path, true).and_then(|value| {
-            value.map(serde_json::from_value).transpose().map_err(|_| anyhow::anyhow!(local_secrets::INVALID))
+        let read = Kind::Sessions.read(&path, true).map(|value| {
+            value.map(|value| {
+                let (known, foreign) = split_sessions(value);
+                if !foreign.is_empty() {
+                    eprintln!("sessions.json: {} session(s) from a newer version kept unchanged", foreign.len());
+                }
+                known
+            })
         });
         match read {
             Ok(sessions) => Ok(sessions),
@@ -143,10 +154,18 @@ impl Storage {
         Ok(self.read_sessions()?.unwrap_or_default())
     }
 
+    /// Replace the saved sessions. Sessions in the file that this build cannot read (a newer
+    /// version's) are kept after them, unless one of `sessions` has the same id.
     pub fn save_sessions(&self, sessions: &[SessionConfig]) -> Result<()> {
         let path = self.sessions_path();
-        Kind::Sessions.read(&path, false)?;
-        local_secrets::write_atomic(&path, &Kind::Sessions.protect(serde_json::to_value(sessions)?)?)
+        let current = Kind::Sessions.read(&path, false)?;
+        let mut list = sessions.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+        if let Some(current) = current {
+            let ids: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+            let (_, foreign) = split_sessions(current);
+            list.extend(foreign.into_iter().filter(|v| !ids.contains(v["id"].as_str().unwrap_or_default())));
+        }
+        local_secrets::write_atomic(&path, &Kind::Sessions.protect(Value::Array(list))?)
     }
 
     /// Saved logins; a file that cannot be opened is set aside, as for sessions.
@@ -341,6 +360,46 @@ const LEGACY_SEED_COMMANDS: [&str; 5] = [
     "journalctl -xe -n 50 --no-pager",
 ];
 
+/// The session protocols every build up to 0.1.16 understands. Those builds read
+/// `sessions.json` (and a synced bundle) as one list, so a single session with any other
+/// protocol makes them set the whole file aside; see `sync::bundle_version`.
+pub(crate) const LEGACY_PROTOCOLS: &[&str] =
+    &["ssh", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp", "serial", "telnet", "rdp", "vnc", "adb"];
+
+/// A session written by a newer version that this build cannot read: kept as it is.
+fn foreign_session(item: &Value) -> bool {
+    item.get("id").is_some_and(Value::is_string) && item.get("protocol").is_some_and(Value::is_string)
+}
+
+/// Check a session list before it is stored: every entry is a session this build reads, or
+/// an object with a string `id` and `protocol` (a newer version's session, kept unchanged).
+pub(crate) fn check_sessions(value: &Value) -> Result<(), String> {
+    let items = value.as_array().ok_or("expected a list of sessions")?;
+    for (i, item) in items.iter().enumerate() {
+        if let Err(e) = SessionConfig::deserialize(item) {
+            if !foreign_session(item) {
+                return Err(format!("[{i}]: {e}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The sessions this build reads, and the newer version's ones it keeps unchanged. Entries
+/// that are neither (which [`check_sessions`] refuses) are dropped.
+fn split_sessions(value: Value) -> (Vec<SessionConfig>, Vec<Value>) {
+    let mut known = Vec::new();
+    let mut foreign = Vec::new();
+    for item in value.as_array().cloned().unwrap_or_default() {
+        match serde_json::from_value(item.clone()) {
+            Ok(session) => known.push(session),
+            Err(_) if foreign_session(&item) => foreign.push(item),
+            Err(_) => (),
+        }
+    }
+    (known, foreign)
+}
+
 /// First-run quick commands: whatever the local WindTerm profile has in quickbar.config.
 pub fn default_quick_commands() -> Vec<QuickCommand> {
     let Some(home) = dirs::home_dir() else {
@@ -365,6 +424,48 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newer_sessions_are_checked_and_split() {
+        use serde_json::json;
+        let newer = json!({"id": "n", "protocol": "quantum", "label": "later", "quantum": {"qubits": 3}});
+        let list = json!([{"id": "a", "protocol": "ssh", "label": "known"}, newer]);
+        assert!(check_sessions(&list).is_ok());
+        for bad in [json!({"id": "a"}), json!([{"nope": true}]), json!([{"id": 1, "protocol": "x"}])] {
+            assert!(check_sessions(&bad).is_err(), "{bad}");
+        }
+        let (known, foreign) = split_sessions(list);
+        assert_eq!(known.len(), 1);
+        assert_eq!(known[0].id, "a");
+        assert_eq!(foreign, vec![newer]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sessions_from_a_newer_version_survive_a_save() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path().into()).unwrap();
+        let newer = json!({"id": "n", "protocol": "quantum", "label": "later", "quantum": {"qubits": 3}});
+        let replaced = json!({"id": "r", "protocol": "quantum", "label": "old"});
+        let list = json!([{"id": "a", "protocol": "ssh", "label": "known"}, newer, replaced]);
+        local_secrets::write_atomic(&storage.sessions_path(), &list).unwrap();
+
+        let mut sessions = storage.load_sessions().unwrap();
+        assert_eq!(sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        sessions[0].label = "renamed".into();
+        // A session with the same id as a kept one replaces it.
+        sessions.push(SessionConfig { id: "r".into(), label: "now known".into(), ..Default::default() });
+        storage.save_sessions(&sessions).unwrap();
+
+        let disk = Kind::Sessions.read(&storage.sessions_path(), false).unwrap().unwrap();
+        let disk = disk.as_array().unwrap();
+        assert_eq!(disk.len(), 3);
+        assert_eq!(disk[0]["label"], "renamed");
+        assert_eq!(disk[1]["label"], "now known");
+        assert_eq!(disk[2], newer);
+        assert_eq!(storage.load_sessions().unwrap().len(), 2);
+    }
 
     #[cfg(windows)]
     #[test]

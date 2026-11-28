@@ -102,7 +102,7 @@ impl Kind {
 
     fn validate(self, slot: &Value) -> Result<()> {
         match self {
-            Self::Sessions => { serde_json::from_value::<Vec<crate::models::SessionConfig>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
+            Self::Sessions => crate::storage::check_sessions(slot).map_err(|_| anyhow!(INVALID))?,
             Self::Credentials => { serde_json::from_value::<Vec<crate::credentials::Credential>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
             Self::Settings => ensure!(slot.is_object(), INVALID),
         }
