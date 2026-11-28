@@ -304,7 +304,7 @@ async fn mongodb() {
         eprintln!("replSetInitiate: {r:?}");
         for _ in 0..50 {
             let hello = mongo::command(client, "admin", r#"{"hello": 1}"#, true).await.unwrap();
-            if hello["isWritablePrimary"] == json!(true) {
+            if serde_json::Value::from(hello)["isWritablePrimary"] == json!(true) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -318,7 +318,7 @@ async fn mongodb() {
     let _ = mongo::write(client, "nexterm_live", coll, mongo::WriteOp::DropCollection).await;
     let id = mongo::write(client, "nexterm_live", coll, mongo::WriteOp::Insert { doc: json!({"n": {"$numberLong": "9007199254740993"}, "s": "a"}) }).await.unwrap();
     let found = mongo::find(client, &mongo::FindRequest { database: "nexterm_live".into(), collection: coll.into(), limit: 10, ..Default::default() }).await.unwrap();
-    assert_eq!(found.docs[0]["n"], json!({"$numberLong": "9007199254740993"}));
+    assert_eq!(serde_json::Value::from(found.docs[0].clone())["n"], json!({"$numberLong": "9007199254740993"}));
     mongo::write(client, "nexterm_live", coll, mongo::WriteOp::Replace { id: id.clone(), doc: json!({"s": "b"}) }).await.unwrap();
     let agg = mongo::aggregate(client, "nexterm_live", coll, r#"[{"$match": {"s": "b"}}]"#, 10, false).await.unwrap();
     assert_eq!(agg.docs.len(), 1);

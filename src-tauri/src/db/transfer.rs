@@ -131,6 +131,21 @@ impl Exporter {
         Ok(Self { sink, opts, engine, columns: Vec::new(), path: path.to_path_buf(), part, rows: 0 })
     }
 
+    /// JSON keeps documents whole (MongoDB); the other formats need columns.
+    pub fn whole_documents(&self) -> bool {
+        self.opts.format == Format::Json
+    }
+
+    /// One whole document (JSON export only).
+    pub fn document(&mut self, doc: &impl serde::Serialize) -> Result<()> {
+        let Sink::Json { out, first } = &mut self.sink else { anyhow::bail!("只有 JSON 能写入整个文档") };
+        out.write_all(if *first { b"\n  " } else { b",\n  " })?;
+        serde_json::to_writer(&mut *out, doc)?;
+        *first = false;
+        self.rows += 1;
+        Ok(())
+    }
+
     pub fn columns(&mut self, columns: &[Column]) -> Result<()> {
         if !self.columns.is_empty() {
             return Ok(());

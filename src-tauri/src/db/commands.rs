@@ -106,7 +106,7 @@ pub async fn db_table_info(ctx: State<'_, AppContext>, instance_id: String, tabl
 }
 
 #[tauri::command]
-pub async fn db_browse(ctx: State<'_, AppContext>, instance_id: String, request: BrowseRequest, key: Vec<String>) -> R<ResultSet> {
+pub async fn db_browse(ctx: State<'_, AppContext>, instance_id: String, request: BrowseRequest, key: Vec<String>, exec_id: Option<String>) -> R<ResultSet> {
     let p = pane(&ctx, &instance_id)?;
     let engine = p.engine();
     if !engine.is_sql() {
@@ -115,7 +115,14 @@ pub async fn db_browse(ctx: State<'_, AppContext>, instance_id: String, request:
     let sql = dialect::browse(engine, &request, &key);
     let mut g = p.conn("meta", &meta_db(&p, &request.table)).await.map_err(err)?;
     let limit = if request.limit == 0 { dialect::BROWSE_ALL } else { request.limit.clamp(1, dialect::BROWSE_ALL) } as usize;
-    g.conn().query_limited(&sql, limit).await.map_err(err)
+    let Some(exec_id) = exec_id else {
+        return g.conn().query_limited(&sql, limit).await.map_err(err);
+    };
+    // With an id the query can be cancelled (db_cancel).
+    let token = p.register(&exec_id);
+    let sets = p.run_on(&mut g, &exec_id, &token, &sql, limit).await;
+    p.unregister(&exec_id);
+    Ok(sets.map_err(err)?.into_iter().find(|r| !r.columns.is_empty()).unwrap_or_default())
 }
 
 #[tauri::command]
@@ -328,6 +335,9 @@ pub enum ExportSource {
     /// A whole table (with the data tab's filter and order).
     #[serde(rename_all = "camelCase")]
     Table { request: BrowseRequest, #[serde(default)] key: Vec<String> },
+    /// What a MongoDB find returns (its filter, sort and projection).
+    #[serde(rename_all = "camelCase")]
+    Mongo { request: mongo::FindRequest },
 }
 
 /// Rows per page when exporting a table.
@@ -351,6 +361,7 @@ pub async fn db_export(
     let token = p.register(&exec_id);
     let slot = format!("export:{exec_id}");
     let max_rows = options.max_rows;
+    let format = options.format;
     let mut exp = Exporter::new(&PathBuf::from(&path), options, engine).map_err(err)?;
     let result: anyhow::Result<()> = async {
         match source {
@@ -370,6 +381,17 @@ pub async fn db_export(
                         let _ = channel.send(Progress::Rows { done: i as u64, failed: 0 });
                     }
                 }
+            }
+            ExportSource::Mongo { mut request } => {
+                if format == transfer::Format::Sql {
+                    anyhow::bail!("MongoDB 的文档不能导出为 SQL");
+                }
+                let client = p.mongo.as_ref().ok_or_else(|| anyhow::anyhow!("未连接"))?;
+                request.skip = 0;
+                let mut progress = |n: u64| {
+                    let _ = channel.send(Progress::Rows { done: n, failed: 0 });
+                };
+                mongo::export(client, &request, max_rows, &token, &mut exp, &mut progress).await?;
             }
             ExportSource::Table { mut request, key } => {
                 let mut g = p.conn(&slot, &meta_db(&p, &request.table)).await?;
@@ -576,9 +598,20 @@ fn mongo_client(p: &PaneDb) -> R<&mongodb::Client> {
 }
 
 #[tauri::command]
-pub async fn db_mongo_find(ctx: State<'_, AppContext>, instance_id: String, request: mongo::FindRequest) -> R<mongo::Docs> {
+pub async fn db_mongo_find(ctx: State<'_, AppContext>, instance_id: String, request: mongo::FindRequest, exec_id: Option<String>) -> R<mongo::Docs> {
     let p = pane(&ctx, &instance_id)?;
-    mongo::find(mongo_client(&p)?, &request).await.map_err(err)
+    let client = mongo_client(&p)?;
+    let Some(exec_id) = exec_id else {
+        return mongo::find(client, &request).await.map_err(err);
+    };
+    // Cancelling stops waiting; dropping the cursor ends the operation on the server.
+    let token = p.register(&exec_id);
+    let r = tokio::select! {
+        r = mongo::find(client, &request) => r.map_err(err),
+        _ = token.cancelled() => Err("已取消".to_string()),
+    };
+    p.unregister(&exec_id);
+    r
 }
 
 /// Values of a field for the filter editor.
@@ -610,7 +643,7 @@ pub async fn db_mongo_write(ctx: State<'_, AppContext>, instance_id: String, dat
 }
 
 #[tauri::command]
-pub async fn db_mongo_command(ctx: State<'_, AppContext>, instance_id: String, database: String, command: String) -> R<Value> {
+pub async fn db_mongo_command(ctx: State<'_, AppContext>, instance_id: String, database: String, command: String) -> R<mongo::Ordered> {
     let p = pane(&ctx, &instance_id)?;
     let db = if database.is_empty() { "admin".to_string() } else { database };
     mongo::command(mongo_client(&p)?, &db, &command, p.ctx.opts.read_only).await.map_err(err)

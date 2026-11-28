@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Hash } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Hash, Square } from "lucide-react";
 import { FETCH_SIZES, PAGE_SIZES, pageCount, parseRowLimit } from "../utils/dbRows";
 
 interface Props {
@@ -118,16 +118,32 @@ export const DbPager: React.FC<Props> = (p) => {
   );
 };
 
-/** A bar and a spinner over a grid while its query runs. */
-export const DbLoading: React.FC<{ loading: boolean }> = ({ loading }) => {
+/** A bar and a box over a grid while its query runs: time taken, and a button that stops it. */
+export const DbLoading: React.FC<{ loading: boolean; onCancel?: () => void }> = ({ loading, onCancel }) => {
   const { t } = useTranslation();
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!loading) return;
+    setSecs(0);
+    const start = Date.now();
+    const timer = window.setInterval(() => setSecs(Math.floor((Date.now() - start) / 1000)), 500);
+    return () => window.clearInterval(timer);
+  }, [loading]);
   if (!loading) return null;
   return (
     <div className="db-loading">
       <div className="db-loading-bar" />
       <div className="db-loading-box">
         <span className="db-spinner" />
-        {t("db.loading")}
+        <div className="db-loading-text">
+          <strong>{t("db.pager.querying")}</strong>
+          <span>{t("db.pager.elapsed", { count: secs })}</span>
+        </div>
+        {onCancel && (
+          <button type="button" className="btn-ghost db-loading-cancel" onClick={onCancel}>
+            <Square size={12} /> {t("db.pager.cancelQuery")}
+          </button>
+        )}
       </div>
     </div>
   );

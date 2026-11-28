@@ -421,8 +421,20 @@ describe("time values and MongoDB fields in the grid", () => {
     expect(m.getPath(docs[0], "addr.geo.lat")).toBe(1);
     expect(m.getPath(docs[0], "tags.0")).toBe("t");
     expect(m.getPath(docs[0], "addr.nope.x")).toBeUndefined();
-    expect(m.docColumns(docs, false).map((c) => c.name)).toEqual(["_id", "name", "addr", "tags"]);
-    expect(m.docColumns(docs, true).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo.lat", "tags"]);
+    expect(m.docColumns(docs).map((c) => c.name)).toEqual(["_id", "name", "addr", "tags"]);
+    expect(m.docColumns(docs, new Set(["addr"])).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo", "tags"]);
+    const both = new Set(["addr", "addr.geo"]);
+    expect(m.docColumns(docs, both).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo.lat", "tags"]);
+    expect(m.expandedParent("addr.geo.lat", both)).toBe("addr.geo");
+    expect(m.expandedParent("addr.city", both)).toBe("addr");
+    expect(m.expandedParent("name", both)).toBeNull();
+    expect([...m.collapseField(both, "addr")]).toEqual([]);
+    expect(m.isSubDocument({ a: 1 })).toBe(true);
+    expect(m.isSubDocument({ $oid: "x" })).toBe(false);
+    expect(m.isSubDocument([1])).toBe(false);
+    // Time series: the time fields come first.
+    const ts = [{ _id: { $oid: "a" }, v: 1, ts: { $date: "2026-11-28T00:00:00Z" } }];
+    expect(m.docColumns(ts).map((c) => c.name)).toEqual(["ts", "_id", "v"]);
     expect(m.fieldPath(["items", 0, "name"])).toBe("items.0.name");
     expect(m.sortPairs('{"a": -1, "b": 1}')).toEqual([["a", true], ["b", false]]);
     expect(m.sortPairs("nope")).toEqual([]);

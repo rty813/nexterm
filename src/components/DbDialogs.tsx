@@ -199,7 +199,7 @@ export const DbExportDialog: React.FC<{
             </label>
             {filterText && (
               <code className="db-export-filter" title={filterText}>
-                WHERE {filterText}
+                {filterText}
               </code>
             )}
             <label className="checkbox-row">
@@ -232,7 +232,7 @@ export const DbExportDialog: React.FC<{
         <label className="field">
           <span>{t("db.export.format")}</span>
           <select className="text-input" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} disabled={busy}>
-            {FORMATS.map((f) => (
+            {FORMATS.filter((f) => !(source.kind === "mongo" && f.id === "sql")).map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
               </option>
@@ -263,7 +263,7 @@ export const DbExportDialog: React.FC<{
             <input className="text-input" value={tableName} onChange={(e) => setTableName(e.target.value)} disabled={busy} />
           </label>
         )}
-        <p className="adv-hint">{source.kind === "table" ? t("db.export.tableHint") : t("db.export.queryHint")}</p>
+        <p className="adv-hint">{t(`db.export.${source.kind}Hint`)}</p>
       </div>
     </Modal>
   );

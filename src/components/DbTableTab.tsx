@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, Filter, ListFilter, Plus, RefreshCw, Save, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
@@ -103,20 +103,39 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     setOffset(0);
   };
 
+  /** The query running now (its id cancels it); a newer one makes older results stale. */
+  const running = useRef<{ id: string; cancelled: boolean } | null>(null);
   const load = useCallback(async () => {
     if (!meta) return;
+    const run = { id: `browse-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cancelled: false };
+    if (running.current) db.cancel(paneId, running.current.id);
+    running.current = run;
     setLoading(true);
     setError("");
     try {
-      const res = await db.browse(paneId, { table, filter: filterSql, order, offset, limit, rowid: meta.rowid }, meta.rowKey.filter((k) => k !== ROWID));
+      const res = await db.browse(paneId, { table, filter: filterSql, order, offset, limit, rowid: meta.rowid }, meta.rowKey.filter((k) => k !== ROWID), run.id);
+      if (running.current !== run) return;
       setPage(res);
       setEdits(emptyEdits());
     } catch (e) {
-      setError(String(e));
+      if (running.current !== run) return;
+      // A cancelled query keeps the rows shown before it.
+      if (run.cancelled) onToast(t("db.run.cancelled"));
+      else setError(String(e));
     } finally {
-      setLoading(false);
+      if (running.current === run) {
+        running.current = null;
+        setLoading(false);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, table, meta, filterSql, order, offset, limit]);
+  const cancelLoad = () => {
+    const run = running.current;
+    if (!run) return;
+    run.cancelled = true;
+    db.cancel(paneId, run.id);
+  };
 
   useEffect(() => {
     if (meta && view === "data") void load();
@@ -317,11 +336,11 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
             <span className="db-sep" />
             {info.editable && (
               <button type="button" className="btn-ghost btn-xs" title={t("db.import.title")} onClick={() => setImporting(true)} disabled={meta.kind === "view"}>
-                <Upload size={13} />
+                <Upload size={13} /> {t("db.import.short")}
               </button>
             )}
-            <button type="button" className="btn-ghost btn-xs" title={t("db.export.title")} onClick={() => setExporting(true)}>
-              <Download size={13} />
+            <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
+              <Download size={13} /> {t("db.export.short")}
             </button>
           </>
         )}
@@ -381,7 +400,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 }}
                 emptyText={loading ? t("db.loading") : t("db.grid.noRows")}
               />
-              <DbLoading loading={loading} />
+              <DbLoading loading={loading} onCancel={cancelLoad} />
             </div>
           )}
           <div className="db-statusbar">
@@ -438,7 +457,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           name={table.name}
           source={{ kind: "table", request: { table, filter: filterSql, order, offset: 0, limit: 0, rowid: false }, key: meta.rowKey.filter((k) => k !== ROWID) }}
           unfiltered={filterSql.trim() ? { kind: "table", request: { table, filter: "", order, offset: 0, limit: 0, rowid: false }, key: meta.rowKey.filter((k) => k !== ROWID) } : undefined}
-          filterText={filterSql}
+          filterText={filterSql ? `WHERE ${filterSql}` : ""}
           onClose={() => setExporting(false)}
           onDone={onToast}
         />

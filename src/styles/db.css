@@ -1528,7 +1528,7 @@
   position: absolute;
   inset: 0;
   z-index: 20;
-  pointer-events: none;
+  background: color-mix(in srgb, var(--bg-app) 35%, transparent);
 }
 .db-loading-bar {
   position: absolute;
@@ -1559,15 +1559,43 @@
   transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  gap: 16px;
+  min-width: 300px;
+  padding: 18px 22px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm, 4px);
+  border-radius: 8px;
   background: var(--bg-elevated, var(--bg-panel));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
   color: var(--fg-primary);
-  font-size: 12px;
+  font-size: 13px;
+  pointer-events: auto;
   animation: db-loading-in 0.2s 0.25s both;
+}
+.db-loading-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.db-loading-text span {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.db-loading-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+}
+.db-loading-cancel:hover {
+  border-color: var(--danger, #e06c75);
+  color: var(--danger, #e06c75);
+}
+.db-loading .db-spinner {
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
 }
 @keyframes db-loading-in {
   from { opacity: 0; }

@@ -49,9 +49,10 @@ export const db = {
     need();
     return invoke("db_table_info", { instanceId, table });
   },
-  browse(instanceId: string, request: BrowseRequest, key: string[]): Promise<ResultSet> {
+  /** With `execId` the query can be stopped with `cancel`. */
+  browse(instanceId: string, request: BrowseRequest, key: string[], execId?: string): Promise<ResultSet> {
     need();
-    return invoke("db_browse", { instanceId, request, key });
+    return invoke("db_browse", { instanceId, request, key, execId });
   },
   count(instanceId: string, table: TableRef, filter: string): Promise<number> {
     need();
@@ -149,9 +150,9 @@ export const db = {
     return invoke("db_redis_command", { instanceId, db, line });
   },
 
-  mongoFind(instanceId: string, request: MongoFind): Promise<MongoDocs> {
+  mongoFind(instanceId: string, request: MongoFind, execId?: string): Promise<MongoDocs> {
     need();
-    return invoke("db_mongo_find", { instanceId, request });
+    return invoke("db_mongo_find", { instanceId, request, execId });
   },
   mongoCount(instanceId: string, database: string, collection: string, filter: string): Promise<number> {
     need();

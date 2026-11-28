@@ -125,7 +125,8 @@ export interface ExportOptions {
 
 export type ExportSource =
   | { kind: "query"; sql: string; database: string }
-  | { kind: "table"; request: BrowseRequest; key: string[] };
+  | { kind: "table"; request: BrowseRequest; key: string[] }
+  | { kind: "mongo"; request: MongoFind };
 
 export interface CsvPreview {
   delimiter: string;

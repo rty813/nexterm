@@ -14,11 +14,43 @@ export function getPath(doc: unknown, path: string): unknown {
   return cur;
 }
 
-/** Grid columns: top-level fields, or (`flat`) the fields inside sub-documents as `a.b` columns. */
-export function docColumns(docs: Doc[], flat: boolean): DbColumn[] {
-  const paths = mongoFieldPaths(docs).filter((p) => flat || !p.name.includes("."));
-  const shown = flat ? paths.filter((p) => !paths.some((q) => q.name.startsWith(`${p.name}.`))) : paths;
-  return shown.map((p) => ({ name: p.name, dbType: p.type, kind: p.kind as ColKind }));
+/**
+ * Grid columns: the top-level fields, time fields first (time series read best that way), then
+ * `_id`, then the others as seen. A field in `expanded` is shown as the fields inside it
+ * (`a.b`), and those can be expanded in turn.
+ */
+export function docColumns(docs: Doc[], expanded: ReadonlySet<string> = new Set()): DbColumn[] {
+  const paths = mongoFieldPaths(docs);
+  const children = (parent: string) => paths.filter((p) => p.name.startsWith(`${parent}.`) && !p.name.slice(parent.length + 1).includes("."));
+  const show = (p: (typeof paths)[number]): (typeof paths)[number][] => {
+    const kids = expanded.has(p.name) ? children(p.name) : [];
+    return kids.length ? kids.flatMap(show) : [p];
+  };
+  const top = paths.filter((p) => !p.name.includes("."));
+  const rank = (p: (typeof paths)[number]) => (p.kind === "time" ? 0 : p.name === "_id" ? 1 : 2);
+  const ordered = [...top].sort((x, y) => rank(x) - rank(y));
+  return ordered.flatMap(show).map((p) => ({ name: p.name, dbType: p.type, kind: p.kind as ColKind }));
+}
+
+/** Whether a value is a sub-document that can be expanded into columns (not an array or an Extended JSON scalar). */
+export function isSubDocument(v: unknown): boolean {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length > 0 && !keys.some((k) => k.startsWith("$"));
+}
+
+/** The expanded field a column comes from (`addr` for `addr.city`), or null. */
+export function expandedParent(column: string, expanded: ReadonlySet<string>): string | null {
+  for (let i = column.lastIndexOf("."); i > 0; i = column.lastIndexOf(".", i - 1)) {
+    const parent = column.slice(0, i);
+    if (expanded.has(parent)) return parent;
+  }
+  return null;
+}
+
+/** Collapses `field` and the fields expanded inside it. */
+export function collapseField(expanded: ReadonlySet<string>, field: string): Set<string> {
+  return new Set([...expanded].filter((x) => x !== field && !x.startsWith(`${field}.`)));
 }
 
 /** A path in a document tree as a MongoDB field path (`items.0.name`). */

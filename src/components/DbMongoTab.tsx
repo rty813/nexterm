@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, Copy, ListFilter, ListTree, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, Copy, Download, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { Cell, DbInfo, TableRef } from "../types/db";
@@ -13,19 +13,20 @@ import {
   newSortRule,
   rulesMongo,
   sortMongo,
+  sortOrder,
   toggleSort,
   type FilterNode,
   type SortRule,
   type Suggestion,
 } from "../utils/dbFilter";
-import { docColumns, fieldPath, getPath, quickRule, sortPairs } from "../utils/dbMongo";
+import { collapseField, docColumns, expandedParent, fieldPath, getPath, isSubDocument, quickRule, sortPairs } from "../utils/dbMongo";
 import { loadDisplayPage, loadFetchSize, pageSlice, saveDisplayPage, saveFetchSize } from "../utils/dbRows";
 import { loadMongoView, saveMongoView } from "../utils/dbRecent";
 import { DbFilterPanel } from "./DbFilterPanel";
 import { JsonTree, extScalar, type JsonPath } from "./JsonTree";
 import { DbSqlEditor } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
-import { DbModal } from "./DbDialogs";
+import { DbExportDialog, DbModal } from "./DbDialogs";
 import { DbLoading, DbPager } from "./DbPager";
 import { DbHistoryInput } from "./DbHistoryInput";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
@@ -71,8 +72,9 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [asTable, setAsTable] = useState(() => loadMongoView() === "table");
-  /** Table view: fields of sub-documents as their own columns. */
-  const [flat, setFlat] = useState(false);
+  /** Table view: sub-documents shown as columns of their fields (double-click a cell). */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
   const [detail, setDetail] = useState<Doc | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -87,20 +89,35 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const panelFilter = useRef("");
   const ro = info.readOnly;
 
+  /** The find running now (its id cancels it); a newer one makes older results stale. */
+  const running = useRef<{ id: string; cancelled: boolean } | null>(null);
   const load = useCallback(async () => {
+    const run = { id: `find-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cancelled: false };
+    if (running.current) {
+      running.current.cancelled = true;
+      db.cancel(paneId, running.current.id);
+    }
+    running.current = run;
     setLoading(true);
     setError("");
     try {
       const res =
         mode === "find"
-          ? await db.mongoFind(paneId, { database: collection.database, collection: collection.name, filter, sort, projection, skip, limit })
+          ? await db.mongoFind(paneId, { database: collection.database, collection: collection.name, filter, sort, projection, skip, limit }, run.id)
           : await db.mongoAggregate(paneId, collection.database, collection.name, pipeline, 1000);
+      if (running.current !== run) return;
       setDocs(res.docs);
       setHasMore(res.hasMore);
     } catch (e) {
-      setError(String(e));
+      if (running.current !== run) return;
+      // A cancelled find keeps the documents shown before it.
+      if (run.cancelled) onToast(t("db.run.cancelled"));
+      else setError(String(e));
     } finally {
-      setLoading(false);
+      if (running.current === run) {
+        running.current = null;
+        setLoading(false);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, collection, mode, skip, limit, reloadKey, queryKey]);
@@ -118,6 +135,12 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     setCount(null);
     setQueryKey((k) => k + 1);
   };
+  const cancelLoad = () => {
+    const run = running.current;
+    if (!run) return;
+    run.cancelled = true;
+    db.cancel(paneId, run.id);
+  };
 
   const saveDoc = async () => {
     if (!editing) return;
@@ -129,8 +152,10 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       return;
     }
     try {
-      if (editing.doc) await db.mongoWrite(paneId, collection.database, collection.name, { op: "replace", id: editing.doc._id, doc: parsed });
-      else await db.mongoWrite(paneId, collection.database, collection.name, { op: "insert", doc: parsed });
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(t("db.mongo.badJson", { error: "{ }" }));
+      // Sent as text: the backend keeps the order of the fields.
+      if (editing.doc) await db.mongoWrite(paneId, collection.database, collection.name, { op: "replace", id: editing.doc._id, doc: editing.text });
+      else await db.mongoWrite(paneId, collection.database, collection.name, { op: "insert", doc: editing.text });
       setEditing(null);
       setDetail(null);
       onToast(t("db.mongo.saved"));
@@ -151,7 +176,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     }
   };
 
-  const columns = useMemo(() => docColumns(docs, flat), [docs, flat]);
+  const columns = useMemo(() => docColumns(docs, expanded), [docs, expanded]);
   // Fields seen so far stay offered in the editor when a filter matches few documents.
   const [knownFields, setKnownFields] = useState<FieldOption[]>([]);
   useEffect(() => {
@@ -184,6 +209,44 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     setAppliedPanel(JSON.stringify({ r, s }));
     setMode("find");
     apply();
+  };
+
+  /**
+   * Runs what is typed in the boxes. The editor follows: its sort becomes the sort typed, and an
+   * empty filter clears its conditions (a filter typed by hand leaves them shown as not applied).
+   */
+  const runTyped = (f = filter, so = sort) => {
+    const pairs = sortPairs(so);
+    let nextSorts = sorts;
+    if (!so.trim() || pairs.length) {
+      if (JSON.stringify(sortOrder(sorts)) !== JSON.stringify(pairs)) nextSorts = pairs.map(([c, desc]) => newSortRule(c, desc));
+      setSorts(nextSorts);
+    }
+    let nextRules = rules;
+    if (!f.trim()) {
+      nextRules = [];
+      setRules([]);
+      typedFilter.current = "";
+      panelFilter.current = "";
+    }
+    setAppliedPanel(JSON.stringify({ r: f.trim() && f === panelFilter.current ? nextRules : [], s: nextSorts }));
+    apply();
+  };
+
+  /** Double-click: a sub-document becomes columns of its fields; other values open the document. */
+  const openCell = (r: number, c: number) => {
+    const col = columns[c];
+    const d = pageDocs[r];
+    if (col && isSubDocument(getPath(d, col.name))) setExpanded((e) => new Set([...e, col.name]));
+    else setDetail(d);
+  };
+  const columnMenu = (field: string, value: unknown): MenuItem[] => {
+    const items: MenuItem[] = [];
+    if (isSubDocument(value)) items.push({ label: t("db.mongo.expandField", { field }), onClick: () => setExpanded((e) => new Set([...e, field])) });
+    const parent = expandedParent(field, expanded);
+    if (parent) items.push({ label: t("db.mongo.collapseField", { field: parent }), onClick: () => setExpanded((e) => collapseField(e, parent)) });
+    if (expanded.size) items.push({ label: t("db.mongo.collapseAll"), onClick: () => setExpanded(new Set()) });
+    return items.length ? [...items, { type: "separator" }] : [];
   };
 
   /** A header click sorts by the field (ascending, descending, off; Shift keeps the others). */
@@ -275,7 +338,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
               onChange={setFilter}
               onSubmit={(v) => {
                 setFilter(v);
-                apply();
+                runTyped(v, sort);
               }}
             />
             <DbHistoryInput
@@ -286,7 +349,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
               onChange={setSort}
               onSubmit={(v) => {
                 setSort(v);
-                apply();
+                runTyped(filter, v);
               }}
             />
             <DbHistoryInput
@@ -297,23 +360,18 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
               onChange={setProjection}
               onSubmit={(v) => {
                 setProjection(v);
-                apply();
+                runTyped();
               }}
             />
           </>
         )}
-        <button type="button" className="btn-primary btn-xs" onClick={apply} disabled={loading}>
+        <button type="button" className="btn-primary btn-xs" onClick={() => runTyped()} disabled={loading}>
           <RefreshCw size={12} className={loading ? "spin" : ""} /> {t("db.mongo.run")}
         </button>
         <button type="button" className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`} onClick={() => setPanelOpen((v) => !v)} title={t("db.filter.toggleTip")}>
           <ListFilter size={13} /> {t("db.filter.toggle")}
         </button>
         <span className="db-spacer" />
-        {asTable && (
-          <button type="button" className={`btn-ghost btn-xs ${flat ? "active" : ""}`} title={t("db.mongo.flatTip")} onClick={() => setFlat((v) => !v)}>
-            <ListTree size={13} /> {t("db.mongo.flat")}
-          </button>
-        )}
         <div className="db-seg" title={t("db.mongo.tableView")}>
           <button type="button" className={`btn-ghost btn-xs ${!asTable ? "active" : ""}`} onClick={() => setView(false)}>
             <Braces size={13} /> {t("db.mongo.docsView")}
@@ -322,6 +380,11 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             <Table2 size={13} /> {t("db.mongo.gridView")}
           </button>
         </div>
+        {mode === "find" && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
+            <Download size={13} /> {t("db.export.short")}
+          </button>
+        )}
         {!ro && (
           <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.insert")} onClick={() => setEditing({ doc: null, text: "{\n  \n}" })}>
             <Plus size={13} />
@@ -367,8 +430,13 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             sort={mode === "find" ? sortPairs(sort) : []}
             onSort={mode === "find" ? sortBy : undefined}
             onOpenRow={(r) => setDetail(pageDocs[r])}
-            onOpenCell={(r) => setDetail(pageDocs[r])}
-            extraMenu={(r, c) => (mode === "find" && columns[c] ? fieldMenu(columns[c].name, getPath(pageDocs[r], columns[c].name)) : [])}
+            onOpenCell={openCell}
+            extraMenu={(r, c) => {
+              const col = columns[c];
+              if (!col) return [];
+              const v = getPath(pageDocs[r], col.name);
+              return [...columnMenu(col.name, v), ...(mode === "find" ? fieldMenu(col.name, v) : [])];
+            }}
             emptyText={loading ? t("db.loading") : t("db.mongo.noDocs")}
           />
         ) : (
@@ -388,11 +456,11 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             ))}
           </div>
         )}
-        <DbLoading loading={loading} />
+        <DbLoading loading={loading} onCancel={mode === "find" ? cancelLoad : undefined} />
       </div>
       {mode === "find" && (
         <div className="db-statusbar">
-          <span>{t("db.mongo.ejsonHint")}</span>
+          <span>{asTable ? t("db.mongo.gridHint") : t("db.mongo.ejsonHint")}</span>
           <span className="db-spacer" />
           <DbPager
             total={docs.length}
@@ -436,6 +504,17 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             <JsonTree value={detail} openDepth={4} onMenu={(e, path, value) => (setDetail(null), treeMenu(e, path, value))} />
           </div>
         </DbModal>
+      )}
+      {exporting && (
+        <DbExportDialog
+          paneId={paneId}
+          name={collection.name}
+          source={{ kind: "mongo", request: { database: collection.database, collection: collection.name, filter, sort, projection, skip: 0, limit: 0 } }}
+          unfiltered={filter.trim() ? { kind: "mongo", request: { database: collection.database, collection: collection.name, filter: "", sort, projection, skip: 0, limit: 0 } } : undefined}
+          filterText={filter}
+          onClose={() => setExporting(false)}
+          onDone={onToast}
+        />
       )}
       {editing && (
         <DbModal
