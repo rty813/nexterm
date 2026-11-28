@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Download, Filter, Hash, ListFilter, Plus, RefreshCw, Save, Undo2, Upload } from "lucide-react";
+import { Download, Filter, ListFilter, Plus, RefreshCw, Save, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
 import type { Cell, DbInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
@@ -22,11 +22,14 @@ import {
   type ValueType,
 } from "../utils/dbFilter";
 import { DbFilterPanel } from "./DbFilterPanel";
-import { LARGE_PAGE_ROWS, MAX_PAGE_ROWS, PAGE_SIZES, loadPageSize, parseRowLimit, savePageSize } from "../utils/dbRows";
+import { LARGE_FETCH_ROWS, MAX_FETCH_ROWS, loadDisplayPage, loadFetchSize, pageCount, pageSlice, saveDisplayPage, saveFetchSize } from "../utils/dbRows";
+import { DbLoading, DbPager } from "./DbPager";
+import { JsonTree } from "./JsonTree";
+import { DbHistoryInput } from "./DbHistoryInput";
 import { confirmAsk } from "../utils/confirm";
 import { quoteAlways } from "../utils/dbDialect";
 import { DbResultGrid } from "./DbResultGrid";
-import { DbCellViewer, DbExportDialog, DbImportDialog, DbSqlPreviewDialog } from "./DbDialogs";
+import { DbCellViewer, DbExportDialog, DbImportDialog, DbModal, DbSqlPreviewDialog } from "./DbDialogs";
 import type { MenuItem } from "./ContextMenu";
 
 const ROWID = "__rowid__";
@@ -54,9 +57,13 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [offset, setOffset] = useState(0);
-  const [limit, setLimit] = useState(loadPageSize);
-  /** Typing a page size of one's own. */
-  const [customPage, setCustomPage] = useState<string | null>(null);
+  /** Rows one query fetches (0: all); `offset` is where the fetched rows start. */
+  const [limit, setLimit] = useState(loadFetchSize);
+  /** The fetched rows are shown `pageSize` at a time. */
+  const [pageSize, setPageSize] = useState(loadDisplayPage);
+  const [pageIdx, setPageIdx] = useState(0);
+  /** A whole row shown in a popup (index in the fetched rows). */
+  const [rowView, setRowView] = useState<number | null>(null);
   const [whereText, setWhereText] = useState("");
   const [where, setWhere] = useState("");
   // The filter & sort editor: drafts, and what the page is loaded with.
@@ -120,6 +127,11 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     setCount(null);
   }, [filterSql]);
 
+  // Another query starts at its first page; a reload (after saving) stays where it was.
+  useEffect(() => {
+    setPageIdx(0);
+  }, [filterSql, order, offset, limit]);
+
   const columns = page?.columns ?? [];
   const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.name, i])), [columns]);
   const loaded = page?.rows.length ?? 0;
@@ -136,6 +148,9 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     },
     [page, columns, edits, loaded]
   );
+
+  const slice = pageSlice(pageIdx, pageSize, rowCount);
+  const abs = (r: number) => slice.start + r;
 
   const keyOf = (r: number): Record<string, Cell> => {
     const row = page!.rows[r];
@@ -226,28 +241,19 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
 
   const readOnlyNote = meta.readOnlyReason ? t(`db.edit.readOnly.${meta.readOnlyReason}`) : "";
   const hidden = meta.rowid ? new Set([ROWID]) : undefined;
-  const pageEnd = offset + loaded;
   const viewerCol = viewer ? columns[viewer.col] : null;
 
-  /** Rows per page; 0 loads every row (asks first when there are many). */
-  const choosePageSize = async (n: number) => {
+  /** Rows per query; 0 fetches every row (asks first when there are many). */
+  const chooseFetch = async (n: number) => {
     if (n === 0) {
       const total = await db.count(paneId, table, filterSql).catch(() => null);
       if (total !== null) setCount(total);
-      const ask = total === null ? t("db.table.allUnknown", { max: MAX_PAGE_ROWS.toLocaleString() }) : t("db.table.allConfirm", { count: total, rows: total.toLocaleString(), max: MAX_PAGE_ROWS.toLocaleString() });
-      if ((total === null || total > LARGE_PAGE_ROWS) && !(await confirmAsk(ask))) return;
-    } else {
-      // "All rows" is not remembered: a large table would load every row when opened.
-      savePageSize(n);
+      const ask = total === null ? t("db.table.allUnknown", { max: MAX_FETCH_ROWS.toLocaleString() }) : t("db.table.allConfirm", { count: total, rows: total.toLocaleString(), max: MAX_FETCH_ROWS.toLocaleString() });
+      if ((total === null || total > LARGE_FETCH_ROWS) && !(await confirmAsk(ask))) return;
     }
-    setCustomPage(null);
+    saveFetchSize(n);
     setLimit(n);
     setOffset(0);
-  };
-  const applyCustomPage = () => {
-    const n = customPage === null ? null : parseRowLimit(customPage, MAX_PAGE_ROWS);
-    if (n !== null) void choosePageSize(n);
-    else setCustomPage(null);
   };
 
   return (
@@ -275,16 +281,15 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
             <div className="db-where">
               <Filter size={12} />
               <span className="db-where-kw">WHERE</span>
-              <input
-                className="text-input"
+              <DbHistoryInput
+                historyKey="sqlWhere"
                 value={whereText}
                 placeholder={t("db.filter.placeholder")}
-                onChange={(e) => setWhereText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    setWhere(whereText);
-                    setOffset(0);
-                  }
+                onChange={setWhereText}
+                onSubmit={(v) => {
+                  setWhereText(v);
+                  setWhere(v);
+                  setOffset(0);
                 }}
                 onBlur={() => whereText !== where && (setWhere(whereText), setOffset(0))}
               />
@@ -295,7 +300,10 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
             {editable && (
               <>
                 <span className="db-sep" />
-                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.addRow")} onClick={() => setEdits((e) => addInsert(e))}>
+                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.addRow")} onClick={() => {
+                    setEdits((e) => addInsert(e));
+                    setPageIdx(pageCount(rowCount + 1, pageSize) - 1);
+                  }}>
                   <Plus size={13} />
                 </button>
                 <button type="button" className="btn-ghost btn-xs" title={t("db.edit.discard")} disabled={!pending} onClick={() => setEdits(emptyEdits())}>
@@ -350,78 +358,56 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           {error ? (
             <div className="db-tab-error">{error}</div>
           ) : (
-            <DbResultGrid
-              columns={columns}
-              rowCount={rowCount}
-              rowAt={rowAt}
-              rowBase={offset}
-              hidden={hidden}
-              keyColumns={meta.rowKey}
-              sort={order}
-              onSort={sortBy}
-              onEdit={editable ? onEdit : undefined}
-              onOpenCell={(row, col) => setViewer({ row, col })}
-              extraMenu={cellMenu}
-              rowState={(r) =>
-                r >= loaded
-                  ? { inserted: true }
-                  : { deleted: edits.deletes.has(r), changed: edits.updates.has(r) ? new Set(edits.updates.get(r)!.keys()) : undefined }
-              }
-              emptyText={loading ? t("db.loading") : t("db.grid.noRows")}
-            />
+            <div className="db-grid-wrap">
+              <DbResultGrid
+                columns={columns}
+                rowCount={slice.count}
+                rowAt={(r) => rowAt(abs(r))}
+                rowBase={offset + slice.start}
+                resetKey={`${offset}:${slice.page}`}
+                hidden={hidden}
+                keyColumns={meta.rowKey}
+                sort={order}
+                onSort={sortBy}
+                onEdit={editable ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
+                onOpenCell={(row, col) => setViewer({ row: abs(row), col })}
+                onOpenRow={(r) => setRowView(abs(r))}
+                extraMenu={(r, c, rows) => cellMenu(abs(r), c, rows.map(abs))}
+                rowState={(rr) => {
+                  const r = abs(rr);
+                  return r >= loaded
+                    ? { inserted: true }
+                    : { deleted: edits.deletes.has(r), changed: edits.updates.has(r) ? new Set(edits.updates.get(r)!.keys()) : undefined };
+                }}
+                emptyText={loading ? t("db.loading") : t("db.grid.noRows")}
+              />
+              <DbLoading loading={loading} />
+            </div>
           )}
           <div className="db-statusbar">
             <span>{readOnlyNote || (editable ? t("db.edit.editHint") : "")}</span>
             <span className="db-spacer" />
-            <button type="button" className="btn-ghost btn-xs" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - limit))}>
-              <ChevronLeft size={13} />
-            </button>
-            {page?.truncated && limit === 0 && <span className="db-page-cut">{t("db.table.allCut", { max: MAX_PAGE_ROWS.toLocaleString() })}</span>}
-            <span>
-              {loaded ? `${offset + 1}–${pageEnd}` : "0"}
-              {count !== null ? ` / ${count.toLocaleString()}` : ""}
-            </span>
-            <button type="button" className="btn-ghost btn-xs" disabled={limit === 0 || loaded < limit || loading} onClick={() => setOffset(offset + limit)}>
-              <ChevronRight size={13} />
-            </button>
-            {customPage !== null ? (
-              <input
-                className={`text-input db-page-custom ${parseRowLimit(customPage, MAX_PAGE_ROWS) === null ? "invalid" : ""}`}
-                autoFocus
-                inputMode="numeric"
-                value={customPage}
-                title={t("db.table.customTip", { max: MAX_PAGE_ROWS.toLocaleString() })}
-                onChange={(e) => setCustomPage(e.target.value)}
-                onBlur={applyCustomPage}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") applyCustomPage();
-                  else if (e.key === "Escape") setCustomPage(null);
-                }}
-              />
-            ) : (
-              <select
-                className="text-input db-page-size"
-                value={String(limit)}
-                title={t("db.table.pageSizeTip")}
-                onChange={(e) => (e.target.value === "custom" ? setCustomPage(String(limit || 1000)) : void choosePageSize(Number(e.target.value)))}
-              >
-                {(PAGE_SIZES.includes(limit) || limit === 0 ? PAGE_SIZES : [...PAGE_SIZES, limit].sort((a, b) => a - b)).map((n) => (
-                  <option key={n} value={n}>
-                    {t("db.table.perPage", { count: n })}
-                  </option>
-                ))}
-                <option value="0">{t("db.table.allRows")}</option>
-                <option value="custom">{t("db.table.customPage")}</option>
-              </select>
-            )}
-            <button
-              type="button"
-              className="btn-ghost btn-xs"
-              title={t("db.table.count")}
-              onClick={() => void db.count(paneId, table, filterSql).then(setCount, (e) => onToast(String(e)))}
-            >
-              <Hash size={13} />
-            </button>
+            <DbPager
+              total={rowCount}
+              fetchOffset={offset}
+              fetchLimit={limit}
+              maxFetch={MAX_FETCH_ROWS}
+              onFetchLimit={(n) => void chooseFetch(n)}
+              hasMore={limit > 0 && loaded >= limit}
+              cut={limit === 0 && Boolean(page?.truncated)}
+              onBatch={setOffset}
+              page={slice.page}
+              pageSize={pageSize}
+              onPage={setPageIdx}
+              onPageSize={(n) => {
+                saveDisplayPage(n);
+                setPageSize(n);
+                setPageIdx(Math.floor(slice.start / n));
+              }}
+              count={count}
+              onCount={() => void db.count(paneId, table, filterSql).then(setCount, (e) => onToast(String(e)))}
+              loading={loading}
+            />
           </div>
         </>
       ) : (
@@ -437,6 +423,13 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           onClose={() => setViewer(null)}
           onSave={editable && viewerCol.name !== ROWID ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
         />
+      )}
+      {rowView !== null && rowView < rowCount && (
+        <DbModal title={t("db.grid.rowTitle", { n: offset + rowView + 1 })} onClose={() => setRowView(null)} wide>
+          <div className="db-row-json">
+            <JsonTree value={Object.fromEntries(columns.filter((c) => c.name !== ROWID).map((c) => [c.name, rowAt(rowView)[colIndex.get(c.name)!]]))} openDepth={3} />
+          </div>
+        </DbModal>
       )}
       {preview && <DbSqlPreviewDialog statements={preview.statements} busy={preview.busy} error={preview.error} onConfirm={() => void commit()} onClose={() => setPreview(null)} />}
       {exporting && (

@@ -26,7 +26,7 @@ export const FILTER_OPS: FilterOp[] = ["=", "!=", "<", "<=", ">", ">=", "contain
 
 /** How a value is written: quoted text, a number, a boolean, a MongoDB ObjectId, or as typed
  *  (a SQL expression such as NOW(), or Extended JSON for MongoDB). */
-export type ValueType = "text" | "number" | "bool" | "objectId" | "raw";
+export type ValueType = "text" | "number" | "bool" | "time" | "objectId" | "raw";
 
 export interface FilterRule {
   id: string;
@@ -75,6 +75,7 @@ export function defaultValueType(kind: ColKind | undefined, column: string, mong
   if (kind === "objectid") return "objectId";
   if (kind === "number") return "number";
   if (kind === "bool") return "bool";
+  if (kind === "time") return "time";
   return "text";
 }
 
@@ -179,6 +180,9 @@ export function sqlValue(engine: DbEngine, v: string, type: ValueType): string |
     }
     case "raw":
       return v.trim() || null;
+    case "time":
+      // As written: the database reads it in its own time zone and format.
+      return v.trim() ? quoteString(engine, v.trim()) : null;
     default:
       return quoteString(engine, v);
   }
@@ -309,6 +313,11 @@ export function mongoValue(v: string, type: ValueType): unknown {
     }
     case "objectId":
       return /^[0-9a-f]{24}$/i.test(v.trim()) ? { $oid: v.trim().toLowerCase() } : undefined;
+    case "time": {
+      // Without a zone the time is local, as the picker shows it.
+      const ms = Date.parse(v.trim());
+      return Number.isNaN(ms) ? undefined : { $date: new Date(ms).toISOString() };
+    }
     case "raw":
       try {
         return JSON.parse(v);
@@ -416,8 +425,12 @@ export function mongoSuggestion(v: unknown): Suggestion | null {
   if (typeof o.$numberLong === "string") return { label: o.$numberLong, value: o.$numberLong, type: "number" };
   const json = JSON.stringify(v);
   const date = o.$date;
-  const label = typeof date === "string" ? date : typeof date === "object" && date ? JSON.stringify(date) : json;
-  return { label, value: json, type: "raw" };
+  if (typeof date === "string") return { label: date, value: date, type: "time" };
+  if (date && typeof date === "object" && typeof (date as { $numberLong?: unknown }).$numberLong === "string") {
+    const iso = new Date(Number((date as { $numberLong: string }).$numberLong)).toISOString();
+    return { label: iso, value: iso, type: "time" };
+  }
+  return { label: json, value: json, type: "raw" };
 }
 
 /** Values picked from suggestions, as one type (mixed types are written as Extended JSON). */
@@ -461,4 +474,17 @@ export function mongoFieldPaths(docs: Record<string, unknown>[], maxDepth = 4): 
     const kind = commonKind(seen.get(name) ?? []);
     return { name, kind, type: kind === "objectid" ? "ObjectId" : kind === "other" ? "" : kind };
   });
+}
+
+/** A picked local date and time (`<input type="datetime-local">`) as a condition value. */
+export function pickedTime(local: string): string {
+  // "2026-11-28T10:05" / "2026-11-28T10:05:30" -> "2026-11-28 10:05:00" / "2026-11-28 10:05:30"
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?/.exec(local);
+  return m ? `${m[1]} ${m[2]}${m[3] ?? ":00"}` : local;
+}
+
+/** A condition value as `<input type="datetime-local">` shows it ("" when it is not a time). */
+export function timeForPicker(v: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(:\d{2})?)/.exec(v.trim());
+  return m ? `${m[1]}T${m[2]}` : "";
 }

@@ -1,18 +1,34 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, ChevronLeft, ChevronRight, Copy, Hash, ListFilter, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, Copy, ListFilter, ListTree, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
-import type { Cell, DbColumn, DbInfo, TableRef } from "../types/db";
+import type { Cell, DbInfo, TableRef } from "../types/db";
 import { confirmAsk } from "../utils/confirm";
-import { commonKind, extJsonKind } from "../utils/dbCell";
 import type { FieldOption } from "./DbFieldPicker";
-import { invalidMongoRules, mongoFieldPaths, mongoSuggestion, rulesMongo, sortMongo, type FilterNode, type SortRule, type Suggestion } from "../utils/dbFilter";
+import {
+  invalidMongoRules,
+  mongoFieldPaths,
+  mongoSuggestion,
+  newSortRule,
+  rulesMongo,
+  sortMongo,
+  toggleSort,
+  type FilterNode,
+  type SortRule,
+  type Suggestion,
+} from "../utils/dbFilter";
+import { docColumns, fieldPath, getPath, quickRule, sortPairs } from "../utils/dbMongo";
+import { loadDisplayPage, loadFetchSize, pageSlice, saveDisplayPage, saveFetchSize } from "../utils/dbRows";
+import { loadMongoView, saveMongoView } from "../utils/dbRecent";
 import { DbFilterPanel } from "./DbFilterPanel";
-import { JsonView } from "./JsonView";
+import { JsonTree, extScalar, type JsonPath } from "./JsonTree";
 import { DbSqlEditor } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
 import { DbModal } from "./DbDialogs";
+import { DbLoading, DbPager } from "./DbPager";
+import { DbHistoryInput } from "./DbHistoryInput";
+import { useContextMenu, type MenuItem } from "./ContextMenu";
 
 type Doc = Record<string, unknown>;
 
@@ -24,51 +40,51 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
-/** Top-level fields of the documents, for the table view. */
-function docColumns(docs: Doc[]): DbColumn[] {
-  const seen = new Map<string, ReturnType<typeof extJsonKind>[]>();
-  for (const d of docs.slice(0, 200)) for (const [k, v] of Object.entries(d)) seen.set(k, [...(seen.get(k) ?? []), extJsonKind(v)]);
-  const keys = [...seen.keys()].sort((a, b) => (a === "_id" ? -1 : b === "_id" ? 1 : 0));
-  return keys.map((k) => {
-    const kind = commonKind(seen.get(k) ?? []);
-    return { name: k, dbType: kind === "objectid" ? "ObjectId" : "", kind };
-  });
-}
+/** Most documents one find fetches (the backend's FIND_MAX). */
+const MAX_FIND = 100_000;
 
 function asCell(v: unknown): Cell {
   if (v === undefined) return null;
   if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
-  const o = v as Record<string, unknown>;
-  // Extended JSON scalars shown as their value.
-  if (typeof o.$oid === "string") return `ObjectId("${o.$oid}")`;
-  if (o.$date !== undefined) return typeof o.$date === "string" ? o.$date : JSON.stringify(o.$date);
-  if (typeof o.$numberLong === "string") return o.$numberLong;
-  if (typeof o.$numberDecimal === "string") return o.$numberDecimal;
+  const s = extScalar(v);
+  if (s) return s.kind === "date" ? s.text.slice(9, -2) : s.text;
   return JSON.stringify(v);
 }
 
 /** A collection: find with filter / sort / projection, or an aggregation pipeline; documents can be edited. */
 export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, onToast }) => {
   const { t } = useTranslation();
+  const openMenu = useContextMenu();
   const [mode, setMode] = useState<"find" | "aggregate">("find");
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState("");
   const [projection, setProjection] = useState("");
   const [pipeline, setPipeline] = useState('[\n  { "$match": {} },\n  { "$limit": 100 }\n]');
+  /** Documents one find fetches (0: all, up to MAX_FIND), from \`skip\`. */
   const [skip, setSkip] = useState(0);
-  const [limit, setLimit] = useState(50);
+  const [limit, setLimit] = useState(() => Math.min(loadFetchSize(), MAX_FIND));
+  const [pageSize, setPageSize] = useState(loadDisplayPage);
+  const [pageIdx, setPageIdx] = useState(0);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [asTable, setAsTable] = useState(false);
+  const [asTable, setAsTable] = useState(() => loadMongoView() === "table");
+  /** Table view: fields of sub-documents as their own columns. */
+  const [flat, setFlat] = useState(false);
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
+  const [detail, setDetail] = useState<Doc | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  /** Bumped by each new query (a reload after saving a document keeps the page). */
+  const [queryKey, setQueryKey] = useState(0);
   const [panelOpen, setPanelOpen] = useState(false);
   const [rules, setRules] = useState<FilterNode[]>([]);
   const [sorts, setSorts] = useState<SortRule[]>([]);
   const [appliedPanel, setAppliedPanel] = useState("");
+  /** The filter typed by hand (kept when the editor adds its conditions to it). */
+  const typedFilter = useRef("");
+  const panelFilter = useRef("");
   const ro = info.readOnly;
 
   const load = useCallback(async () => {
@@ -87,16 +103,20 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paneId, collection, mode, skip, limit, reloadKey]);
+  }, [paneId, collection, mode, skip, limit, reloadKey, queryKey]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPageIdx(0);
+  }, [mode, skip, limit, queryKey]);
+
   const apply = () => {
     setSkip(0);
     setCount(null);
-    setReloadKey((k) => k + 1);
+    setQueryKey((k) => k + 1);
   };
 
   const saveDoc = async () => {
@@ -112,6 +132,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       if (editing.doc) await db.mongoWrite(paneId, collection.database, collection.name, { op: "replace", id: editing.doc._id, doc: parsed });
       else await db.mongoWrite(paneId, collection.database, collection.name, { op: "insert", doc: parsed });
       setEditing(null);
+      setDetail(null);
       onToast(t("db.mongo.saved"));
       setReloadKey((k) => k + 1);
     } catch (e) {
@@ -123,13 +144,14 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     if (!(await confirmAsk(t("db.mongo.confirmDelete", { id: JSON.stringify(d._id) })))) return;
     try {
       await db.mongoWrite(paneId, collection.database, collection.name, { op: "delete", id: d._id });
+      setDetail(null);
       setReloadKey((k) => k + 1);
     } catch (e) {
       onToast(String(e));
     }
   };
 
-  const columns = useMemo(() => docColumns(docs), [docs]);
+  const columns = useMemo(() => docColumns(docs, flat), [docs, flat]);
   // Fields seen so far stay offered in the editor when a filter matches few documents.
   const [knownFields, setKnownFields] = useState<FieldOption[]>([]);
   useEffect(() => {
@@ -137,16 +159,67 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     setKnownFields((cur) => [...cur, ...paths.filter((c) => !cur.some((x) => x.name === c.name))]);
   }, [docs]);
 
+  const paged = mode === "find";
+  const slice = paged ? pageSlice(pageIdx, pageSize, docs.length) : { page: 0, start: 0, count: docs.length };
+  const pageDocs = docs.slice(slice.start, slice.start + slice.count);
+
   /** The editor writes the find filter and sort (shown in the boxes, editable) and runs it. */
   const applyPanel = (r = rules, s = sorts) => {
+    // A filter typed by hand stays, joined with the editor's conditions.
+    if (filter.trim() && filter !== panelFilter.current) typedFilter.current = filter;
     const f = rulesMongo(r);
+    let text = Object.keys(f).length ? JSON.stringify(f) : "";
+    if (typedFilter.current) {
+      try {
+        const typed = JSON.parse(typedFilter.current);
+        text = text ? JSON.stringify({ $and: [typed, f] }) : typedFilter.current;
+      } catch {
+        typedFilter.current = "";
+      }
+    }
+    panelFilter.current = text;
     const so = sortMongo(s);
-    setFilter(Object.keys(f).length ? JSON.stringify(f) : "");
+    setFilter(text);
     setSort(Object.keys(so).length ? JSON.stringify(so) : "");
     setAppliedPanel(JSON.stringify({ r, s }));
     setMode("find");
     apply();
   };
+
+  /** A header click sorts by the field (ascending, descending, off; Shift keeps the others). */
+  const sortBy = (field: string, add: boolean) => {
+    const current = sortPairs(sort).map(([c, desc]) => newSortRule(c, desc));
+    const next = toggleSort(current, field, add);
+    setSorts(next);
+    applyPanel(rules, next);
+  };
+
+  /** "Filter by this value": a condition added to the editor and run. */
+  const filterBy = (field: string, value: unknown, not: boolean) => {
+    const next: FilterNode[] = [...rules, quickRule(field, value, not)];
+    setRules(next);
+    applyPanel(next, sorts);
+  };
+
+  const fieldMenu = (field: string, value: unknown): MenuItem[] => {
+    const shown = value === undefined ? "" : (asCell(value) ?? "null").toString();
+    const short = shown.length > 40 ? `${shown.slice(0, 40)}…` : shown;
+    return [
+      { label: t("db.mongo.filterEq", { field, value: short }), onClick: () => filterBy(field, value, false) },
+      { label: t("db.mongo.filterNe", { field, value: short }), onClick: () => filterBy(field, value, true) },
+      { type: "separator" },
+      { label: t("db.mongo.sortAsc", { field }), onClick: () => (setSorts([newSortRule(field)]), applyPanel(rules, [newSortRule(field)])) },
+      { label: t("db.mongo.sortDesc", { field }), onClick: () => (setSorts([newSortRule(field, true)]), applyPanel(rules, [newSortRule(field, true)])) },
+      { type: "separator" },
+      { label: t("db.mongo.copyValue"), onClick: () => void backend.writeClipboard(typeof value === "string" ? value : JSON.stringify(value, null, 2)) },
+      { label: t("db.mongo.copyPath"), onClick: () => void backend.writeClipboard(field) },
+    ];
+  };
+  const treeMenu = (e: React.MouseEvent, path: JsonPath, value: unknown) => {
+    if (mode !== "find") return;
+    openMenu(e, fieldMenu(fieldPath(path), value));
+  };
+
   const suggest = useCallback(
     async (field: string, search: string): Promise<Suggestion[]> => {
       const values = await db.mongoDistinct(paneId, collection.database, collection.name, field, search);
@@ -154,7 +227,32 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     },
     [paneId, collection]
   );
-  const enter = (e: React.KeyboardEvent) => e.key === "Enter" && apply();
+  const setView = (table: boolean) => {
+    setAsTable(table);
+    saveMongoView(table ? "table" : "docs");
+  };
+  const chooseFetch = (n: number) => {
+    saveFetchSize(n);
+    setLimit(n);
+    setSkip(0);
+  };
+  const docTools = (d: Doc) => (
+    <>
+      <button type="button" className="btn-ghost btn-xs" title={t("db.grid.copy")} onClick={() => void backend.writeClipboard(JSON.stringify(d, null, 2))}>
+        <Copy size={12} />
+      </button>
+      {!ro && mode === "find" && d._id !== undefined && (
+        <>
+          <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.edit")} onClick={() => setEditing({ doc: d, text: JSON.stringify(d, null, 2) })}>
+            <Pencil size={12} />
+          </button>
+          <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.delete")} onClick={() => void remove(d)}>
+            <Trash2 size={12} />
+          </button>
+        </>
+      )}
+    </>
+  );
 
   return (
     <div className="db-mongo-tab" style={{ display: visible ? "flex" : "none" }}>
@@ -169,9 +267,39 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
         </div>
         {mode === "find" && (
           <>
-            <input className="text-input db-mongo-q" placeholder={t("db.mongo.filter")} value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={enter} />
-            <input className="text-input db-mongo-q-sm" placeholder={t("db.mongo.sort")} value={sort} onChange={(e) => setSort(e.target.value)} onKeyDown={enter} />
-            <input className="text-input db-mongo-q-sm" placeholder={t("db.mongo.projection")} value={projection} onChange={(e) => setProjection(e.target.value)} onKeyDown={enter} />
+            <DbHistoryInput
+              historyKey="mongoFilter"
+              className="db-mongo-q"
+              placeholder={t("db.mongo.filter")}
+              value={filter}
+              onChange={setFilter}
+              onSubmit={(v) => {
+                setFilter(v);
+                apply();
+              }}
+            />
+            <DbHistoryInput
+              historyKey="mongoSort"
+              className="db-mongo-q-sm"
+              placeholder={t("db.mongo.sort")}
+              value={sort}
+              onChange={setSort}
+              onSubmit={(v) => {
+                setSort(v);
+                apply();
+              }}
+            />
+            <DbHistoryInput
+              historyKey="mongoProjection"
+              className="db-mongo-q-sm"
+              placeholder={t("db.mongo.projection")}
+              value={projection}
+              onChange={setProjection}
+              onSubmit={(v) => {
+                setProjection(v);
+                apply();
+              }}
+            />
           </>
         )}
         <button type="button" className="btn-primary btn-xs" onClick={apply} disabled={loading}>
@@ -181,9 +309,19 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           <ListFilter size={13} /> {t("db.filter.toggle")}
         </button>
         <span className="db-spacer" />
-        <button type="button" className={`btn-ghost btn-xs ${asTable ? "active" : ""}`} title={t("db.mongo.tableView")} onClick={() => setAsTable((v) => !v)}>
-          {asTable ? <Braces size={13} /> : <Table2 size={13} />}
-        </button>
+        {asTable && (
+          <button type="button" className={`btn-ghost btn-xs ${flat ? "active" : ""}`} title={t("db.mongo.flatTip")} onClick={() => setFlat((v) => !v)}>
+            <ListTree size={13} /> {t("db.mongo.flat")}
+          </button>
+        )}
+        <div className="db-seg" title={t("db.mongo.tableView")}>
+          <button type="button" className={`btn-ghost btn-xs ${!asTable ? "active" : ""}`} onClick={() => setView(false)}>
+            <Braces size={13} /> {t("db.mongo.docsView")}
+          </button>
+          <button type="button" className={`btn-ghost btn-xs ${asTable ? "active" : ""}`} onClick={() => setView(true)}>
+            <Table2 size={13} /> {t("db.mongo.gridView")}
+          </button>
+        </div>
         {!ro && (
           <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.insert")} onClick={() => setEditing({ doc: null, text: "{\n  \n}" })}>
             <Plus size={13} />
@@ -200,6 +338,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           onSorts={setSorts}
           onApply={() => applyPanel()}
           onClear={() => {
+            typedFilter.current = "";
             setRules([]);
             setSorts([]);
             applyPanel([], []);
@@ -215,61 +354,88 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           <DbSqlEditor value={pipeline} onChange={setPipeline} language="json" onRun={() => apply()} />
         </div>
       )}
-      {error ? (
-        <div className="db-tab-error">{error}</div>
-      ) : asTable ? (
-        <DbResultGrid columns={columns} rowCount={docs.length} rowAt={(i) => columns.map((c) => asCell(docs[i][c.name]))} rowBase={skip} emptyText={loading ? t("db.loading") : t("db.mongo.noDocs")} />
-      ) : (
-        <div className="db-mongo-docs">
-          {docs.length === 0 && <div className="db-tree-muted">{loading ? t("db.loading") : t("db.mongo.noDocs")}</div>}
-          {docs.map((d, i) => (
-            <div key={i} className="db-mongo-doc">
-              <div className="db-mongo-doc-tools">
-                <span className="db-mongo-doc-n">{skip + i + 1}</span>
-                <button type="button" className="btn-ghost btn-xs" title={t("db.grid.copy")} onClick={() => void backend.writeClipboard(JSON.stringify(d, null, 2))}>
-                  <Copy size={12} />
-                </button>
-                {!ro && mode === "find" && d._id !== undefined && (
-                  <>
-                    <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.edit")} onClick={() => setEditing({ doc: d, text: JSON.stringify(d, null, 2) })}>
-                      <Pencil size={12} />
-                    </button>
-                    <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.delete")} onClick={() => void remove(d)}>
-                      <Trash2 size={12} />
-                    </button>
-                  </>
-                )}
+      <div className="db-grid-wrap">
+        {error ? (
+          <div className="db-tab-error">{error}</div>
+        ) : asTable ? (
+          <DbResultGrid
+            columns={columns}
+            rowCount={pageDocs.length}
+            rowAt={(i) => columns.map((c) => asCell(getPath(pageDocs[i], c.name)))}
+            rowBase={skip + slice.start}
+            resetKey={`${skip}:${slice.page}`}
+            sort={mode === "find" ? sortPairs(sort) : []}
+            onSort={mode === "find" ? sortBy : undefined}
+            onOpenRow={(r) => setDetail(pageDocs[r])}
+            onOpenCell={(r) => setDetail(pageDocs[r])}
+            extraMenu={(r, c) => (mode === "find" && columns[c] ? fieldMenu(columns[c].name, getPath(pageDocs[r], columns[c].name)) : [])}
+            emptyText={loading ? t("db.loading") : t("db.mongo.noDocs")}
+          />
+        ) : (
+          <div className="db-mongo-docs" key={`${skip}:${slice.page}`}>
+            {pageDocs.length === 0 && <div className="db-tree-muted">{loading ? t("db.loading") : t("db.mongo.noDocs")}</div>}
+            {pageDocs.map((d, i) => (
+              <div key={i} className="db-mongo-doc">
+                <div className="db-mongo-doc-tools">
+                  <span className="db-mongo-doc-n">{skip + slice.start + i + 1}</span>
+                  <button type="button" className="btn-ghost btn-xs" title={t("db.grid.openRow")} onClick={() => setDetail(d)}>
+                    <PanelRightOpen size={12} />
+                  </button>
+                  {docTools(d)}
+                </div>
+                <JsonTree value={d} openDepth={1} onMenu={treeMenu} className="db-mongo-json" />
               </div>
-              <JsonView value={d} className="db-mongo-json" />
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+        <DbLoading loading={loading} />
+      </div>
       {mode === "find" && (
         <div className="db-statusbar">
           <span>{t("db.mongo.ejsonHint")}</span>
           <span className="db-spacer" />
-          <button type="button" className="btn-ghost btn-xs" disabled={skip === 0 || loading} onClick={() => setSkip(Math.max(0, skip - limit))}>
-            <ChevronLeft size={13} />
-          </button>
-          <span>
-            {docs.length ? `${skip + 1}–${skip + docs.length}` : "0"}
-            {count !== null ? ` / ${count.toLocaleString()}` : ""}
-          </span>
-          <button type="button" className="btn-ghost btn-xs" disabled={!hasMore || loading} onClick={() => setSkip(skip + limit)}>
-            <ChevronRight size={13} />
-          </button>
-          <select className="text-input db-page-size" value={limit} onChange={(e) => (setLimit(Number(e.target.value)), setSkip(0))}>
-            {[20, 50, 100, 500].map((n) => (
-              <option key={n} value={n}>
-                {t("db.table.perPage", { count: n })}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="btn-ghost btn-xs" title={t("db.table.count")} onClick={() => void db.mongoCount(paneId, collection.database, collection.name, filter).then(setCount, (e) => onToast(String(e)))}>
-            <Hash size={13} />
-          </button>
+          <DbPager
+            total={docs.length}
+            fetchOffset={skip}
+            fetchLimit={limit}
+            maxFetch={MAX_FIND}
+            onFetchLimit={chooseFetch}
+            hasMore={hasMore && limit > 0}
+            cut={limit === 0 && hasMore}
+            onBatch={setSkip}
+            page={slice.page}
+            pageSize={pageSize}
+            onPage={setPageIdx}
+            onPageSize={(n) => {
+              saveDisplayPage(n);
+              setPageSize(n);
+              setPageIdx(Math.floor(slice.start / n));
+            }}
+            count={count}
+            onCount={() => void db.mongoCount(paneId, collection.database, collection.name, filter).then(setCount, (e) => onToast(String(e)))}
+            loading={loading}
+          />
         </div>
+      )}
+      {detail && (
+        <DbModal
+          title={t("db.mongo.docTitle", { id: detail._id === undefined ? "" : asCell(detail._id) })}
+          onClose={() => setDetail(null)}
+          wide
+          footer={
+            <>
+              {docTools(detail)}
+              <span className="db-spacer" />
+              <button type="button" className="btn-ghost" onClick={() => setDetail(null)}>
+                {t("db.cancel")}
+              </button>
+            </>
+          }
+        >
+          <div className="db-row-json">
+            <JsonTree value={detail} openDepth={4} onMenu={(e, path, value) => (setDetail(null), treeMenu(e, path, value))} />
+          </div>
+        </DbModal>
       )}
       {editing && (
         <DbModal

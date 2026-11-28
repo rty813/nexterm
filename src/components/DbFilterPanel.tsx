@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownUp, Brackets, Check, Filter, Loader2, Plus, Search, Trash2, Unlink, X } from "lucide-react";
+import { ArrowDownUp, Brackets, CalendarClock, Check, Filter, Loader2, Plus, Search, Trash2, Unlink, X } from "lucide-react";
 import {
   FILTER_OPS,
   appendTo,
@@ -11,8 +11,10 @@ import {
   newFilterRule,
   newSortRule,
   opArity,
+  pickedTime,
   pickedValues,
   removeNode,
+  timeForPicker,
   unwrapGroup,
   updateNode,
   valuesLabel,
@@ -48,8 +50,48 @@ interface Props {
   dirty: boolean;
 }
 
-const VALUE_TYPES: ValueType[] = ["text", "number", "bool", "raw"];
-const MONGO_VALUE_TYPES: ValueType[] = ["text", "number", "bool", "objectId", "raw"];
+const VALUE_TYPES: ValueType[] = ["text", "number", "bool", "time", "raw"];
+const MONGO_VALUE_TYPES: ValueType[] = ["text", "number", "bool", "time", "objectId", "raw"];
+
+/** A value box; for times it has a button that opens the date and time picker. */
+const ValueInput: React.FC<{
+  time: boolean;
+  value: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  onChange: (v: string) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+}> = ({ time, value, placeholder, autoFocus, onChange, onKeyDown }) => {
+  const { t } = useTranslation();
+  const picker = useRef<HTMLInputElement>(null);
+  const input = (
+    <input className="text-input" autoFocus={autoFocus} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} />
+  );
+  if (!time) return input;
+  return (
+    <span className="db-fp-time">
+      {input}
+      <button
+        type="button"
+        className="btn-ghost btn-xs"
+        title={t("db.filter.pickTime")}
+        onClick={() => {
+          const el = picker.current;
+          if (!el) return;
+          el.value = timeForPicker(value);
+          try {
+            el.showPicker();
+          } catch {
+            el.focus();
+          }
+        }}
+      >
+        <CalendarClock size={13} />
+      </button>
+      <input ref={picker} type="datetime-local" step="1" tabIndex={-1} className="db-fp-time-native" onChange={(e) => e.target.value && onChange(pickedTime(e.target.value))} />
+    </span>
+  );
+};
 /** Indent of each level of parentheses. */
 const INDENT = 22;
 
@@ -317,16 +359,16 @@ const ValueEditor: React.FC<{
       <div className="db-fp-pop-row">
         {arity === 2 ? (
           <>
-            <input className="text-input" autoFocus value={values[0] ?? ""} placeholder={t("db.filter.from")} onChange={(e) => setValues([e.target.value, values[1] ?? ""])} />
-            <input className="text-input" value={values[1] ?? ""} placeholder={t("db.filter.to")} onChange={(e) => setValues([values[0] ?? "", e.target.value])} />
+            <ValueInput time={type === "time"} autoFocus value={values[0] ?? ""} placeholder={t("db.filter.from")} onChange={(v) => setValues([v, values[1] ?? ""])} />
+            <ValueInput time={type === "time"} value={values[1] ?? ""} placeholder={t("db.filter.to")} onChange={(v) => setValues([values[0] ?? "", v])} />
           </>
         ) : (
-          <input
-            className="text-input"
+          <ValueInput
+            time={type === "time"}
             autoFocus
             value={input}
-            placeholder={arity === "many" ? t("db.filter.manyHint") : t("db.filter.valueHint")}
-            onChange={(e) => setInput(e.target.value)}
+            placeholder={type === "time" ? t("db.filter.timeHint") : arity === "many" ? t("db.filter.manyHint") : t("db.filter.valueHint")}
+            onChange={setInput}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();

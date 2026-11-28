@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, KeyRound } from "lucide-react";
+import { ArrowDown, ArrowUp, KeyRound, PanelRightOpen } from "lucide-react";
 import type { Cell, DbColumn } from "../types/db";
 import { cellKind, cellText, editText, parseEditInput } from "../utils/dbCell";
 import {
@@ -51,11 +51,15 @@ interface DbResultGridProps {
   rowBase?: number;
   nullText?: string;
   emptyText?: string;
+  /** Present: each row has a button that opens the whole row (or document). */
+  onOpenRow?: (row: number) => void;
+  /** Another value scrolls back to the top and clears the selection (a new page). */
+  resetKey?: unknown;
 }
 
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSort, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSort, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -76,7 +80,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [columns, hidden]);
   const offsets = useMemo(() => columnOffsets(widths.length === shownCols.length ? widths : shownCols.map(() => 120)), [widths, shownCols]);
-  const gutter = Math.max(44, String(rowBase + rowCount).length * 8 + 18);
+  const gutter = Math.max(44, String(rowBase + rowCount).length * 8 + 18) + (onOpenRow ? 20 : 0);
   const [sel, setSel] = useState<Selection | null>(null);
   const [editing, setEditing] = useState<{ pos: CellPos; text: string } | null>(null);
 
@@ -84,6 +88,12 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     setSel(null);
     setEditing(null);
   }, [columns]);
+
+  useEffect(() => {
+    setSel(null);
+    setEditing(null);
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [resetKey]);
 
   useEffect(() => {
     const el = scroll.current;
@@ -298,7 +308,21 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         style={{ top: (r + 1) * ROW_HEIGHT, width: total + gutter }}
       >
         <div className="db-rownum" style={{ width: gutter }} onMouseDown={() => setSel({ anchor: { row: r, col: 0 }, focus: { row: r, col: shownCols.length - 1 } })}>
-          {st?.inserted ? "+" : rowBase + r + 1}
+          {onOpenRow && (
+            <button
+              type="button"
+              className="db-row-open"
+              title={t("db.grid.openRow")}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenRow(r);
+              }}
+            >
+              <PanelRightOpen size={11} />
+            </button>
+          )}
+          <span className="db-rownum-n">{st?.inserted ? "+" : rowBase + r + 1}</span>
         </div>
         <div className="db-row-cells" style={{ left: gutter }}>
           {tr}

@@ -219,7 +219,8 @@ describe("visual filter and sort", () => {
     expect(mongoSuggestion(3)?.type).toBe("number");
     expect(mongoSuggestion(null)).toBeNull();
     const date = mongoSuggestion({ $date: "2026-01-01T00:00:00Z" })!;
-    expect(date).toMatchObject({ label: "2026-01-01T00:00:00Z", type: "raw" });
+    expect(date).toMatchObject({ label: "2026-01-01T00:00:00Z", value: "2026-01-01T00:00:00Z", type: "time" });
+    expect(mongoSuggestion({ $date: { $numberLong: "0" } })).toMatchObject({ value: "1970-01-01T00:00:00.000Z", type: "time" });
     expect(pickedValues([mongoSuggestion("a")!, mongoSuggestion(2)!])).toEqual({ type: "raw", values: ['"a"', "2"] });
     expect(pickedValues([mongoSuggestion("a")!, mongoSuggestion("b")!])).toEqual({ type: "text", values: ["a", "b"] });
   });
@@ -299,7 +300,7 @@ describe("quick connect database URLs", () => {
 
 describe("rows per page and export limits", () => {
   it("reads typed row counts", async () => {
-    const { parseRowLimit, loadPageSize, savePageSize } = await import("../utils/dbRows");
+    const { parseRowLimit, loadFetchSize, saveFetchSize, pageSlice, pageCount } = await import("../utils/dbRows");
     expect(parseRowLimit(" 1,000 ")).toBe(1000);
     expect(parseRowLimit("0")).toBeNull();
     expect(parseRowLimit("1.5")).toBeNull();
@@ -307,11 +308,20 @@ describe("rows per page and export limits", () => {
     expect(parseRowLimit("2000001", 1_000_000)).toBeNull();
     const store = new Map<string, string>();
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-    expect(loadPageSize(storage)).toBe(200);
-    savePageSize(3000, storage);
-    expect(loadPageSize(storage)).toBe(3000);
-    store.set("nexterm.db.pageSize", "abc");
-    expect(loadPageSize(storage)).toBe(200);
+    expect(loadFetchSize(storage)).toBe(1000);
+    saveFetchSize(10000, storage);
+    expect(loadFetchSize(storage)).toBe(10000);
+    // "All rows" is not remembered.
+    saveFetchSize(0, storage);
+    expect(loadFetchSize(storage)).toBe(10000);
+    store.set("nexterm.db.fetchSize", "abc");
+    expect(loadFetchSize(storage)).toBe(1000);
+    // 10000 fetched rows, 1000 per page: 10 pages.
+    expect(pageCount(10000, 1000)).toBe(10);
+    expect(pageCount(0, 1000)).toBe(1);
+    expect(pageSlice(9, 1000, 10000)).toEqual({ page: 9, start: 9000, count: 1000 });
+    expect(pageSlice(12, 1000, 2500)).toEqual({ page: 2, start: 2000, count: 500 });
+    expect(pageSlice(0, 1000, 0)).toEqual({ page: 0, start: 0, count: 0 });
   });
 });
 
@@ -363,5 +373,63 @@ describe("conditions in parentheses", () => {
     expect(paths.map((p) => p.name)).toEqual(["_id", "name", "addr", "addr.city", "addr.geo", "addr.geo.lat", "tags", "n"]);
     expect(paths[0]).toMatchObject({ kind: "objectid", type: "ObjectId" });
     expect(paths.find((p) => p.name === "addr.geo.lat")?.kind).toBe("number");
+  });
+});
+
+describe("recent conditions", () => {
+  it("keeps the newest first", async () => {
+    const { pushRecent, matchRecent, loadRecent, saveRecent, loadMongoView, saveMongoView } = await import("../utils/dbRecent");
+    let l = pushRecent([], '{"a": 1}');
+    l = pushRecent(l, " {} ");
+    l = pushRecent(l, '{"a": 1}');
+    expect(l).toEqual(['{"a": 1}', "{}"]);
+    expect(pushRecent(l, "  ")).toBe(l);
+    expect(pushRecent(["1", "2", "3"], "4", 3)).toEqual(["4", "1", "2"]);
+    expect(matchRecent(l, "A")).toEqual(['{"a": 1}']);
+    expect(matchRecent(l, "")).toEqual(l);
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    saveRecent("mongoFilter", l, storage);
+    expect(loadRecent("mongoFilter", storage)).toEqual(l);
+    expect(loadRecent("other", storage)).toEqual([]);
+    store.set("nexterm.db.recent.bad", "{");
+    expect(loadRecent("bad", storage)).toEqual([]);
+    expect(loadMongoView(storage)).toBe("docs");
+    saveMongoView("table", storage);
+    expect(loadMongoView(storage)).toBe("table");
+  });
+});
+
+describe("time values and MongoDB fields in the grid", () => {
+  it("writes times", async () => {
+    const f = await import("../utils/dbFilter");
+    expect(f.pickedTime("2026-11-28T10:05")).toBe("2026-11-28 10:05:00");
+    expect(f.pickedTime("2026-11-28T10:05:30")).toBe("2026-11-28 10:05:30");
+    expect(f.timeForPicker("2026-11-28 16:14:02.33+08")).toBe("2026-11-28T16:14:02");
+    expect(f.timeForPicker("abc")).toBe("");
+    expect(f.ruleSql("postgres", rule("created", ">=", ["2026-11-28 10:00:00"], "time"))).toBe(`"created" >= '2026-11-28 10:00:00'`);
+    expect(f.ruleSql("postgres", rule("created", ">=", ["  "], "time"))).toBeNull();
+    const m = f.rulesMongo([rule("at", "<", ["2026-11-28T10:00:00Z"], "time")]);
+    expect(m).toEqual({ at: { $lt: { $date: "2026-11-28T10:00:00.000Z" } } });
+    expect(f.invalidMongoRules([rule("at", "<", ["not a date"], "time")])).toHaveLength(1);
+    expect(f.defaultValueType("time", "created", false)).toBe("time");
+  });
+
+  it("reads nested fields and builds quick conditions", async () => {
+    const m = await import("../utils/dbMongo");
+    const docs = [{ _id: { $oid: "a" }, name: "x", addr: { city: "c", geo: { lat: 1 } }, tags: ["t"] }];
+    expect(m.getPath(docs[0], "addr.geo.lat")).toBe(1);
+    expect(m.getPath(docs[0], "tags.0")).toBe("t");
+    expect(m.getPath(docs[0], "addr.nope.x")).toBeUndefined();
+    expect(m.docColumns(docs, false).map((c) => c.name)).toEqual(["_id", "name", "addr", "tags"]);
+    expect(m.docColumns(docs, true).map((c) => c.name)).toEqual(["_id", "name", "addr.city", "addr.geo.lat", "tags"]);
+    expect(m.fieldPath(["items", 0, "name"])).toBe("items.0.name");
+    expect(m.sortPairs('{"a": -1, "b": 1}')).toEqual([["a", true], ["b", false]]);
+    expect(m.sortPairs("nope")).toEqual([]);
+    const f = await import("../utils/dbFilter");
+    expect(f.rulesMongo([m.quickRule("_id", { $oid: "65a1b2c3d4e5f60718293a4b" }, false)])).toEqual({ _id: { $oid: "65a1b2c3d4e5f60718293a4b" } });
+    expect(f.rulesMongo([m.quickRule("n", 3, true)])).toEqual({ n: { $ne: 3 } });
+    expect(f.rulesMongo([m.quickRule("x", null, false)])).toEqual({ x: null });
+    expect(f.rulesMongo([m.quickRule("x", undefined, true)])).toEqual({ x: { $ne: null } });
   });
 });

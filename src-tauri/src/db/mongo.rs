@@ -151,9 +151,12 @@ pub struct Docs {
     pub has_more: bool,
 }
 
+/// Most documents one find returns (also what `limit` 0, "all", keeps).
+pub const FIND_MAX: u64 = 100_000;
+
 pub async fn find(client: &Client, req: &FindRequest) -> Result<Docs> {
     let coll = client.database(&req.database).collection::<Document>(&req.collection);
-    let limit = req.limit.clamp(1, 10_000);
+    let limit = if req.limit == 0 { FIND_MAX } else { req.limit.min(FIND_MAX) };
     let mut find = coll.find(parse_doc(&req.filter)?).skip(req.skip).limit(limit as i64 + 1);
     let sort = parse_doc(&req.sort)?;
     if !sort.is_empty() {

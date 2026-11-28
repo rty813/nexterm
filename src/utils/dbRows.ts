@@ -1,15 +1,19 @@
-// How many rows a table page and an export hold.
+// How many rows a query fetches, and how the fetched rows are paged on screen.
 
-/** Preset page sizes; 0 is "all rows". */
-export const PAGE_SIZES = [100, 200, 500, 1000, 5000, 10000];
+/** Rows one query reads (0 is "all rows", up to MAX_FETCH_ROWS). */
+export const FETCH_SIZES = [100, 500, 1000, 5000, 10000, 50000, 100000];
 
-/** Most rows the backend keeps for one page ("all rows" included). */
-export const MAX_PAGE_ROWS = 1_000_000;
+/** Rows shown per page of what was fetched. */
+export const PAGE_SIZES = [100, 200, 500, 1000, 2000, 5000];
 
-/** Above this many rows, loading every row asks first. */
-export const LARGE_PAGE_ROWS = 100_000;
+/** Most rows the backend keeps for one query ("all rows" included). */
+export const MAX_FETCH_ROWS = 1_000_000;
 
-const PAGE_KEY = "nexterm.db.pageSize";
+/** Above this many rows, fetching every row asks first. */
+export const LARGE_FETCH_ROWS = 100_000;
+
+const FETCH_KEY = "nexterm.db.fetchSize";
+const PAGE_KEY = "nexterm.db.displayPage";
 
 /** A row count typed by the user: a whole number from 1 up to `max`, otherwise null. */
 export function parseRowLimit(text: string, max = Number.MAX_SAFE_INTEGER): number | null {
@@ -19,16 +23,38 @@ export function parseRowLimit(text: string, max = Number.MAX_SAFE_INTEGER): numb
   return n >= 1 && n <= max ? n : null;
 }
 
-/** The page size last chosen (shared by every table, kept on this computer). */
-export function loadPageSize(storage: Pick<Storage, "getItem"> = localStorage): number {
-  const n = Number(storage.getItem(PAGE_KEY));
-  return storage.getItem(PAGE_KEY) !== null && Number.isInteger(n) && n >= 0 && n <= MAX_PAGE_ROWS ? n : 200;
+type Get = Pick<Storage, "getItem">;
+type Set = Pick<Storage, "setItem">;
+
+function loadNumber(key: string, fallback: number, max: number, storage: Get): number {
+  const raw = storage.getItem(key);
+  const n = Number(raw);
+  return raw !== null && Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
 }
 
-export function savePageSize(n: number, storage: Pick<Storage, "setItem"> = localStorage): void {
+function save(key: string, n: number, storage: Set) {
   try {
-    storage.setItem(PAGE_KEY, String(n));
+    storage.setItem(key, String(n));
   } catch {
     // Storage full or blocked: the choice just is not remembered.
   }
+}
+
+/** Rows fetched per query, as last chosen ("all rows" is never remembered). */
+export const loadFetchSize = (storage: Get = localStorage) => loadNumber(FETCH_KEY, 1000, MAX_FETCH_ROWS, storage);
+export const saveFetchSize = (n: number, storage: Set = localStorage) => n > 0 && save(FETCH_KEY, n, storage);
+/** Rows per page on screen, as last chosen. */
+export const loadDisplayPage = (storage: Get = localStorage) => loadNumber(PAGE_KEY, 1000, 100_000, storage);
+export const saveDisplayPage = (n: number, storage: Set = localStorage) => save(PAGE_KEY, n, storage);
+
+/** Pages of `total` rows (at least one). */
+export function pageCount(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
+}
+
+/** First row and row count of page `page` (clamped to the pages there are). */
+export function pageSlice(page: number, pageSize: number, total: number): { page: number; start: number; count: number } {
+  const p = Math.min(Math.max(0, page), pageCount(total, pageSize) - 1);
+  const start = p * pageSize;
+  return { page: p, start, count: Math.max(0, Math.min(pageSize, total - start)) };
 }
