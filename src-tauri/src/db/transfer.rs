@@ -297,7 +297,7 @@ fn guess_delimiter(text: &str) -> u8 {
         .unwrap_or(b',')
 }
 
-fn read_csv(path: &Path, opts: &CsvOptions) -> Result<(u8, Vec<String>, Vec<Vec<String>>)> {
+pub(crate) fn read_csv(path: &Path, opts: &CsvOptions) -> Result<(u8, Vec<String>, Vec<Vec<String>>)> {
     let raw = std::fs::read(path).with_context(|| format!("无法读取 {}", path.display()))?;
     let text = crate::importer::decode_text(&raw);
     let delim = match opts.delimiter.as_str() {

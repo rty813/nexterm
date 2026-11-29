@@ -85,6 +85,8 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  /** The row just added: the grid scrolls to it. */
+  const [reveal, setReveal] = useState<{ row: number; key: number } | null>(null);
 
   const pending = editCount(edits);
   useEffect(() => {
@@ -338,8 +340,10 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
               className="btn-ghost btn-xs"
               title={t("db.edit.addRow")}
               onClick={() => {
+                const last = pageCount(rowCount + 1, pageSize) - 1;
                 setEdits((e) => addInsert(e));
-                setPageIdx(pageCount(rowCount + 1, pageSize) - 1);
+                setPageIdx(last);
+                setReveal({ row: rowCount - last * pageSize, key: Date.now() });
               }}
             >
               <Plus size={13} /> {t("db.edit.addShort")}
@@ -428,6 +432,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 rowBase={offset + slice.start}
                 resetKey={`${offset}:${slice.page}`}
                 hidden={hidden}
+                reveal={reveal}
                 keyColumns={meta.rowKey}
                 sort={order}
                 onSortSet={sortBy}

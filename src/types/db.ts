@@ -201,4 +201,24 @@ export type MongoWrite =
   | { op: "delete"; id: unknown }
   /** One field (dotted path) of a document; `value` is its Extended JSON text. */
   | { op: "set"; id: unknown; field: string; value: string }
+  /** Several fields of one document: `set` is Extended JSON text of { "a.b": value, … }. */
+  | { op: "update"; id: unknown; set: string }
   | { op: "dropCollection" };
+
+/** Options of a MongoDB import (Rust `mongo_import::MongoImportOptions`). */
+export interface MongoImportOptions {
+  /** "json", "csv", or "" to tell from the file. */
+  format: string;
+  delimiter: string;
+  header: boolean;
+  /** CSV: the field each column goes to (null skips it); empty: the headers. */
+  fields: (string | null)[];
+  /** CSV: numbers, booleans, dates, ObjectIds and JSON text read as such. */
+  infer: boolean;
+  /** CSV: an empty field is left out ("skip"), null ("null") or "" ("text"). */
+  empty: "skip" | "null" | "text";
+}
+
+export type MongoImportPreview =
+  | { format: "json"; total: number; docs: unknown[] }
+  | { format: "csv"; delimiter: string; headers: string[]; rows: string[][]; total: number };

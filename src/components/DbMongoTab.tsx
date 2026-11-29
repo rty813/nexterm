@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, Copy, Download, FileCode2, KeyRound, ListFilter, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, Copy, Download, FileCode2, KeyRound, ListFilter, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Save, Table2, Trash2, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { Cell, DbInfo, TableRef } from "../types/db";
@@ -32,7 +32,8 @@ import { DbMongoIndexes } from "./DbMongoIndexes";
 import { JsonTree, extScalar, type JsonPath } from "./JsonTree";
 import { DbSqlEditor } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
-import { DbExportDialog, DbModal } from "./DbDialogs";
+import { DbExportDialog, DbModal, DbSqlPreviewDialog } from "./DbDialogs";
+import { DbMongoImportDialog } from "./DbMongoImport";
 import { DbLoading, DbPager } from "./DbPager";
 import { DbHistoryInput } from "./DbHistoryInput";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
@@ -49,6 +50,8 @@ interface Props {
   onToast: (msg: string) => void;
   /** The query as shell text, opened in the query editor. */
   onQuery: (text: string) => void;
+  /** Unsaved changes in the grid (closing the tab asks). */
+  onDirty?: (dirty: boolean) => void;
 }
 
 /** Most documents one find fetches (the backend's FIND_MAX). */
@@ -64,7 +67,7 @@ export function asCell(v: unknown): Cell {
 }
 
 /** A collection: find with filter / sort / projection, or an aggregation pipeline; documents can be edited. */
-export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, initialView, onToast, onQuery }) => {
+export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, initialView, onToast, onQuery, onDirty }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [mode, setMode] = useState<"find" | "aggregate">("find");
@@ -88,6 +91,12 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   /** Table view: sub-documents shown as columns of their fields (double-click a cell). */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  /** Unsaved grid changes: index in `docs` → field (dotted path) → new value. */
+  const [changes, setChanges] = useState<Map<number, Map<string, unknown>>>(() => new Map());
+  /** Documents marked for deletion in the grid (indexes in `docs`). */
+  const [removals, setRemovals] = useState<Set<number>>(() => new Set());
+  const [savePreview, setSavePreview] = useState<{ statements: string[]; busy: boolean; error?: string } | null>(null);
   /** One value shown whole (the cell menu's "View whole value"). */
   const [valueView, setValueView] = useState<{ field: string; value: unknown } | null>(null);
   const [editing, setEditing] = useState<{ doc: Doc | null; text: string } | null>(null);
@@ -123,6 +132,8 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       if (running.current !== run) return;
       setDocs(res.docs);
       setHasMore(res.hasMore);
+      setChanges(new Map());
+      setRemovals(new Set());
     } catch (e) {
       if (running.current !== run) return;
       // A cancelled find keeps the documents shown before it.
@@ -281,15 +292,80 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
       onToast(t(`db.mongo.editError.${result.error}`, { field: col.name }));
       return;
     }
-    if (JSON.stringify(result.value) === JSON.stringify(before ?? null) && before !== undefined) return;
-    try {
-      await db.mongoWrite(paneId, collection.database, collection.name, { op: "set", id: d._id, field: col.name, value: JSON.stringify(result.value) });
-      const at = slice.start + r;
-      setDocs((all) => all.map((x, i) => (i === at ? setPath(x, col.name, result.value) : x)));
-      onToast(t("db.mongo.savedField", { field: col.name }));
-    } catch (e) {
-      onToast(String(e));
+    const at = slice.start + r;
+    const original = getPath(docs[at], col.name);
+    setChanges((all) => {
+      const next = new Map(all);
+      const fields = new Map(next.get(at) ?? []);
+      // Typed back to what it was: no longer a change.
+      if (original !== undefined && JSON.stringify(result.value) === JSON.stringify(original)) fields.delete(col.name);
+      else fields.set(col.name, result.value);
+      if (fields.size) next.set(at, fields);
+      else next.delete(at);
+      return next;
+    });
+  };
+
+  const pending = [...changes.values()].reduce((n, f) => n + f.size, 0) + removals.size;
+  useEffect(() => {
+    onDirty?.(pending > 0);
+  }, [pending, onDirty]);
+
+  /** A document with its unsaved changes. */
+  const shownDoc = (at: number): Doc => {
+    const ch = changes.get(at);
+    let d = docs[at];
+    if (ch) for (const [f, v] of ch) d = setPath(d, f, v);
+    return d;
+  };
+
+  /** The commands saving the grid's changes: one updateOne per changed document, then the deletes. */
+  const savePlan = () => {
+    const ref = collectionRef(collection.name);
+    const updates = [...changes.entries()]
+      .filter(([at]) => !removals.has(at))
+      .sort(([a], [b]) => a - b)
+      .map(([at, fields]) => ({ at, id: docs[at]._id, set: Object.fromEntries(fields) }));
+    const deletes = [...removals].sort((a, b) => a - b).map((at) => ({ at, id: docs[at]._id }));
+    const statements = [
+      ...updates.map((u) => `${ref}.updateOne({ "_id": ${JSON.stringify(u.id)} }, { "$set": ${JSON.stringify(u.set)} })`),
+      ...deletes.map((d) => `${ref}.deleteOne({ "_id": ${JSON.stringify(d.id)} })`),
+    ];
+    return { updates, deletes, statements };
+  };
+
+  const saveChanges = async () => {
+    if (!savePreview) return;
+    setSavePreview({ ...savePreview, busy: true, error: undefined });
+    const { updates, deletes } = savePlan();
+    let saved = 0;
+    for (const u of updates) {
+      try {
+        await db.mongoWrite(paneId, collection.database, collection.name, { op: "update", id: u.id, set: JSON.stringify(u.set) });
+        saved++;
+      } catch (e) {
+        // What was written stays shown as saved; the rest stays pending.
+        const doneAt = new Set(updates.slice(0, saved).map((x) => x.at));
+        setDocs((all) => all.map((d, i) => (doneAt.has(i) ? shownDoc(i) : d)));
+        setChanges((all) => new Map([...all].filter(([at]) => !doneAt.has(at))));
+        setSavePreview((p) => p && { statements: savePlan().statements.slice(saved), busy: false, error: String(e) });
+        return;
+      }
     }
+    for (const d of deletes) {
+      try {
+        await db.mongoWrite(paneId, collection.database, collection.name, { op: "delete", id: d.id });
+        saved++;
+      } catch (e) {
+        setSavePreview(null);
+        onToast(t("db.mongo.saveFailed", { count: saved, error: String(e) }));
+        setReloadKey((k) => k + 1);
+        return;
+      }
+    }
+    setSavePreview(null);
+    onToast(t("db.mongo.savedDocs", { count: saved }));
+    setReloadKey((k) => k + 1);
   };
 
   const columnMenu = (field: string, value?: unknown): MenuItem[] => {
@@ -411,9 +487,30 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.insert")} onClick={() => setEditing({ doc: null, text: "{\n  \n}" })}>
               <Plus size={13} /> {t("db.edit.addShort")}
             </button>
+            {asTable && mode === "find" && (
+              <>
+                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.discard")} disabled={!pending} onClick={() => (setChanges(new Map()), setRemovals(new Set()))}>
+                  <Undo2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`btn-xs ${pending ? "btn-primary" : "btn-ghost"}`}
+                  disabled={!pending}
+                  title={t("db.mongo.saveTip")}
+                  onClick={() => setSavePreview({ statements: savePlan().statements, busy: false })}
+                >
+                  <Save size={13} /> {pending ? t("db.edit.save", { count: pending }) : t("db.edit.saveNone")}
+                </button>
+              </>
+            )}
           </>
         )}
         <span className="db-spacer" />
+        {!ro && !showIndexes && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.importTip")} onClick={() => setImporting(true)}>
+            <Upload size={13} /> {t("db.import.short")}
+          </button>
+        )}
         {mode === "find" && !showIndexes && (
           <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
             <Download size={13} /> {t("db.export.short")}
@@ -523,7 +620,15 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           <DbResultGrid
             columns={columns}
             rowCount={pageDocs.length}
-            rowAt={(i) => columns.map((c) => asCell(getPath(pageDocs[i], c.name)))}
+            rowAt={(i) => {
+              const d = shownDoc(slice.start + i);
+              return columns.map((c) => asCell(getPath(d, c.name)));
+            }}
+            rowState={(i) => {
+              const at = slice.start + i;
+              const ch = changes.get(at);
+              return removals.has(at) || ch ? { deleted: removals.has(at), changed: ch ? new Set(ch.keys()) : undefined } : undefined;
+            }}
             rowBase={skip + slice.start}
             resetKey={`${skip}:${slice.page}`}
             sort={mode === "find" ? sortPairs(sort) : []}
@@ -535,11 +640,29 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             rawEdit
             onOpenRow={(r) => setDetail(pageDocs[r])}
             onOpenCell={(r, c) => columns[c] && setValueView({ field: columns[c].name, value: getPath(pageDocs[r], columns[c].name) })}
-            extraMenu={(r, c) => {
+            extraMenu={(r, c, rows) => {
               const col = columns[c];
               if (!col) return [];
-              const v = getPath(pageDocs[r], col.name);
-              return [...columnMenu(col.name, v), ...(mode === "find" ? fieldMenu(col.name, v) : [])];
+              const v = getPath(shownDoc(slice.start + r), col.name);
+              const items = [...columnMenu(col.name, v), ...(mode === "find" ? fieldMenu(col.name, v) : [])];
+              if (editable) {
+                const picked = (rows.length ? rows : [r]).map((x) => slice.start + x).filter((at) => docs[at]?._id !== undefined);
+                const undo = picked.every((at) => removals.has(at));
+                items.push(
+                  { type: "separator" },
+                  {
+                    label: undo ? t("db.mongo.undeleteDocs", { count: picked.length }) : t("db.mongo.deleteDocs", { count: picked.length }),
+                    danger: !undo,
+                    onClick: () =>
+                      setRemovals((cur) => {
+                        const next = new Set(cur);
+                        for (const at of picked) undo ? next.delete(at) : next.add(at);
+                        return next;
+                      }),
+                  }
+                );
+              }
+              return items;
             }}
             emptyText={loading ? t("db.loading") : t("db.mongo.noDocs")}
           />
@@ -608,6 +731,28 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             <JsonTree value={detail} openDepth={4} onMenu={(e, path, value) => (setDetail(null), treeMenu(e, path, value))} />
           </div>
         </DbModal>
+      )}
+      {savePreview && (
+        <DbSqlPreviewDialog
+          statements={savePreview.statements}
+          busy={savePreview.busy}
+          error={savePreview.error}
+          hint={t("db.mongo.saveHint")}
+          onConfirm={() => void saveChanges()}
+          onClose={() => !savePreview.busy && setSavePreview(null)}
+        />
+      )}
+      {importing && (
+        <DbMongoImportDialog
+          paneId={paneId}
+          database={collection.database}
+          collection={collection.name}
+          onClose={() => setImporting(false)}
+          onDone={(msg) => {
+            onToast(msg);
+            setReloadKey((k) => k + 1);
+          }}
+        />
       )}
       {exporting && (
         <DbExportDialog

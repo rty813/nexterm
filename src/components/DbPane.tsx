@@ -13,6 +13,7 @@ import { DbTableTab } from "./DbTableTab";
 import { DbRedisBrowser } from "./DbRedisBrowser";
 import { DbMongoTab } from "./DbMongoTab";
 import { DbMongoShell } from "./DbMongoShell";
+import { DbMongoImportDialog } from "./DbMongoImport";
 import { DbExportDialog, DbImportDialog } from "./DbDialogs";
 import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
 import type { MenuItem } from "./ContextMenu";
@@ -86,6 +87,8 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const schemaChanged = useCallback(() => setSchemaVersion((v) => v + 1), []);
   const [exporting, setExporting] = useState<TableRef | null>(null);
   const [importing, setImporting] = useState<{ table: TableRef; columns: string[] } | null>(null);
+  const [mongoExport, setMongoExport] = useState<TableRef | null>(null);
+  const [mongoImport, setMongoImport] = useState<TableRef | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // ---- login: asked when the server refused it.
@@ -231,7 +234,12 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   };
 
   const tableMenu = (table: TableRef): MenuItem[] => {
-    if (!info || info.engine === "mongodb") return [];
+    if (!info) return [];
+    if (info.engine === "mongodb") {
+      const items: MenuItem[] = [{ label: t("db.export.title"), onClick: () => setMongoExport(table) }];
+      if (!info.readOnly && table.kind === "collection") items.push({ label: t("db.mongo.import.menu"), onClick: () => setMongoImport(table) });
+      return items;
+    }
     const items: MenuItem[] = [{ label: t("db.export.title"), onClick: () => setExporting(table) }];
     if (info.editable && table.kind !== "view") {
       items.push({
@@ -402,6 +410,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                         visible={shown}
                         onToast={extras.onToast}
                         onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
+                        onDirty={dirtyFor(tab.id)}
                       />
                     );
                   case "shell":
@@ -525,6 +534,24 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
           source={{ kind: "table", request: { table: exporting, filter: "", order: [], offset: 0, limit: 0, rowid: false }, key: [] }}
           onClose={() => setExporting(null)}
           onDone={extras.onToast}
+        />
+      )}
+      {mongoExport && (
+        <DbExportDialog
+          paneId={paneId}
+          name={mongoExport.name}
+          source={{ kind: "mongo", request: { database: mongoExport.database, collection: mongoExport.name, filter: "", sort: "", projection: "", skip: 0, limit: 0 } }}
+          onClose={() => setMongoExport(null)}
+          onDone={extras.onToast}
+        />
+      )}
+      {mongoImport && (
+        <DbMongoImportDialog
+          paneId={paneId}
+          database={mongoImport.database}
+          collection={mongoImport.name}
+          onClose={() => setMongoImport(null)}
+          onDone={(msg) => (extras.onToast(msg), schemaChanged())}
         />
       )}
       {importing && <DbImportDialog paneId={paneId} table={importing.table} columns={importing.columns} onClose={() => setImporting(null)} onDone={extras.onToast} />}

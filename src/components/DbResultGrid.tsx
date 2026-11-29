@@ -65,11 +65,13 @@ interface DbResultGridProps {
   onOpenRow?: (row: number) => void;
   /** Another value scrolls back to the top and clears the selection (a new page). */
   resetKey?: unknown;
+  /** A new `key` selects the first cell of `row`, scrolls to it and focuses the grid (a row just added). */
+  reveal?: { row: number; key: number } | null;
 }
 
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -114,6 +116,26 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Waits for the row to be there (it is added in the same update that asks for it).
+  const revealed = useRef(0);
+  useEffect(() => {
+    if (!reveal || revealed.current === reveal.key || reveal.row >= rowCount) return;
+    revealed.current = reveal.key;
+    const p = { row: reveal.row, col: 0 };
+    setEditing(null);
+    setSel({ anchor: p, focus: p });
+    scroll.current?.focus();
+    // Once the grid has grown by the new row (it can take a render or two), else the scroll stops short of it.
+    const go = (tries: number) => {
+      const el = scroll.current;
+      if (!el) return;
+      if (el.scrollHeight < (p.row + 2) * ROW_HEIGHT && tries < 10) requestAnimationFrame(() => go(tries + 1));
+      else scrollIntoView(p);
+    };
+    go(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.key, reveal?.row, rowCount]);
 
   const range = visibleRange(vp.top, vp.height - ROW_HEIGHT, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
   const total = offsets[offsets.length - 1];

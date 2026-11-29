@@ -14,7 +14,7 @@ use super::config::Engine;
 use super::model::{BrowseRequest, DbInfo, IndexInfo, Progress, QueryEvent, ResultSet, RowEdit, TableInfo, TableRef, TreeNode};
 use super::sqltext::{self, Info};
 use super::transfer::{self, CsvOptions, CsvPreview, ExportOptions, Exporter, ImportOptions};
-use super::{dialect, edit, mongo, redis, sql, PaneDb};
+use super::{dialect, edit, mongo, mongo_import, redis, sql, PaneDb};
 use crate::manager::{TauriSink, TerminalSink};
 use crate::models::SessionConfig;
 use crate::AppContext;
@@ -727,6 +727,36 @@ pub async fn db_mongo_count(ctx: State<'_, AppContext>, instance_id: String, dat
 pub async fn db_mongo_aggregate(ctx: State<'_, AppContext>, instance_id: String, database: String, collection: String, pipeline: String, limit: u64) -> R<mongo::Docs> {
     let p = pane(&ctx, &instance_id)?;
     mongo::aggregate(mongo_client(&p)?, &database, &collection, &pipeline, limit, p.ctx.opts.read_only).await.map_err(err)
+}
+
+/// What a JSON / CSV file would import into a collection.
+#[tauri::command]
+pub async fn db_mongo_import_preview(path: String, options: mongo_import::MongoImportOptions) -> R<mongo_import::ImportPreview> {
+    tokio::task::spawn_blocking(move || mongo_import::preview(&PathBuf::from(path), &options)).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
+/// Inserts the documents of a JSON / CSV file into a collection.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn db_mongo_import(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    database: String,
+    collection: String,
+    path: String,
+    options: mongo_import::MongoImportOptions,
+    channel: Channel<Progress>,
+) -> R<u64> {
+    let p = pane(&ctx, &instance_id)?;
+    if p.ctx.opts.read_only {
+        return Err("只读会话不能导入数据".into());
+    }
+    let docs = tokio::task::spawn_blocking(move || mongo_import::read_docs(&PathBuf::from(path), &options)).await.map_err(|e| e.to_string())?.map_err(err)?;
+    mongo_import::insert(mongo_client(&p)?, &database, &collection, docs, |done| {
+        let _ = channel.send(Progress::Rows { done, failed: 0 });
+    })
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]

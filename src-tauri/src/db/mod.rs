@@ -13,6 +13,7 @@ pub mod dialect;
 pub mod edit;
 pub mod model;
 pub mod mongo;
+pub mod mongo_import;
 pub mod mssql;
 pub mod mysql;
 pub mod postgres;

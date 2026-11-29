@@ -2194,6 +2194,8 @@ pub fn run() {
             db::commands::db_mongo_count,
             db::commands::db_mongo_aggregate,
             db::commands::db_mongo_write,
+            db::commands::db_mongo_import_preview,
+            db::commands::db_mongo_import,
             db::commands::db_mongo_command,
             adb::commands::adb_logcat_start,
             adb::commands::adb_logcat_stop,

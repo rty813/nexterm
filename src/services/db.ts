@@ -3,6 +3,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./backend";
 import type { SessionConfig } from "../types/domain";
 import type {
+  MongoImportOptions,
+  MongoImportPreview,
   BrowseRequest,
   Cell,
   CsvPreview,
@@ -128,6 +130,14 @@ export const db = {
   ): Promise<number> {
     need();
     return invoke("db_import_csv", { instanceId, table, path, options, channel: new Channel<Progress>(onProgress) });
+  },
+  mongoImportPreview(path: string, options: MongoImportOptions): Promise<MongoImportPreview> {
+    need();
+    return invoke("db_mongo_import_preview", { path, options });
+  },
+  mongoImport(instanceId: string, database: string, collection: string, path: string, options: MongoImportOptions, onProgress: (p: Progress) => void): Promise<number> {
+    need();
+    return invoke("db_mongo_import", { instanceId, database, collection, path, options, channel: new Channel<Progress>(onProgress) });
   },
   runFile(
     instanceId: string,

@@ -508,6 +508,8 @@ pub enum WriteOp {
     Delete { id: Value },
     /// Set one field (a dotted path) of the document whose `_id` is `id`; `value` is Extended JSON text.
     Set { id: Value, field: String, value: String },
+    /// Set several fields of one document: `set` is Extended JSON text of { "a.b": value, … }.
+    Update { id: Value, set: String },
     DropCollection,
 }
 
@@ -547,6 +549,20 @@ pub async fn write(client: &Client, db: &str, coll: &str, op: WriteOp) -> Result
             }
             let v = ordered_bson(parse_ordered(&value, "值")?)?;
             let r = c.update_one(doc! {"_id": id(i)?}, doc! {"$set": {field: v}}).await?;
+            if r.matched_count != 1 {
+                bail!("文档已不存在（可能已被删除）");
+            }
+            Value::from(r.modified_count)
+        }
+        WriteOp::Update { id: i, set } => {
+            let fields = parse_doc(&set)?;
+            if fields.keys().any(|k| k.is_empty() || k == "_id" || k.starts_with("_id.")) {
+                bail!("不能修改 _id");
+            }
+            if fields.is_empty() {
+                return Ok(Value::from(0));
+            }
+            let r = c.update_one(doc! {"_id": id(i)?}, doc! {"$set": fields}).await?;
             if r.matched_count != 1 {
                 bail!("文档已不存在（可能已被删除）");
             }
