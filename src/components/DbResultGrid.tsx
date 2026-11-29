@@ -43,11 +43,11 @@ interface DbResultGridProps {
   onEdit?: (row: number, col: number, value: Cell) => void;
   /** The order shown in the header (arrows). */
   sort?: [string, boolean][];
-  /** Present: double-clicking (or right-clicking) a header offers ascending / descending.
+  /** Present: right-clicking a header offers ascending / descending.
    *  `add` keeps the other sort columns; `dir` null takes this column out. */
   onSortSet?: (column: string, dir: "asc" | "desc" | null, add: boolean) => void;
-  /** A header double-click; true when it was handled (the sort menu does not open). */
-  onHeaderDoubleClick?: (column: string) => boolean;
+  /** A header double-click (expands a MongoDB sub-document); it never sorts. */
+  onHeaderDoubleClick?: (column: string) => void;
   /** Extra items for the header menu. */
   headerMenu?: (column: string) => MenuItem[];
   /** A cell double-click; true when it was handled (no editing then). */
@@ -385,9 +385,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                   className="db-hcell"
                   style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci] }}
                   title={`${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
-                  onDoubleClick={(e) => {
-                    if (!onHeaderDoubleClick?.(c.name)) openHeaderMenu(e, c.name);
-                  }}
+                  onDoubleClick={() => onHeaderDoubleClick?.(c.name)}
                   onContextMenu={(e) => openHeaderMenu(e, c.name)}
                 >
                   {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}

@@ -476,7 +476,7 @@
   font-family: var(--font-ui);
   font-weight: 600;
   color: var(--fg-strong);
-  cursor: pointer;
+  cursor: default;
   border-bottom: none;
 }
 .db-hcell:hover {

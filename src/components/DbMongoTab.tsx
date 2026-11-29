@@ -488,11 +488,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             resetKey={`${skip}:${slice.page}`}
             sort={mode === "find" ? sortPairs(sort) : []}
             onSortSet={mode === "find" ? sortBy : undefined}
-            onHeaderDoubleClick={(field) => {
-              if (!expandableField(field)) return false;
-              toggleExpand(field);
-              return true;
-            }}
+            onHeaderDoubleClick={(field) => expandableField(field) && toggleExpand(field)}
             headerMenu={(field) => columnMenu(field)}
             onCellDoubleClick={cellDoubleClick}
             onEdit={editable ? (r, c, v) => void editCell(r, c, v) : undefined}

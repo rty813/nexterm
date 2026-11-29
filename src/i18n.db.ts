@@ -330,7 +330,7 @@ const DB_ZH = {
     expandField: "把 {{field}} 展开成列",
     collapseField: "收起 {{field}}",
     collapseAll: "收起全部子文档",
-    gridHint: "双击值修改；双击子文档或数组展开成列，再双击收起；双击表头排序",
+    gridHint: "双击值修改；双击子文档或数组展开成列，再双击收起；右键表头排序",
     idReadOnly: "_id 不能修改",
     savedField: "已保存 {{field}}",
     editError: {
@@ -750,7 +750,7 @@ const DB_EN: typeof DB_ZH = {
     expandField: "Expand {{field}} into columns",
     collapseField: "Collapse {{field}}",
     collapseAll: "Collapse all sub-documents",
-    gridHint: "Double-click a value to edit it; double-click a sub-document or array to show it as columns, again to collapse; double-click a header to sort",
+    gridHint: "Double-click a value to edit it; double-click a sub-document or array to show it as columns, again to collapse; right-click a header to sort",
     idReadOnly: "_id cannot be changed",
     savedField: "{{field}} saved",
     editError: {
