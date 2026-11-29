@@ -44,6 +44,8 @@ interface SessionModalProps {
   sessions?: SessionConfig[];
   /** Groups of the saved sessions, offered while typing a group. */
   groups?: string[];
+  /** Group of a new session (created from a group's menu). */
+  defaultGroup?: string;
   onClose: () => void;
   onSave: (session: SessionConfig, connectNow: boolean) => void;
   /** Connect without saving; offered only for a new session. */
@@ -75,6 +77,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   initial,
   isNew = false,
   groups = [],
+  defaultGroup,
   sessions = [],
   onClose,
   onSave,
@@ -85,7 +88,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [newId] = useState(makeUuid);
   const [label, setLabel] = useState(initial?.label ?? "");
   const [group, setGroup] = useState(
-    initial?.group ?? t("sessionModal.defaultGroup")
+    initial?.group ?? defaultGroup ?? t("sessionModal.defaultGroup")
   );
   const [protocol, setProtocol] = useState<ProtocolType>(
     initial?.protocol ?? "ssh"

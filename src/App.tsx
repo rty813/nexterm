@@ -101,7 +101,23 @@ import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
-import { buildSessionTree, type SessionTreeNode } from "./utils/sessionTree";
+import {
+  buildSessionTree,
+  dissolveGroupSessions,
+  dissolveTargets,
+  groupExists,
+  isInGroupPath,
+  moveGroupSessions,
+  movedGroupPath,
+  parentGroup,
+  remapTargets,
+  removeGroupSessions,
+  removeTargets,
+  type GroupTargets,
+  type SessionTreeNode,
+} from "./utils/sessionTree";
+import { updateOnekeyTargets } from "./services/sessionGroups";
+import { MoveGroupDialog } from "./components/MoveGroupDialog";
 import { ACTIONS, DEFAULT_TOOLBAR_HIDDEN, TOOLBAR_LAYOUT_VERSION } from "./utils/actions";
 import { restoreWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from "./utils/workspaceSnapshot";
 import { UPDATE_CHECK_DELAY_MS, shouldPromptUpdate, updateCheckEnabled } from "./utils/updateCheck";
@@ -232,6 +248,8 @@ export const App: React.FC = () => {
     editing: SessionConfig | null;
     /** `editing` only prefills a new session. */
     isNew?: boolean;
+    /** Group of a new session (from a group's menu). */
+    group?: string;
   }>({ open: false, editing: null });
   const [settingsPaneId, setSettingsPaneId] = useState<string | null>(null);
   const settingsPane = settingsPaneId ? findLeaf(ws.root, settingsPaneId) : undefined;
@@ -869,18 +887,26 @@ export const App: React.FC = () => {
     return () => { void backend.setWindowFullscreen(false); };
   }, [nativeFullscreen]);
 
-  const persistSessions = (next: SessionConfig[]) => {
+  /** Save the session list; resolves to whether it was saved. */
+  const persistSessions = (next: SessionConfig[]): Promise<boolean> => {
     // Saving over data that failed to load would lose it.
     if (loadFailed) {
       setToast(t("localData.loadFailedNoSave"));
-      return;
+      return Promise.resolve(false);
     }
     const previous = sessionsRef.current;
     setSessions(next);
-    void backend.saveSessions(next).then(() => backend.emitSessionsChanged(), (err) => {
-      setSessions((current) => current === next ? previous : current);
-      setToast(backendErrorText(err));
-    });
+    return backend.saveSessions(next).then(
+      () => {
+        void backend.emitSessionsChanged();
+        return true;
+      },
+      (err) => {
+        setSessions((current) => current === next ? previous : current);
+        setToast(backendErrorText(err));
+        return false;
+      }
+    );
   };
 
   // Connected SSH tabs in this window, for the port forwarding panel.
@@ -2717,6 +2743,107 @@ export const App: React.FC = () => {
     persistSessions(sessions.filter((s) => s.id !== session.id));
   };
 
+  // ---------------------------------------------------------------- session groups
+  /** "Move group" dialog: the group being moved. */
+  const [movingGroup, setMovingGroup] = useState<string | null>(null);
+  const groupLabel = (path: string) => path.split(">").join(" › ");
+
+  /** Save the edited session list, then point the OneKeys' group targets at the new groups. */
+  const applyGroupEdit = async (next: SessionConfig[], targets: (current: GroupTargets) => GroupTargets | null) => {
+    if (next === sessionsRef.current) return true;
+    if (!(await persistSessions(next))) return false;
+    try {
+      await updateOnekeyTargets(targets);
+    } catch (err) {
+      setToast(backendErrorText(err));
+    }
+    return true;
+  };
+
+  /** Rename or move a group (with its subgroups) from `from` to `to`; asks before merging into an existing group. */
+  const relocateGroup = async (from: string, to: string): Promise<boolean> => {
+    if (to === from) return true;
+    if (groupExists(sessionsRef.current, to, from)) {
+      const answer = await ask({
+        title: t("sidebar.group.mergeTitle"),
+        message: t("sidebar.group.mergeMessage", { from: groupLabel(from), to: groupLabel(to) }),
+        okLabel: t("sidebar.group.merge"),
+      });
+      if (!answer.ok) return false;
+    }
+    return applyGroupEdit(moveGroupSessions(sessionsRef.current, from, to), (targets) => remapTargets(targets, from, to));
+  };
+
+  const dissolveGroup = async (path: string) => {
+    const before = sessionsRef.current;
+    const count = before.filter((s) => isInGroupPath(s.group, path)).length;
+    const parent = parentGroup(path);
+    const answer = await ask({
+      title: t("sidebar.group.dissolveTitle"),
+      message: t("sidebar.group.dissolveMessage", {
+        name: groupLabel(path),
+        count,
+        parent: parent ? groupLabel(parent) : t("sidebar.group.topLevel"),
+      }),
+      okLabel: t("sidebar.group.dissolve"),
+    });
+    if (!answer.ok) return;
+    await applyGroupEdit(dissolveGroupSessions(before, path), (targets) => dissolveTargets(targets, before, path));
+  };
+
+  const deleteGroup = async (path: string) => {
+    const before = sessionsRef.current;
+    const removed = new Set(before.filter((s) => isInGroupPath(s.group, path)).map((s) => s.id));
+    const answer = await ask({
+      title: t("sidebar.group.deleteTitle"),
+      message: t("sidebar.group.deleteMessage", { name: groupLabel(path), count: removed.size }),
+      okLabel: t("sidebar.group.deleteOk"),
+      danger: true,
+    });
+    if (!answer.ok) return;
+    await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path));
+  };
+
+  const pickGroupParent = (parent: string) => {
+    const from = movingGroup;
+    setMovingGroup(null);
+    if (from === null) return;
+    const to = movedGroupPath(from, parent);
+    if (to === null) {
+      setToast(t("sidebar.group.intoItself"));
+      return;
+    }
+    void relocateGroup(from, to);
+  };
+
+  // Open tabs of a saved session follow a change of its group (when they had the old one),
+  // so OneKeys offered by group stay right.
+  const savedGroupsRef = useRef(new Map<string, string>());
+  useEffect(() => {
+    const before = savedGroupsRef.current;
+    const groups = new Map(sessions.map((s) => [s.id, s.group]));
+    savedGroupsRef.current = groups;
+    const moved = new Map<string, { from: string; to: string }>();
+    for (const [id, to] of groups) {
+      const from = before.get(id);
+      if (from !== undefined && from !== to) moved.set(id, { from, to });
+    }
+    if (moved.size === 0) return;
+    setWs((prev) => {
+      const root = mapGroups(prev.root, (g) => {
+        let changed = false;
+        const tabs = g.tabs.map((leaf) => {
+          const m = moved.get(leaf.session.id);
+          if (!m || leaf.session.group !== m.from) return leaf;
+          changed = true;
+          return { ...leaf, session: { ...leaf.session, group: m.to } };
+        });
+        return changed ? { ...g, tabs } : g;
+      });
+      return root === prev.root ? prev : { ...prev, root };
+    });
+  }, [sessions]);
+
   const handleQuickConnect = (raw: string, inSplit: boolean) => {
     const parsed = parseQuickConnectInput(raw);
     if (!parsed) return;
@@ -2939,6 +3066,11 @@ export const App: React.FC = () => {
                 onDeleteSession={handleDeleteSession}
                 onOpenManager={openSessionManager}
                 onOpenCredentials={() => setCredentialsOpen(true)}
+                onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}
+                onRelocateGroup={relocateGroup}
+                onMoveGroup={setMovingGroup}
+                onDissolveGroup={(group) => void dissolveGroup(group)}
+                onDeleteGroup={(group) => void deleteGroup(group)}
               />
             </div>
             <div
@@ -3160,6 +3292,7 @@ export const App: React.FC = () => {
         <SessionModal
           initial={sessionModalState.editing}
           isNew={sessionModalState.isNew}
+          defaultGroup={sessionModalState.group}
           groups={Array.from(new Set(sessions.map((x) => x.group).filter(Boolean))).sort()}
           sessions={sessions}
           onClose={() => setSessionModalState({ open: false, editing: null })}
@@ -3205,6 +3338,19 @@ export const App: React.FC = () => {
         <LockOverlay
           expectedPasscode={settings.lockPasscode}
           onUnlock={() => setLocked(false)}
+        />
+      )}
+
+      {movingGroup !== null && (
+        <MoveGroupDialog
+          count={sessions.filter((s) => isInGroupPath(s.group, movingGroup)).length}
+          title={t("sidebar.group.moveTitle", { name: groupLabel(movingGroup) })}
+          noneLabel={t("sidebar.group.topLevel")}
+          groups={sessions.map((s) => s.group).filter(Boolean)}
+          current={parentGroup(movingGroup)}
+          exclude={movingGroup}
+          onPick={pickGroupParent}
+          onClose={() => setMovingGroup(null)}
         />
       )}
 

@@ -510,6 +510,26 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tree-folder-row:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+.folder-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-line);
+  background: var(--bg-app);
+  color: var(--fg-strong);
+  font: inherit;
+  font-weight: 500;
+  outline: none;
+}
+.folder-rename-input.invalid {
+  border-color: var(--danger);
+}
 .folder-badge {
   min-width: 20px;
   padding: 0 6px;

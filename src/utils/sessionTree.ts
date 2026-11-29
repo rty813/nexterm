@@ -175,3 +175,117 @@ export function filterGroupOptions(options: string[], typed: string): string[] {
   const contains = options.filter((option) => !option.toLowerCase().startsWith(q) && option.toLowerCase().includes(q));
   return [...starts, ...contains];
 }
+
+/** A group path as "A>B" (blanks around the separators dropped). */
+export function normalizeGroupPath(group: string | undefined): string {
+  return (group || "").split(">").map((part) => part.trim()).filter(Boolean).join(">");
+}
+
+/** The parent of "A>B>C" is "A>B"; of a top-level group "". */
+export function parentGroup(path: string): string {
+  return normalizeGroupPath(path).split(">").slice(0, -1).join(">");
+}
+
+/** Last segment of a group path ("A>B" → "B"). */
+export function groupName(path: string): string {
+  const parts = normalizeGroupPath(path).split(">");
+  return parts[parts.length - 1] ?? "";
+}
+
+/** `group` is `path` or inside it. */
+export function isInGroupPath(group: string | undefined, path: string): boolean {
+  const g = normalizeGroupPath(group);
+  const p = normalizeGroupPath(path);
+  return Boolean(p) && (g === p || g.startsWith(`${p}>`));
+}
+
+/** `group` moved from under `from` to under `to` ("" = top level); groups outside `from` stay as they are. */
+export function remapGroupPath(group: string | undefined, from: string, to: string): string {
+  const g = normalizeGroupPath(group);
+  const f = normalizeGroupPath(from);
+  if (!isInGroupPath(g, f)) return group ?? "";
+  const rest = g.slice(f.length + 1);
+  return [normalizeGroupPath(to), rest].filter(Boolean).join(">");
+}
+
+/** Why a new group name can't be used, or null. */
+export function groupNameError(name: string): "empty" | "separator" | null {
+  if (!name.trim()) return "empty";
+  if (name.includes(">")) return "separator";
+  return null;
+}
+
+/** The path of `path` renamed to `name` (same parent). */
+export function renamedGroupPath(path: string, name: string): string {
+  return [parentGroup(path), name.trim()].filter(Boolean).join(">");
+}
+
+/** The path of `path` moved under `parent` ("" = top level), or null when `parent` is the group itself or inside it. */
+export function movedGroupPath(path: string, parent: string): string | null {
+  const p = normalizeGroupPath(parent);
+  if (isInGroupPath(p, path)) return null;
+  return [p, groupName(path)].filter(Boolean).join(">");
+}
+
+/** Whether a session outside the group `except` already uses `path` or a subgroup of it. */
+export function groupExists(sessions: Pick<SessionConfig, "group">[], path: string, except = ""): boolean {
+  return sessions.some((s) => isInGroupPath(s.group, path) && !(except && isInGroupPath(s.group, except)));
+}
+
+/** Sessions with the group `from` (and its subgroups) moved to `to`; the same array when nothing changes. */
+export function moveGroupSessions<T extends Pick<SessionConfig, "group">>(sessions: T[], from: string, to: string): T[] {
+  let changed = false;
+  const next = sessions.map((s) => {
+    if (!isInGroupPath(s.group, from)) return s;
+    const group = remapGroupPath(s.group, from, to);
+    if (group === s.group) return s;
+    changed = true;
+    return { ...s, group };
+  });
+  return changed ? next : sessions;
+}
+
+/** Dissolve a group: its sessions and subgroups move up to its parent. */
+export function dissolveGroupSessions<T extends Pick<SessionConfig, "group">>(sessions: T[], path: string): T[] {
+  return moveGroupSessions(sessions, path, parentGroup(path));
+}
+
+/** The sessions left after removing a group with everything in it. */
+export function removeGroupSessions<T extends Pick<SessionConfig, "group">>(sessions: T[], path: string): T[] {
+  return sessions.filter((s) => !isInGroupPath(s.group, path));
+}
+
+export interface GroupTargets {
+  sessions: string[];
+  groups: string[];
+}
+
+/** OneKey targets after a group moved (or was renamed) from `from` to `to`; null when unchanged. */
+export function remapTargets(targets: GroupTargets, from: string, to: string): GroupTargets | null {
+  if (!targets.groups.some((g) => isInGroupPath(g, from))) return null;
+  return { sessions: targets.sessions, groups: [...new Set(targets.groups.map((g) => remapGroupPath(g, from, to)))] };
+}
+
+/**
+ * OneKey targets after a group was dissolved: the group itself is replaced by the sessions
+ * it covered (they now sit in its parent, which the target must not take in whole), its
+ * subgroups follow them up. `sessions` is the list before dissolving. null when unchanged.
+ */
+export function dissolveTargets(targets: GroupTargets, sessions: Pick<SessionConfig, "id" | "group">[], path: string): GroupTargets | null {
+  const p = normalizeGroupPath(path);
+  if (!targets.groups.some((g) => isInGroupPath(g, p))) return null;
+  const covered = targets.groups.some((g) => normalizeGroupPath(g) === p)
+    ? sessions.filter((s) => isInGroupPath(s.group, p)).map((s) => s.id)
+    : [];
+  const parent = parentGroup(p);
+  const groups = targets.groups.filter((g) => normalizeGroupPath(g) !== p).map((g) => remapGroupPath(g, p, parent));
+  return { sessions: [...new Set([...targets.sessions, ...covered])], groups: [...new Set(groups)] };
+}
+
+/** OneKey targets after a group was removed with its sessions; null when unchanged. */
+export function removeTargets(targets: GroupTargets, removedIds: Set<string>, path: string): GroupTargets | null {
+  const groups = targets.groups.filter((g) => !isInGroupPath(g, path));
+  const ids = targets.sessions.filter((id) => !removedIds.has(id));
+  if (groups.length === targets.groups.length && ids.length === targets.sessions.length) return null;
+  return { sessions: ids, groups };
+}

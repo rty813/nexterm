@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Folder, FolderInput, FolderPlus, Inbox, Search, X } from "lucide-react";
-import { filterGroupOptions, groupOptions } from "../utils/sessionTree";
+import { filterGroupOptions, groupOptions, isInGroupPath } from "../utils/sessionTree";
 
 interface MoveGroupDialogProps {
   /** How many sessions are moved (title). */
@@ -12,17 +12,26 @@ interface MoveGroupDialogProps {
   current: string | null;
   onPick: (group: string) => void;
   onClose: () => void;
+  /** Title instead of "move N sessions" (moving a whole group). */
+  title?: string;
+  /** Leave out this group and its subgroups (a group can't move into itself). */
+  exclude?: string;
+  /** Label of the "no group" row ("top level" when moving a group). */
+  noneLabel?: string;
 }
 
 type Row = { kind: "none" } | { kind: "group"; group: string } | { kind: "new"; group: string };
 
 /** "Move to group": click a group (or type a new one) and the sessions move right away. */
-export const MoveGroupDialog: React.FC<MoveGroupDialogProps> = ({ count, groups, current, onPick, onClose }) => {
+export const MoveGroupDialog: React.FC<MoveGroupDialogProps> = ({ count, groups, current, onPick, onClose, title, exclude, noneLabel }) => {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
 
-  const options = useMemo(() => groupOptions(groups), [groups]);
+  const options = useMemo(
+    () => groupOptions(groups).filter((group) => !exclude || !isInGroupPath(group, exclude)),
+    [groups, exclude]
+  );
   // Start on the current group (row 0 is "no group").
   const [active, setActive] = useState(() => (current ? options.indexOf(current) + 1 : 0));
   const typed = query.trim().replace(/\s*>\s*/g, ">");
@@ -56,7 +65,7 @@ export const MoveGroupDialog: React.FC<MoveGroupDialogProps> = ({ count, groups,
   };
 
   const label = (row: Row) => {
-    if (row.kind === "none") return <span className="muted">{t("manager.noGroup")}</span>;
+    if (row.kind === "none") return <span className="muted">{noneLabel ?? t("manager.noGroup")}</span>;
     if (row.kind === "new") return <span>{t("sessionForm.newGroup", { name: row.group.split(">").join(" › ") })}</span>;
     const parts = row.group.split(">");
     // Browsing: a tree (indent + own name); searching: the full path.
@@ -76,7 +85,7 @@ export const MoveGroupDialog: React.FC<MoveGroupDialogProps> = ({ count, groups,
       >
         <div className="modal-header">
           <h3 id="group-pick-title">
-            <FolderInput size={15} /> {t("manager.moveTitle", { count })}
+            <FolderInput size={15} /> {title ?? t("manager.moveTitle", { count })}
           </h3>
           <button type="button" className="icon-btn" onClick={onClose} title={t("sessionModal.cancel")}>
             <X size={16} />

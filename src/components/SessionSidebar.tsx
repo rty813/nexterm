@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDownUp,
@@ -18,11 +18,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { buildSessionTree, type SessionSortMode, type SessionTreeNode, type SessionUsage } from "../utils/sessionTree";
+import {
+  buildSessionTree,
+  groupNameError,
+  remapGroupPath,
+  renamedGroupPath,
+  type SessionSortMode,
+  type SessionTreeNode,
+  type SessionUsage,
+} from "../utils/sessionTree";
 import type { SessionConfig } from "../types/domain";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { sessionTargetSummary } from "../utils/sessionSummary";
-import { useContextMenu } from "./ContextMenu";
+import { compactMenu, useContextMenu } from "./ContextMenu";
 import { SESSION_MIME } from "./TabBar";
 import { PluginSessionSources } from "./PluginSessions";
 import { AdbDeviceSource } from "./AdbDevices";
@@ -68,6 +76,16 @@ interface SessionSidebarProps {
   sortMode: SessionSortMode;
   usage: SessionUsage;
   onChangeSort: (mode: SessionSortMode) => void;
+  /** Group menu: new session in the group. */
+  onNewSessionInGroup?: (group: string) => void;
+  /** Rename: move group `from` (with its subgroups) to `to`; false when it did not happen. */
+  onRelocateGroup?: (from: string, to: string) => Promise<boolean>;
+  /** Group menu: pick another parent for the group. */
+  onMoveGroup?: (group: string) => void;
+  /** Group menu: drop the group, its sessions and subgroups move up one level. */
+  onDissolveGroup?: (group: string) => void;
+  /** Group menu: delete the group with its sessions. */
+  onDeleteGroup?: (group: string) => void;
 }
 
 const SORT_MODES: SessionSortMode[] = ["default", "name", "recent", "frequent"];
@@ -99,11 +117,44 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   sortMode,
   usage,
   onChangeSort,
+  onNewSessionInGroup,
+  onRelocateGroup,
+  onMoveGroup,
+  onDissolveGroup,
+  onDeleteGroup,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [filter, setFilter] = useState("");
   const [collapsedPaths, setCollapsedPaths] = useState<Record<string, boolean>>({});
+  /** The group being renamed in place, and the typed name. */
+  const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
+  const renameError = renaming ? groupNameError(renaming.name) : null;
+
+  // Enter, then the blur caused by a merge question, must not rename twice.
+  const committing = useRef(false);
+  const commitRename = async () => {
+    if (!renaming || !onRelocateGroup || committing.current) return;
+    const { path, name } = renaming;
+    if (groupNameError(name)) return;
+    const to = renamedGroupPath(path, name);
+    committing.current = true;
+    let done = to === path;
+    try {
+      if (!done) done = await onRelocateGroup(path, to);
+    } finally {
+      committing.current = false;
+    }
+    if (done) {
+      setRenaming(null);
+      // Keep the folders folded as they were.
+      if (to !== path) {
+        setCollapsedPaths((prev) =>
+          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
+        );
+      }
+    }
+  };
 
   const tree = useMemo(
     () => buildSessionTree(sessions, filter, sortMode, usage),
@@ -129,16 +180,74 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const renderNode = (node: SessionTreeNode, depth: number): React.ReactNode => {
     if (node.kind === "folder") {
       const isCollapsed = Boolean(collapsedPaths[node.fullPath]) && !filter.trim();
+      const isRenaming = renaming?.path === node.fullPath;
+      const startRename = () => onRelocateGroup && setRenaming({ path: node.fullPath, name: node.name });
       return (
         <div key={`folder-${node.fullPath}`} className="tree-folder-block">
           <div
             className="tree-folder-row"
             style={{ paddingLeft: `${8 + depth * 14}px` }}
-            onClick={() => toggleFolder(node.fullPath)}
+            tabIndex={0}
+            title={node.fullPath.split(">").join(" › ")}
+            onClick={() => !isRenaming && toggleFolder(node.fullPath)}
+            onKeyDown={(e) => {
+              if (isRenaming || e.target !== e.currentTarget) return;
+              if (e.key === "F2") {
+                e.preventDefault();
+                startRename();
+              } else if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleFolder(node.fullPath);
+              }
+            }}
+            onContextMenu={(e) => {
+              if (isRenaming) return;
+              const path = node.fullPath;
+              openMenu(
+                e,
+                compactMenu([
+                  onNewSessionInGroup && { label: t("sidebar.group.newSession"), onClick: () => onNewSessionInGroup(path) },
+                  { type: "separator" },
+                  onRelocateGroup && { label: t("sidebar.group.rename"), shortcut: "F2", onClick: startRename },
+                  onMoveGroup && { label: t("sidebar.group.move"), onClick: () => onMoveGroup(path) },
+                  onDissolveGroup && { label: t("sidebar.group.dissolve"), onClick: () => onDissolveGroup(path) },
+                  onDeleteGroup && { label: t("sidebar.group.delete"), danger: true, onClick: () => onDeleteGroup(path) },
+                  { type: "separator" },
+                  { label: t("sidebar.manager"), onClick: onOpenManager },
+                ])
+              );
+            }}
           >
             {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
             <Folder size={13} className="folder-icon" />
-            <span className="folder-name">{node.name}</span>
+            {isRenaming ? (
+              <input
+                autoFocus
+                className={`folder-rename-input ${renameError ? "invalid" : ""}`}
+                value={renaming.name}
+                title={renameError ? t(`sidebar.group.error.${renameError}`) : t("sidebar.group.renameHint")}
+                onFocus={(e) => e.currentTarget.select()}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setRenaming({ path: node.fullPath, name: e.target.value })}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void commitRename();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setRenaming(null);
+                  }
+                }}
+                onBlur={() => {
+                  // Leaving the field with a valid name keeps it, like Explorer; an invalid one is dropped.
+                  if (groupNameError(renaming.name)) setRenaming(null);
+                  else void commitRename();
+                }}
+              />
+            ) : (
+              <span className="folder-name">{node.name}</span>
+            )}
             <span className="folder-badge">{node.sessionCount}</span>
           </div>
           {!isCollapsed && (
