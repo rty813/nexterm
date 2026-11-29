@@ -417,7 +417,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
                 </td>
                 <td>
                   <span className="manager-name">
-                    <ProtocolBadge protocol={s.protocol} size={13} />
+                    <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
                     {s.label}
                   </span>
                 </td>

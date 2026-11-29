@@ -427,6 +427,127 @@ pub fn use_database(engine: Engine, db: &str) -> Option<String> {
     }
 }
 
+/// What the information panel shows of a database, schema or table: one row whose column
+/// names are the keys (`rows`, `total_size`, …); None where the engine has nothing to say.
+pub fn object_info(engine: Engine, kind: &str, db: &str, schema: &str, name: &str) -> Option<String> {
+    let lit = |s: &str| string(engine, s);
+    let table = matches!(kind, "table" | "view");
+    Some(match (engine, kind) {
+        (Engine::Mysql, "database") => format!(
+            "SELECT s.DEFAULT_CHARACTER_SET_NAME AS charset, s.DEFAULT_COLLATION_NAME AS collation, \
+             (SELECT COUNT(*) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.TABLE_TYPE = 'BASE TABLE') AS tables, \
+             (SELECT COUNT(*) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.TABLE_TYPE <> 'BASE TABLE') AS views, \
+             (SELECT SUM(t.TABLE_ROWS) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME) AS rows_estimate, \
+             (SELECT SUM(t.DATA_LENGTH) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME) AS data_size, \
+             (SELECT SUM(t.INDEX_LENGTH) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME) AS index_size \
+             FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME = {}",
+            lit(db)
+        ),
+        (Engine::Mysql, _) if table => format!(
+            "SELECT TABLE_TYPE AS type, ENGINE AS engine, TABLE_ROWS AS rows_estimate, DATA_LENGTH AS data_size, INDEX_LENGTH AS index_size, \
+             DATA_FREE AS free_size, AUTO_INCREMENT AS auto_increment, ROW_FORMAT AS row_format, TABLE_COLLATION AS collation, \
+             CREATE_TIME AS created, UPDATE_TIME AS updated, TABLE_COMMENT AS comment \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {}",
+            lit(db),
+            lit(name)
+        ),
+        (Engine::Postgres, "database") => format!(
+            "SELECT pg_database_size(d.datname) AS total_size, pg_encoding_to_char(d.encoding) AS charset, d.datcollate AS collation, \
+             pg_get_userbyid(d.datdba) AS owner, \
+             (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') \
+              AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%' ESCAPE '\\') AS tables, \
+             shobj_description(d.oid, 'pg_database') AS comment FROM pg_database d WHERE d.datname = {}",
+            lit(db)
+        ),
+        (Engine::Postgres, "schema") => format!(
+            "SELECT pg_get_userbyid(n.nspowner) AS owner, \
+             (SELECT count(*) FROM pg_class c WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p')) AS tables, \
+             (SELECT count(*) FROM pg_class c WHERE c.relnamespace = n.oid AND c.relkind IN ('v', 'm')) AS views, \
+             (SELECT sum(pg_total_relation_size(c.oid)) FROM pg_class c WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'p', 'm'))::bigint AS total_size, \
+             obj_description(n.oid, 'pg_namespace') AS comment FROM pg_namespace n WHERE n.nspname = {}",
+            lit(schema)
+        ),
+        (Engine::Postgres, _) if table => format!(
+            "SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned table' WHEN 'v' THEN 'view' \
+             WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE c.relkind::text END AS type, \
+             CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS rows_estimate, \
+             pg_total_relation_size(c.oid) AS total_size, pg_relation_size(c.oid) AS data_size, pg_indexes_size(c.oid) AS index_size, \
+             pg_get_userbyid(c.relowner) AS owner, obj_description(c.oid, 'pg_class') AS comment \
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = {} AND c.relname = {}",
+            lit(schema),
+            lit(name)
+        ),
+        (Engine::Sqlite, "database") => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT (SELECT COUNT(*) FROM {d}.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\') AS tables, \
+                 (SELECT COUNT(*) FROM {d}.sqlite_master WHERE type = 'view') AS views, \
+                 (SELECT COUNT(*) FROM {d}.sqlite_master WHERE type = 'index') AS indexes, \
+                 (SELECT p.page_count * s.page_size FROM pragma_page_count({l}) p, pragma_page_size({l}) s) AS total_size, \
+                 (SELECT encoding FROM pragma_encoding()) AS charset",
+                l = lit(db)
+            )
+        }
+        (Engine::Sqlite, _) if table => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT (SELECT type FROM {d}.sqlite_master WHERE name = {n}) AS type, (SELECT COUNT(*) FROM {d}.{t}) AS rows, \
+                 (SELECT COUNT(*) FROM pragma_table_info({n}, {l})) AS columns, \
+                 (SELECT COUNT(*) FROM {d}.sqlite_master WHERE type = 'index' AND tbl_name = {n}) AS indexes",
+                n = lit(name),
+                l = lit(db),
+                t = ident(engine, name)
+            )
+        }
+        (Engine::Sqlserver, "database") => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT d.collation_name AS collation, d.recovery_model_desc AS recovery, d.compatibility_level AS compatibility, d.create_date AS created, \
+                 (SELECT SUM(CAST(f.size AS bigint)) * 8192 FROM {d}.sys.database_files f) AS total_size, \
+                 (SELECT COUNT(*) FROM {d}.sys.tables) AS tables, (SELECT COUNT(*) FROM {d}.sys.views) AS views \
+                 FROM sys.databases d WHERE d.name = {}",
+                lit(db)
+            )
+        }
+        (Engine::Sqlserver, "schema") => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT (SELECT COUNT(*) FROM {d}.sys.tables t WHERE t.schema_id = s.schema_id) AS tables, \
+                 (SELECT COUNT(*) FROM {d}.sys.views v WHERE v.schema_id = s.schema_id) AS views \
+                 FROM {d}.sys.schemas s WHERE s.name = {}",
+                lit(schema)
+            )
+        }
+        (Engine::Sqlserver, _) if table => {
+            let d = ident(engine, db);
+            format!(
+                "SELECT o.type_desc AS type, \
+                 (SELECT SUM(p.rows) FROM {d}.sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)) AS rows_estimate, \
+                 (SELECT SUM(CAST(a.total_pages AS bigint)) * 8192 FROM {d}.sys.partitions p JOIN {d}.sys.allocation_units a ON a.container_id = p.partition_id \
+                  WHERE p.object_id = o.object_id) AS total_size, \
+                 o.create_date AS created, o.modify_date AS updated \
+                 FROM {d}.sys.objects o JOIN {d}.sys.schemas s ON s.schema_id = o.schema_id WHERE s.name = {} AND o.name = {}",
+                lit(if schema.is_empty() { "dbo" } else { schema }),
+                lit(name)
+            )
+        }
+        (Engine::Clickhouse, "database") => format!(
+            "SELECT engine, (SELECT count() FROM system.tables WHERE database = {l}) AS tables, \
+             (SELECT sum(total_rows) FROM system.tables WHERE database = {l}) AS rows, \
+             (SELECT sum(total_bytes) FROM system.tables WHERE database = {l}) AS total_size \
+             FROM system.databases WHERE name = {l}",
+            l = lit(db)
+        ),
+        (Engine::Clickhouse, _) if table => format!(
+            "SELECT engine, total_rows AS rows, total_bytes AS total_size, partition_key, sorting_key, metadata_modification_time AS updated \
+             FROM system.tables WHERE database = {} AND name = {}",
+            lit(db),
+            lit(name)
+        ),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +569,25 @@ mod tests {
         assert_eq!(qualified(Engine::Sqlserver, &t("db", "", "t")), "[db].[dbo].[t]");
         assert_eq!(qualified(Engine::Postgres, &t("db", "s", "t")), "\"s\".\"t\"");
         assert_eq!(qualified(Engine::Mysql, &t("db", "", "t")), "`db`.`t`");
+    }
+
+    #[test]
+    fn sqlite_object_info_runs() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); CREATE INDEX ix ON t (v); INSERT INTO t (v) VALUES ('a'), ('b'); CREATE VIEW w AS SELECT * FROM t;").unwrap();
+        let row = |sql: String| {
+            let mut st = c.prepare(&sql).unwrap();
+            let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+            let vals = st.query_row([], |r| (0..names.len()).map(|i| r.get::<_, rusqlite::types::Value>(i)).collect::<Result<Vec<_>, _>>()).unwrap();
+            names.into_iter().zip(vals).collect::<Vec<_>>()
+        };
+        let db = row(object_info(Engine::Sqlite, "database", "main", "", "").unwrap());
+        assert!(db.contains(&("tables".into(), rusqlite::types::Value::Integer(1))));
+        assert!(db.contains(&("views".into(), rusqlite::types::Value::Integer(1))));
+        let t = row(object_info(Engine::Sqlite, "table", "main", "", "t").unwrap());
+        assert!(t.contains(&("rows".into(), rusqlite::types::Value::Integer(2))));
+        assert!(t.contains(&("indexes".into(), rusqlite::types::Value::Integer(1))));
+        assert!(object_info(Engine::Redis, "database", "0", "", "").is_none());
     }
 
     #[test]

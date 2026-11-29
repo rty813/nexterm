@@ -4,6 +4,8 @@ import { ChevronDown, ChevronRight, Database, Eye, FileCode2, FolderTree, Loader
 import { db } from "../services/db";
 import type { DbInfo, TableRef, TreeNode } from "../types/db";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
+import { collectionRef } from "../utils/mongoShell";
+import { DbObjectInfo, type InfoTarget } from "./DbObjectInfo";
 
 interface Props {
   paneId: string;
@@ -36,6 +38,8 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
   const openMenu = useContextMenu();
   const [nodes, setNodes] = useState<Record<string, NodeState>>({});
   const [filter, setFilter] = useState("");
+  /** The node shown in the information panel. */
+  const [selected, setSelected] = useState<InfoTarget | null>(null);
   const leafDepth = info.schemas ? 2 : 1;
 
   const load = useCallback(
@@ -104,7 +108,10 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
     if (isObject) {
       const ref = refOf(path, node);
       items.push({ label: t("db.tree.openData"), onClick: () => onOpen(ref, "data") });
-      if (node.kind !== "collection") {
+      if (info.engine === "mongodb") {
+        items.push({ label: t("db.tree.openIndexes"), onClick: () => onOpen(ref, "structure") });
+        items.push({ label: t("db.tree.shellQuery"), onClick: () => onNewQuery(ref.database, "", `${collectionRef(node.name)}.find({})`) });
+      } else {
         items.push({ label: t("db.tree.openStructure"), onClick: () => onOpen(ref, "structure") });
         items.push({ label: t("db.tree.selectQuery"), onClick: () => onNewQuery(ref.database, ref.schema, `SELECT * FROM ${node.name}`) });
       }
@@ -113,7 +120,7 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
       if (more.length) items.push({ type: "separator" }, ...more);
     } else {
       const full = [...path, node.name];
-      if (info.engine !== "mongodb" && info.engine !== "redis") {
+      if (info.engine !== "redis") {
         items.push({ label: t("db.tree.newQuery"), onClick: () => onNewQuery(full[0], info.schemas ? full[1] ?? "" : "") });
       }
       items.push({ label: t("db.tree.refresh"), onClick: () => void load(full) });
@@ -172,11 +179,17 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
       return (
         <React.Fragment key={n.name}>
           <div
-            className={`db-tree-row db-tree-${n.kind}`}
+            className={`db-tree-row db-tree-${n.kind} ${selected && key(selected.path) === key(full) ? "selected" : ""}`}
             style={{ paddingLeft: 8 + depth * 14 }}
-            onClick={() => (object ? undefined : toggle(full))}
+            onClick={() => {
+              setSelected({ path: full, kind: n.kind, name: n.name });
+              if (!object) toggle(full);
+            }}
             onDoubleClick={() => object && onOpen(refOf(path, n), "data")}
-            onContextMenu={(e) => menuFor(e, path, n)}
+            onContextMenu={(e) => {
+              setSelected({ path: full, kind: n.kind, name: n.name });
+              menuFor(e, path, n);
+            }}
             title={n.detail ? `${n.name} — ${n.detail}` : n.name}
           >
             <span className="db-tree-caret">{object ? null : st?.open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
@@ -197,11 +210,9 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
           <Search size={12} />
           <input className="text-input" placeholder={t("db.tree.filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
-        {info.engine !== "mongodb" && (
-          <button type="button" className="btn-ghost btn-xs" title={t("db.newQuery")} onClick={() => onNewQuery(info.database, "")}>
-            <FileCode2 size={13} />
-          </button>
-        )}
+        <button type="button" className="btn-ghost btn-xs" title={t("db.newQuery")} onClick={() => onNewQuery(info.database, "")}>
+          <FileCode2 size={13} />
+        </button>
         <button
           type="button"
           className="btn-ghost btn-xs"
@@ -212,6 +223,7 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
         </button>
       </div>
       <div className="db-tree-body">{renderLevel([], 0)}</div>
+      {info.engine !== "redis" && <DbObjectInfo paneId={paneId} target={selected} reloadKey={reloadKey} />}
     </div>
   );
 };

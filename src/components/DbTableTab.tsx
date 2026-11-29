@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, Filter, ListFilter, Plus, RefreshCw, Save, Undo2, Upload } from "lucide-react";
+import { Columns3, Download, FileCode2, ListFilter, Play, Plus, RefreshCw, Save, Table2, Undo2, Upload } from "lucide-react";
 import { db } from "../services/db";
 import type { Cell, DbInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
@@ -13,6 +13,9 @@ import {
   rulesSql,
   sortOrder,
   sqlSuggestion,
+  formatOrderBy,
+  newSortRule,
+  parseOrderBy,
   opArity,
   quickFilterOps,
   setSortDir,
@@ -68,6 +71,8 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   const [rowView, setRowView] = useState<number | null>(null);
   const [whereText, setWhereText] = useState("");
   const [where, setWhere] = useState("");
+  /** The ORDER BY box (follows the sort applied from the header or the editor). */
+  const [orderText, setOrderText] = useState("");
   // The filter & sort editor: drafts, and what the page is loaded with.
   const [panelOpen, setPanelOpen] = useState(false);
   const [rules, setRules] = useState<FilterNode[]>([]);
@@ -147,6 +152,10 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   useEffect(() => {
     setCount(null);
   }, [filterSql]);
+
+  useEffect(() => {
+    setOrderText(formatOrderBy(order));
+  }, [order]);
 
   // Another query starts at its first page; a reload (after saving) stays where it was.
   useEffect(() => {
@@ -262,6 +271,29 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     return items;
   };
 
+  /** Runs the WHERE and ORDER BY boxes (the editor's sort follows the ORDER BY typed). */
+  const runTyped = (w: string, o: string) => {
+    const pairs = parseOrderBy(o);
+    if (pairs === null) {
+      onToast(t("db.table.badOrder"));
+      return;
+    }
+    setWhereText(w);
+    setWhere(w);
+    const same = JSON.stringify(pairs) === JSON.stringify(order);
+    const nextSorts = same ? applied.sorts : pairs.map(([c, desc]) => newSortRule(c, desc));
+    if (!same) setSorts(nextSorts);
+    setApplied({ rules: applied.rules, sorts: nextSorts });
+    setOffset(0);
+    setReloadKey((k) => k + 1);
+  };
+
+  /** The rows shown as a SELECT for the SQL editor (with the filter and sort applied). */
+  const selectSql = () => {
+    const cols = order.map(([c, d]) => `${quoteAlways(engine, c)}${d ? " DESC" : ""}`).join(", ");
+    return [`SELECT * FROM ${quoteAlways(engine, table.name)}`, filterSql && `WHERE ${filterSql}`, cols && `ORDER BY ${cols}`].filter(Boolean).join("\n");
+  };
+
   if (metaError) return <div className="db-tab-error">{metaError}</div>;
   if (!meta) return <div className="db-tab-loading">{t("db.loading")}</div>;
 
@@ -287,76 +319,80 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
       <div className="db-toolbar">
         <div className="db-seg">
           <button type="button" className={`btn-ghost btn-xs ${view === "data" ? "active" : ""}`} onClick={() => setView("data")}>
-            {t("db.table.data")}
+            <Table2 size={13} /> {t("db.table.data")}
           </button>
           <button type="button" className={`btn-ghost btn-xs ${view === "structure" ? "active" : ""}`} onClick={() => setView("structure")}>
-            {t("db.table.structure")}
+            <Columns3 size={13} /> {t("db.table.structure")}
           </button>
         </div>
         {view === "data" && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.refresh")} onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+            <RefreshCw size={13} className={loading ? "spin" : ""} />
+          </button>
+        )}
+        {view === "data" && editable && (
           <>
+            <span className="db-sep" />
             <button
               type="button"
-              className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`}
-              onClick={() => setPanelOpen((v) => !v)}
-              title={t("db.filter.toggleTip")}
+              className="btn-ghost btn-xs"
+              title={t("db.edit.addRow")}
+              onClick={() => {
+                setEdits((e) => addInsert(e));
+                setPageIdx(pageCount(rowCount + 1, pageSize) - 1);
+              }}
             >
-              <ListFilter size={13} /> {t("db.filter.toggle")}
-              {activeRules(applied.rules).length + order.length > 0 && <em className="db-fp-count">{activeRules(applied.rules).length + order.length}</em>}
+              <Plus size={13} /> {t("db.edit.addShort")}
             </button>
-            <div className="db-where">
-              <Filter size={12} />
-              <span className="db-where-kw">WHERE</span>
-              <DbHistoryInput
-                historyKey="sqlWhere"
-                value={whereText}
-                placeholder={t("db.filter.placeholder")}
-                onChange={setWhereText}
-                onSubmit={(v) => {
-                  setWhereText(v);
-                  setWhere(v);
-                  setOffset(0);
-                }}
-                onBlur={() => whereText !== where && (setWhere(whereText), setOffset(0))}
-              />
-            </div>
-            <button type="button" className="btn-ghost btn-xs" title={t("db.refresh")} onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
-              <RefreshCw size={13} className={loading ? "spin" : ""} />
+            <button type="button" className="btn-ghost btn-xs" title={t("db.edit.discard")} disabled={!pending} onClick={() => setEdits(emptyEdits())}>
+              <Undo2 size={13} />
             </button>
-            {editable && (
-              <>
-                <span className="db-sep" />
-                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.addRow")} onClick={() => {
-                    setEdits((e) => addInsert(e));
-                    setPageIdx(pageCount(rowCount + 1, pageSize) - 1);
-                  }}>
-                  <Plus size={13} />
-                </button>
-                <button type="button" className="btn-ghost btn-xs" title={t("db.edit.discard")} disabled={!pending} onClick={() => setEdits(emptyEdits())}>
-                  <Undo2 size={13} />
-                </button>
-                <button type="button" className={`btn-xs ${pending ? "btn-primary" : "btn-ghost"}`} disabled={!pending} onClick={() => void save()}>
-                  <Save size={13} /> {pending ? t("db.edit.save", { count: pending }) : t("db.edit.saveNone")}
-                </button>
-              </>
-            )}
-            <span className="db-sep" />
-            {info.editable && (
-              <button type="button" className="btn-ghost btn-xs" title={t("db.import.title")} onClick={() => setImporting(true)} disabled={meta.kind === "view"}>
-                <Upload size={13} /> {t("db.import.short")}
-              </button>
-            )}
-            <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
-              <Download size={13} /> {t("db.export.short")}
+            <button type="button" className={`btn-xs ${pending ? "btn-primary" : "btn-ghost"}`} disabled={!pending} onClick={() => void save()}>
+              <Save size={13} /> {pending ? t("db.edit.save", { count: pending }) : t("db.edit.saveNone")}
             </button>
           </>
         )}
-        {view === "structure" && (
-          <button type="button" className="btn-ghost btn-xs" onClick={() => onQuery(`SELECT * FROM ${quoteAlways(engine, table.name)}`)}>
-            {t("db.tree.selectQuery")}
+        <span className="db-spacer" />
+        {view === "data" && info.editable && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.import.title")} onClick={() => setImporting(true)} disabled={meta.kind === "view"}>
+            <Upload size={13} /> {t("db.import.short")}
           </button>
         )}
+        {view === "data" && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
+            <Download size={13} /> {t("db.export.short")}
+          </button>
+        )}
+        <button type="button" className="btn-ghost btn-xs" title={t("db.toQueryTip")} onClick={() => onQuery(selectSql())}>
+          <FileCode2 size={13} /> {t("db.toQuery")}
+        </button>
       </div>
+      {view === "data" && (
+        <div className="db-querybar">
+          <button type="button" className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`} onClick={() => setPanelOpen((v) => !v)} title={t("db.filter.toggleTip")}>
+            <ListFilter size={13} /> {t("db.filter.toggle")}
+            {activeRules(applied.rules).length + order.length > 0 && <em className="db-fp-count">{activeRules(applied.rules).length + order.length}</em>}
+          </button>
+          <div className="db-qfield db-qfield-main">
+            <span className="db-qkw">WHERE</span>
+            <DbHistoryInput
+              historyKey="sqlWhere"
+              value={whereText}
+              placeholder={t("db.filter.placeholder")}
+              onChange={setWhereText}
+              onSubmit={(v) => runTyped(v, orderText)}
+              onBlur={() => whereText !== where && (setWhere(whereText), setOffset(0))}
+            />
+          </div>
+          <div className="db-qfield">
+            <span className="db-qkw">ORDER BY</span>
+            <DbHistoryInput historyKey="sqlOrder" value={orderText} placeholder={t("db.table.orderPlaceholder")} onChange={setOrderText} onSubmit={(v) => runTyped(whereText, v)} />
+          </div>
+          <button type="button" className="btn-primary btn-xs" onClick={() => runTyped(whereText, orderText)} disabled={loading} title={t("db.filter.runTip")}>
+            <Play size={12} /> {t("db.mongo.run")}
+          </button>
+        </div>
+      )}
 
       {view === "data" && panelOpen && (
         <DbFilterPanel

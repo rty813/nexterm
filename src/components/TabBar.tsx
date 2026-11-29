@@ -400,7 +400,7 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
               }}
               title={`${title}${reported ? ` · ${t("tabbar.host")}: ${reported}` : ""}${runTip}${agentTip ? ` · ${agentTip}` : ""}${mark?.activity ? ` · ${t("tabbar.hasActivity")}` : ""} (${t("tabbar.renameHint")})`}
             >
-              {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} size={12} />}
+              {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />}
               {commandWatches[leaf.paneId] && (
                 <button
                   type="button"

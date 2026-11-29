@@ -13,16 +13,21 @@ import {
   TerminalSquare,
   Usb,
 } from "lucide-react";
-import type { ProtocolType } from "../types/domain";
+import type { DbConfig, ProtocolType } from "../types/domain";
+import { DbEngineIcon } from "./DbEngineIcon";
+import { dbEngineLabel } from "../utils/dbSession";
 
 interface ProtocolBadgeProps {
   protocol: ProtocolType;
   size?: number;
+  /** A database session's engine: its logo instead of the generic one. */
+  db?: Pick<DbConfig, "engine" | "variant"> | null;
 }
 
 export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
   protocol,
   size = 14,
+  db,
 }) => {
   switch (protocol) {
     case "rdp":
@@ -87,8 +92,8 @@ export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
       );
     case "database":
       return (
-        <span className="proto-badge proto-database" title="Database">
-          <Database size={size} />
+        <span className="proto-badge proto-database" title={db ? dbEngineLabel(db) : "Database"}>
+          {db ? <DbEngineIcon db={db} size={size} /> : <Database size={size} />}
         </span>
       );
     case "adb":

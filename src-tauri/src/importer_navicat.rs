@@ -195,6 +195,17 @@ fn to_session(f: &Fields, kind: &str, members: &[(String, u16)], out: &mut DbCli
         }
         let rs = get(f, &["replicasetname", "replicaset"]);
         let srv = flag(get(f, &["usesrvrecord", "srvrecord"]));
+        // A standalone connection may keep the members of an earlier replica set setting.
+        let method = get(f, &["connmethod"]).to_ascii_lowercase();
+        let members = if method.is_empty() || method.contains("replica") || method.contains("shard") { members } else { &[] };
+        let read_pref = match get(f, &["readpreference"]).to_ascii_lowercase().trim_start_matches("rp").as_ref() {
+            "primary" => "",
+            "primarypreferred" => "primaryPreferred",
+            "secondary" => "secondary",
+            "secondarypreferred" => "secondaryPreferred",
+            "nearest" => "nearest",
+            _ => "",
+        };
         if !members.is_empty() || srv {
             let hosts = if srv {
                 members.first().map(|m| m.0.clone()).unwrap_or_else(|| t.host.clone())
@@ -207,6 +218,9 @@ fn to_session(f: &Fields, kind: &str, members: &[(String, u16)], out: &mut DbCli
             }
             if !source.is_empty() {
                 q.push(format!("authSource={source}"));
+            }
+            if !read_pref.is_empty() {
+                q.push(format!("readPreference={read_pref}"));
             }
             let uri = format!(
                 "{}://{}{}{}",
@@ -469,14 +483,30 @@ mod registry {
         out
     }
 
-    /// (database type, connection name, fields) of every saved connection.
-    pub fn connections() -> Vec<(&'static str, String, Fields)> {
+    /// Replica set members of a connection (`MemberList\Member_1`, … with host and port), in order.
+    fn members(k: &Key) -> Vec<(String, u16)> {
+        let Some(list) = open(k.0, "MemberList") else { return Vec::new() };
+        let mut names = subkeys(&list);
+        names.sort_by_key(|n| n.rsplit('_').next().and_then(|x| x.parse::<u32>().ok()).unwrap_or(u32::MAX));
+        names
+            .iter()
+            .filter_map(|n| open(list.0, n))
+            .filter_map(|m| {
+                let f = values(&m);
+                let host = super::get(&f, &["host", "hostname"]);
+                (!host.is_empty()).then(|| (host.to_string(), super::get(&f, &["port"]).parse().unwrap_or(27017)))
+            })
+            .collect()
+    }
+
+    /// (database type, connection name, fields, replica set members) of every saved connection.
+    pub fn connections() -> Vec<(&'static str, String, Fields, Vec<(String, u16)>)> {
         let mut out = Vec::new();
         for (key, kind) in super::REGISTRY_KEYS {
             let Some(servers) = open(HKEY_CURRENT_USER, &format!(r"Software\PremiumSoft\{key}\Servers")) else { continue };
             for name in subkeys(&servers) {
                 if let Some(k) = open(servers.0, &name) {
-                    out.push((*kind, name, values(&k)));
+                    out.push((*kind, name, values(&k), members(&k)));
                 }
             }
         }
@@ -486,7 +516,7 @@ mod registry {
 
 #[cfg(not(windows))]
 mod registry {
-    pub fn connections() -> Vec<(&'static str, String, super::Fields)> {
+    pub fn connections() -> Vec<(&'static str, String, super::Fields, Vec<(String, u16)>)> {
         Vec::new()
     }
 }
@@ -494,9 +524,9 @@ mod registry {
 /// Connections Navicat keeps in the registry (none off Windows).
 pub fn import_registry() -> DbClientImport {
     let mut out = DbClientImport::default();
-    for (kind, name, mut fields) in registry::connections() {
+    for (kind, name, mut fields, members) in registry::connections() {
         fields.entry("connectionname".into()).or_insert(name);
-        if let Some(s) = to_session(&fields, kind, &[], &mut out) {
+        if let Some(s) = to_session(&fields, kind, &members, &mut out) {
             out.sessions.push(s);
         }
     }
@@ -560,6 +590,36 @@ mod tests {
         assert_eq!(r.sessions[5].db.as_ref().unwrap().options.as_ref().unwrap()["db"], 3);
         assert!(parse_ncx("<html/>").is_err());
     }
+
+    #[test]
+    fn registry_replica_set_uses_its_members() {
+        let f: Fields = [
+            ("connectionname", "rs"),
+            ("host", "localhost"),
+            ("port", "27017"),
+            ("username", "mongouser"),
+            ("replicasetname", "cmgo-x_0"),
+            ("authsource", "admin"),
+            ("connmethod", "ReplicaSet"),
+            ("readpreference", "SecondaryPreferred"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let members = vec![("1.13.127.65".to_string(), 27018), ("1.13.127.65".to_string(), 27019)];
+        let mut out = DbClientImport::default();
+        let s = to_session(&f, "mongodb", &members, &mut out).unwrap();
+        assert_eq!((s.host.as_str(), s.port), ("1.13.127.65", 27018));
+        assert_eq!(
+            s.db.as_ref().unwrap().options.as_ref().unwrap()["uri"],
+            "mongodb://1.13.127.65:27018,1.13.127.65:27019/?replicaSet=cmgo-x_0&authSource=admin&readPreference=secondaryPreferred"
+        );
+        // A standalone connection ignores members left from an earlier setting.
+        let mut solo = f.clone();
+        solo.insert("connmethod".into(), "Standalone".into());
+        let s = to_session(&solo, "mongodb", &members, &mut out).unwrap();
+        assert_eq!(s.host, "localhost");
+    }
 }
 
 /// Reads this computer's Navicat connections (prints counts only, never secrets):
@@ -576,8 +636,12 @@ mod local {
         for s in &r.sessions {
             let d = s.db.as_ref().unwrap();
             eprintln!("  {} {} port={} file={} pw={}", d.engine, d.variant, s.port, !d.file.is_empty(), s.password.is_some());
+            // Replica sets: the members read from MemberList (hosts only, no secrets).
+            if let Some(uri) = d.options.as_ref().and_then(|o| o.get("uri")) {
+                eprintln!("    host={} uri={uri}", s.host);
+            }
         }
-        let names: std::collections::BTreeSet<String> = super::registry::connections().into_iter().flat_map(|(_, _, f)| f.into_keys()).collect();
+        let names: std::collections::BTreeSet<String> = super::registry::connections().into_iter().flat_map(|(_, _, f, _)| f.into_keys()).collect();
         eprintln!("fields: {}", names.into_iter().collect::<Vec<_>>().join(","));
     }
 }

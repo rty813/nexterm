@@ -201,7 +201,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}`}
       >
         <span className="session-icon">
-          <ProtocolBadge protocol={s.protocol} size={13} />
+          <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
           {open && <span className={`session-open-dot status-${open.status}`} />}
         </span>
         <div className="session-row-text">

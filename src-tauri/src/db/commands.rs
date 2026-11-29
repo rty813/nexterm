@@ -93,6 +93,81 @@ pub async fn db_tree(ctx: State<'_, AppContext>, instance_id: String, path: Vec<
     }
 }
 
+/// One line of the information panel: a key the frontend names (`rows`, `total_size`, …) and its value.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct InfoItem {
+    pub key: String,
+    pub value: Value,
+}
+
+/// Fields of `dbStats` / `collStats` the information panel shows, under the panel's keys.
+const MONGO_DB_INFO: &[(&str, &str)] = &[
+    ("collections", "collections"),
+    ("views", "views"),
+    ("objects", "documents"),
+    ("dataSize", "data_size"),
+    ("storageSize", "storage_size"),
+    ("indexes", "indexes"),
+    ("indexSize", "index_size"),
+    ("avgObjSize", "avg_size"),
+];
+const MONGO_COLL_INFO: &[(&str, &str)] = &[
+    ("count", "documents"),
+    ("size", "data_size"),
+    ("storageSize", "storage_size"),
+    ("avgObjSize", "avg_size"),
+    ("nindexes", "indexes"),
+    ("totalIndexSize", "index_size"),
+    ("capped", "capped"),
+];
+
+/// The first row of a catalog query as panel lines (empty values left out).
+fn info_items(set: &ResultSet) -> Vec<InfoItem> {
+    let Some(row) = set.rows.first() else { return Vec::new() };
+    set.columns
+        .iter()
+        .zip(row)
+        .filter(|(_, v)| !v.is_null() && v.as_str() != Some(""))
+        .map(|(c, v)| InfoItem { key: c.name.to_lowercase(), value: v.clone() })
+        .collect()
+}
+
+/// Size and counts of what is selected in the object tree. `path` is the tree path of the
+/// node (`[db]`, `[db, schema]`, `[db, (schema,) table]`), `kind` its kind.
+#[tauri::command]
+pub async fn db_object_info(ctx: State<'_, AppContext>, instance_id: String, path: Vec<String>, kind: String) -> R<Vec<InfoItem>> {
+    let p = pane(&ctx, &instance_id)?;
+    let engine = p.engine();
+    match engine {
+        Engine::Redis => Ok(Vec::new()),
+        Engine::Mongodb => {
+            let client = p.mongo.as_ref().ok_or("未连接")?;
+            let (db, cmd, keys) = match path.as_slice() {
+                [db] => (db, mongodb::bson::doc! {"dbStats": 1}, MONGO_DB_INFO),
+                [db, coll] => (db, mongodb::bson::doc! {"collStats": coll.as_str()}, MONGO_COLL_INFO),
+                _ => return Ok(Vec::new()),
+            };
+            let reply = client.database(db).run_command(cmd).await.map_err(|e| err(e.into()))?;
+            Ok(keys.iter().filter_map(|(k, name)| reply.get(*k).map(|v| InfoItem { key: (*name).into(), value: mongo::plain(v) })).collect())
+        }
+        _ => {
+            let schemas = matches!(engine, Engine::Postgres | Engine::Sqlserver);
+            let (db, schema, name) = match (kind.as_str(), path.as_slice()) {
+                ("database", [db]) => (db.as_str(), "", ""),
+                ("schema", [db, s]) => (db.as_str(), s.as_str(), ""),
+                (_, [db, s, t]) if schemas => (db.as_str(), s.as_str(), t.as_str()),
+                (_, [db, t]) if !schemas => (db.as_str(), "", t.as_str()),
+                _ => return Ok(Vec::new()),
+            };
+            let Some(sql) = dialect::object_info(engine, &kind, db, schema, name) else { return Ok(Vec::new()) };
+            let meta = if engine == Engine::Postgres { db.to_string() } else { String::new() };
+            let mut g = p.conn("meta", &meta).await.map_err(err)?;
+            let set = g.conn().query(&sql).await.map_err(err)?;
+            Ok(info_items(&set))
+        }
+    }
+}
+
 fn meta_db(p: &PaneDb, t: &TableRef) -> String {
     if p.engine() == Engine::Postgres { t.database.clone() } else { String::new() }
 }

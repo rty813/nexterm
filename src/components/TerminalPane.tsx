@@ -1894,7 +1894,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       {showSplitChrome && (
         <div className="pane-mini-header">
           <div className="pane-mini-title">
-            <ProtocolBadge protocol={leaf.session.protocol} size={12} />
+            <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />
             <span className="pane-mini-label">{leaf.session.label}</span>
             <span className="pane-mini-target">{targetSummary}</span>
           </div>

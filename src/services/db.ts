@@ -45,6 +45,11 @@ export const db = {
     need();
     return invoke("db_tree", { instanceId, path });
   },
+  /** Size and counts of a tree node (`path` to it, its `kind`), for the information panel. */
+  objectInfo(instanceId: string, path: string[], kind: string): Promise<{ key: string; value: unknown }[]> {
+    need();
+    return invoke("db_object_info", { instanceId, path, kind });
+  },
   tableInfo(instanceId: string, table: TableRef): Promise<TableInfo> {
     need();
     return invoke("db_table_info", { instanceId, table });

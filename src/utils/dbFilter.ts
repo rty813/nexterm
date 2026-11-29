@@ -508,3 +508,38 @@ export function quickFilterOps(value: unknown, textual: boolean): FilterOp[] {
   if (textual) ops.push("contains", "notContains", "startsWith", "endsWith");
   return [...ops, "isNull", "notNull"];
 }
+
+/** An ORDER BY list typed in the box (`a DESC, "b c"`) as [column, descending] pairs; null when it can't be read. */
+export function parseOrderBy(text: string): [string, boolean][] | null {
+  const t = text.trim().replace(/^order\s+by\s+/i, "");
+  if (!t) return [];
+  const out: [string, boolean][] = [];
+  const parts: string[] = [];
+  let cur = "";
+  let quote = "";
+  for (const c of t) {
+    if (quote) {
+      cur += c;
+      if (c === quote) quote = "";
+    } else if (c === '"' || c === "`" || c === "[") {
+      quote = c === "[" ? "]" : c;
+      cur += c;
+    } else if (c === ",") {
+      parts.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  if (quote) return null;
+  parts.push(cur);
+  for (const p of parts) {
+    const m = /^\s*("([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([^\s"`[\]]+))\s*(asc|desc)?\s*$/i.exec(p);
+    if (!m) return null;
+    out.push([m[2] ?? m[3] ?? m[4] ?? m[5], (m[6] ?? "").toLowerCase() === "desc"]);
+  }
+  return out;
+}
+
+/** The sort shown in the ORDER BY box. */
+export function formatOrderBy(order: [string, boolean][]): string {
+  return order.map(([c, desc]) => `${/^[\w$.]+$/.test(c) ? c : `"${c}"`}${desc ? " DESC" : ""}`).join(", ");
+}

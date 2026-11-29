@@ -3,13 +3,50 @@ import { EditorState, Compartment, StateEffect, StateField, type Extension } fro
 import { Decoration, EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder as cmPlaceholder, type DecorationSet } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle, HighlightStyle } from "@codemirror/language";
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
+import { COLLECTION_METHODS, CURSOR_METHODS, DB_METHODS } from "../utils/mongoShell";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { MSSQL, MariaSQL, MySQL, PostgreSQL, SQLite, StandardSQL, sql, type SQLDialect } from "@codemirror/lang-sql";
 import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 
-export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json";
+export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json" | "mongo";
+
+const QUERY_OPERATORS = [
+  "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$and", "$or", "$nor", "$not", "$exists", "$type", "$regex", "$options",
+  "$elemMatch", "$size", "$all", "$expr", "$text", "$search", "$set", "$unset", "$inc", "$push", "$pull", "$addToSet", "$pop", "$rename",
+  "$currentDate", "$min", "$max", "$mul", "$setOnInsert", "$match", "$group", "$project", "$sort", "$limit", "$skip", "$unwind", "$lookup",
+  "$count", "$addFields", "$facet", "$bucket", "$sum", "$avg", "$first", "$last", "$push", "$dateToString", "$toString", "$toDate",
+];
+
+/** mongosh completion: collections and methods after `db.`, methods after a collection or a call, operators after `$`. */
+function mongoCompletion(collections: string[]) {
+  return (ctx: CompletionContext): CompletionResult | null => {
+    const op = ctx.matchBefore(/\$\w*/);
+    if (op) return { from: op.from, options: [...new Set(QUERY_OPERATORS)].map((label) => ({ label, type: "keyword" })), validFor: /^\$\w*$/ };
+    const word = ctx.matchBefore(/[\w$]*/);
+    const from = word ? word.from : ctx.pos;
+    const before = ctx.state.sliceDoc(Math.max(0, from - 200), from);
+    if (/(^|[^\w$.])db\.$/.test(before)) {
+      return {
+        from,
+        options: [...collections.map((label) => ({ label, type: "class" })), ...DB_METHODS.map((label) => ({ label, type: "method", apply: `${label}(` }))],
+        validFor: /^[\w$]*$/,
+      };
+    }
+    if (/db\.([\w$]+|getCollection\([^)]*\)|\[[^\]]*\])\.$/.test(before)) {
+      return { from, options: COLLECTION_METHODS.map((label) => ({ label, type: "method", apply: `${label}(` })), validFor: /^[\w$]*$/ };
+    }
+    if (/\)\s*\.$/.test(before)) {
+      return { from, options: CURSOR_METHODS.map((label) => ({ label, type: "method", apply: `${label}(` })), validFor: /^[\w$]*$/ };
+    }
+    if (word && word.from < word.to && /(^|[\s;])$/.test(before)) {
+      return { from, options: ["db", "use", "show dbs", "show collections"].map((label) => ({ label, type: "keyword" })) };
+    }
+    return null;
+  };
+}
 
 function dialect(lang: EditorLanguage): SQLDialect {
   switch (lang) {
@@ -107,7 +144,11 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
   cb.current = { onChange, onRun, onFormat };
 
   const langExtension = (): Extension =>
-    language === "json" ? json() : sql({ dialect: dialect(language), schema: schema as never, defaultSchema, upperCaseKeywords: true });
+    language === "json"
+      ? json()
+      : language === "mongo"
+        ? [javascript(), javascriptLanguage.data.of({ autocomplete: mongoCompletion(((schema as { collections?: string[] } | undefined)?.collections) ?? []) })]
+        : sql({ dialect: dialect(language), schema: schema as never, defaultSchema, upperCaseKeywords: true });
 
   useEffect(() => {
     if (!host.current) return;

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Boxes, Database, FileCode2, KeyRound, Plus, RotateCw, Table2, Terminal, X } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, KeyRound, Loader2, Plus, RotateCw, Table2, Terminal, X } from "lucide-react";
 import { db } from "../services/db";
 import { setDbPaneDirty } from "../services/dbPanes";
 import type { DbInfo, TableRef } from "../types/db";
@@ -11,10 +11,14 @@ import { DbObjectTree } from "./DbObjectTree";
 import { DbEditorTab } from "./DbEditorTab";
 import { DbTableTab } from "./DbTableTab";
 import { DbRedisBrowser } from "./DbRedisBrowser";
-import { DbMongoConsole, DbMongoTab } from "./DbMongoTab";
+import { DbMongoTab } from "./DbMongoTab";
+import { DbMongoShell } from "./DbMongoShell";
 import { DbExportDialog, DbImportDialog } from "./DbDialogs";
 import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
 import type { MenuItem } from "./ContextMenu";
+import { DbEngineIcon } from "./DbEngineIcon";
+import { backend } from "../services/backend";
+import { connReason, tidyConnError, topologyAddresses } from "../utils/dbConnError";
 import "../styles/db.css";
 
 interface DbPaneProps {
@@ -26,7 +30,7 @@ interface DbPaneProps {
   onReconnectPane: (paneId: string, creds?: ReconnectCredentials) => void;
 }
 
-type TabKind = "editor" | "table" | "mongo" | "mongoConsole";
+type TabKind = "editor" | "table" | "mongo" | "shell";
 
 interface DbTab {
   id: string;
@@ -124,11 +128,12 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaf.status, leaf.reconnectCount]);
 
-  // A first editor tab once connected (SQL engines), with the last draft.
+  // A first query tab once connected (SQL editor, or the MongoDB shell), with the last draft.
   useEffect(() => {
-    if (!info || tabs.length || info.engine === "redis" || info.engine === "mongodb") return;
+    if (!info || tabs.length || info.engine === "redis") return;
     const id = newId();
-    setTabs([{ id, kind: "editor", title: "", database: info.database, schema: "", sql: loadDraft(session.id) }]);
+    const kind = info.engine === "mongodb" ? "shell" : "editor";
+    setTabs([{ id, kind, title: "", database: info.database, schema: "", sql: loadDraft(session.id) }]);
     setActive(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
@@ -145,7 +150,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       const found = reuse ? list.find(reuse) : undefined;
       if (found) {
         setActive(found.id);
-        return found.kind === "table" && tab.view && found.view !== tab.view ? list.map((x) => (x.id === found.id ? { ...x, view: tab.view } : x)) : list;
+        return tab.view && found.view !== tab.view ? list.map((x) => (x.id === found.id ? { ...x, view: tab.view } : x)) : list;
       }
       const id = newId();
       setActive(id);
@@ -157,7 +162,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     (table: TableRef, view: "data" | "structure" = "data") => {
       const same = (x: DbTab) => Boolean(x.table && x.table.database === table.database && x.table.schema === table.schema && x.table.name === table.name);
       if (info?.engine === "mongodb") {
-        openTab({ kind: "mongo", title: table.name, table, database: table.database, schema: "", sql: "" }, same);
+        openTab({ kind: "mongo", title: table.name, table, view, database: table.database, schema: "", sql: "" }, same);
       } else {
         openTab({ kind: "table", title: table.name, table, view, database: table.database, schema: table.schema, sql: "" }, same);
       }
@@ -168,7 +173,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const newQuery = useCallback(
     (database: string, schema: string, sql = "") => {
       if (info?.engine === "mongodb") {
-        openTab({ kind: "mongoConsole", title: database || "admin", database, schema: "", sql: "" });
+        openTab({ kind: "shell", title: "", database: database || info.database, schema: "", sql });
         return;
       }
       openTab({ kind: "editor", title: "", database: database || info?.database || "", schema, sql });
@@ -284,9 +289,9 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
 
   const failed = leaf.status === "disconnected" || leaf.status === "error";
   const connecting = leaf.status === "connecting" || (!info && !failed);
-  const firstEditor = tabs.find((x) => x.kind === "editor")?.id;
+  const firstEditor = tabs.find((x) => x.kind === "editor" || x.kind === "shell")?.id;
   const tabIcon = (k: TabKind) =>
-    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "mongoConsole" ? <Terminal size={12} /> : <Table2 size={12} />;
+    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : <Table2 size={12} />;
   const title = useMemo(() => dbTargetSummary(session), [session]);
 
   const submitAuth = (e: React.FormEvent) => {
@@ -312,7 +317,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
         <>
           <div className="db-side" style={{ width: treeWidth }}>
             <div className="db-side-head" title={title}>
-              <Database size={13} />
+              <DbEngineIcon db={cfg} size={14} />
               <span className="db-side-title">{dbEngineLabel(cfg)}</span>
               <span className="db-side-version">{info.version}</span>
               {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
@@ -331,7 +336,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                   title={tab.table ? `${tab.table.database}${tab.table.schema ? `.${tab.table.schema}` : ""}.${tab.table.name}` : tab.title}
                 >
                   {tabIcon(tab.kind)}
-                  <span className="db-tab-title">{tab.kind === "editor" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
+                  <span className="db-tab-title">{tab.kind === "editor" || tab.kind === "shell" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
                   {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
                   <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
                     <X size={11} />
@@ -387,9 +392,36 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                       />
                     );
                   case "mongo":
-                    return <DbMongoTab key={tab.id} paneId={paneId} info={info} collection={tab.table!} visible={shown} onToast={extras.onToast} />;
-                  case "mongoConsole":
-                    return <DbMongoConsole key={tab.id} paneId={paneId} database={tab.database} visible={shown} />;
+                    return (
+                      <DbMongoTab
+                        key={tab.id}
+                        paneId={paneId}
+                        info={info}
+                        collection={tab.table!}
+                        initialView={tab.view}
+                        visible={shown}
+                        onToast={extras.onToast}
+                        onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
+                      />
+                    );
+                  case "shell":
+                    return (
+                      <DbMongoShell
+                        key={tab.id}
+                        paneId={paneId}
+                        tabId={tab.id}
+                        sessionId={session.id}
+                        info={info}
+                        databases={databases}
+                        initialDatabase={tab.database}
+                        initialText={tab.sql}
+                        visible={shown}
+                        onToast={extras.onToast}
+                        onTextChange={sqlFor(tab.id, tab.id === firstEditor)}
+                        onTitle={titleFor(tab.id)}
+                        onSchemaChange={schemaChanged}
+                      />
+                    );
                 }
               })}
             </div>
@@ -398,10 +430,29 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       ) : (
         <div className="db-connecting">
           {connecting ? (
-            <>
-              <Database size={28} />
-              <span>{t("db.connecting", { target: title })}</span>
-            </>
+            <div className="db-conn-wait">
+              <DbEngineIcon db={cfg} size={30} />
+              <span>
+                <Loader2 size={13} className="spin" /> {t("db.connecting", { target: title })}
+              </span>
+            </div>
+          ) : failed && !authOpen ? (
+            <DbConnectError
+              name={session.label || title}
+              target={title}
+              engine={<DbEngineIcon db={cfg} size={30} />}
+              message={leaf.statusMessage ?? ""}
+              ended={leaf.status === "disconnected"}
+              onReconnect={() => onReconnectPane(paneId)}
+              onLogin={
+                cfg.engine !== "sqlite"
+                  ? () => {
+                      setUserInput(session.username);
+                      setAuthOpen(true);
+                    }
+                  : undefined
+              }
+            />
           ) : null}
         </div>
       )}
@@ -440,11 +491,12 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
         </div>
       )}
 
-      {failed && !authOpen && (
-        <div className="pane-disconnect-banner">
-          <span>
+      {failed && !authOpen && info && (
+        <div className="db-conn-strip" title={leaf.statusMessage ? tidyConnError(leaf.statusMessage) : undefined}>
+          <AlertTriangle size={14} />
+          <span className="db-conn-strip-text">
             {leaf.status === "error" ? t("pane.connFailed") : t("pane.sessionEnded")}
-            {leaf.statusMessage ? `: ${leaf.statusMessage}` : ""}
+            {leaf.statusMessage ? ` · ${t(`db.connErr.${connReason(leaf.statusMessage)}`)}` : ""}
           </span>
           <div className="banner-actions">
             {cfg.engine !== "sqlite" && (
@@ -476,6 +528,71 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
         />
       )}
       {importing && <DbImportDialog paneId={paneId} table={importing.table} columns={importing.columns} onClose={() => setImporting(null)} onDone={extras.onToast} />}
+    </div>
+  );
+};
+
+/** Why a session could not connect: the likely reason in words, what to check, the driver's text on demand. */
+const DbConnectError: React.FC<{
+  name: string;
+  target: string;
+  engine: React.ReactNode;
+  message: string;
+  ended: boolean;
+  onReconnect: () => void;
+  onLogin?: () => void;
+}> = ({ name, target, engine, message, ended, onReconnect, onLogin }) => {
+  const { t } = useTranslation();
+  const [details, setDetails] = useState(false);
+  const text = tidyConnError(message);
+  const reason = ended && !message ? "ended" : connReason(message);
+  const where = topologyAddresses(message).join(", ") || target;
+  return (
+    <div className="db-conn-card" role="alert">
+      <div className="db-conn-card-head">
+        <span className="db-conn-card-logo">
+          {engine}
+          <span className="db-conn-card-x">
+            <X size={10} strokeWidth={3} />
+          </span>
+        </span>
+        <div className="db-conn-card-titles">
+          <strong>{t("db.connErr.title", { name })}</strong>
+          <span className="db-conn-card-target">{target}</span>
+        </div>
+      </div>
+      <div className="db-conn-card-reason">
+        <AlertTriangle size={15} />
+        <div>
+          <strong>{t(`db.connErr.${reason}`)}</strong>
+          <p>{t(`db.connErr.hint.${reason}`, { target: where })}</p>
+        </div>
+      </div>
+      {text && (
+        <div className="db-conn-card-details">
+          <button type="button" className="db-conn-card-toggle" onClick={() => setDetails((v) => !v)}>
+            {details ? <ChevronDown size={12} /> : <ChevronRight size={12} />} {t("db.connErr.details")}
+          </button>
+          {details && (
+            <div className="db-conn-card-raw">
+              <pre>{text}</pre>
+              <button type="button" className="btn-ghost btn-xs" title={t("db.connErr.copy")} onClick={() => void backend.writeClipboard(text)}>
+                <Copy size={12} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="db-conn-card-actions">
+        {onLogin && (
+          <button type="button" className="btn-ghost btn-sm" onClick={onLogin}>
+            <KeyRound size={13} /> {t("desktop.enterCredentials")}
+          </button>
+        )}
+        <button type="button" className="btn-primary btn-sm" onClick={onReconnect} autoFocus>
+          <RotateCw size={13} /> {t("pane.reconnect")}
+        </button>
+      </div>
     </div>
   );
 };

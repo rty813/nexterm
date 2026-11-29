@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, Copy, Download, KeyRound, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { Braces, Copy, Download, FileCode2, KeyRound, ListFilter, PanelRightOpen, Pencil, Play, Plus, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { Cell, DbInfo, TableRef } from "../types/db";
 import { confirmAsk } from "../utils/confirm";
 import type { FieldOption } from "./DbFieldPicker";
 import {
+  activeRules,
   invalidMongoRules,
   mongoFieldPaths,
   mongoSuggestion,
@@ -26,6 +27,7 @@ import { collapseField, docColumns, editedValue, expandedParent, fieldPath, getP
 import { loadDisplayPage, loadFetchSize, pageSlice, saveDisplayPage, saveFetchSize } from "../utils/dbRows";
 import { loadMongoView, saveMongoView } from "../utils/dbRecent";
 import { DbFilterPanel } from "./DbFilterPanel";
+import { collectionRef } from "../utils/mongoShell";
 import { DbMongoIndexes } from "./DbMongoIndexes";
 import { JsonTree, extScalar, type JsonPath } from "./JsonTree";
 import { DbSqlEditor } from "./DbSqlEditor";
@@ -42,13 +44,18 @@ interface Props {
   info: DbInfo;
   collection: TableRef;
   visible: boolean;
+  /** Opens the indexes view first (the tree's "indexes" item). */
+  initialView?: "data" | "structure";
   onToast: (msg: string) => void;
+  /** The query as shell text, opened in the query editor. */
+  onQuery: (text: string) => void;
 }
 
 /** Most documents one find fetches (the backend's FIND_MAX). */
 const MAX_FIND = 100_000;
 
-function asCell(v: unknown): Cell {
+/** A document value as a grid cell (Extended JSON scalars as their text). */
+export function asCell(v: unknown): Cell {
   if (v === undefined) return null;
   if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
   const s = extScalar(v);
@@ -57,7 +64,7 @@ function asCell(v: unknown): Cell {
 }
 
 /** A collection: find with filter / sort / projection, or an aggregation pipeline; documents can be edited. */
-export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, onToast }) => {
+export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, initialView, onToast, onQuery }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [mode, setMode] = useState<"find" | "aggregate">("find");
@@ -77,7 +84,7 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   const [error, setError] = useState("");
   const [asTable, setAsTable] = useState(() => loadMongoView() === "table");
   /** The collection's statistics and indexes instead of its documents. */
-  const [showIndexes, setShowIndexes] = useState(false);
+  const [showIndexes, setShowIndexes] = useState(initialView === "structure");
   /** Table view: sub-documents shown as columns of their fields (double-click a cell). */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [exporting, setExporting] = useState(false);
@@ -352,6 +359,15 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     setLimit(n);
     setSkip(0);
   };
+  /** What the tab shows, as a statement for the query editor. */
+  const shellText = () => {
+    const ref = collectionRef(collection.name);
+    if (mode === "aggregate") return `${ref}.aggregate(${pipeline})`;
+    const f = filter.trim() || "{}";
+    const pr = projection.trim() ? `, ${projection.trim()}` : "";
+    const so = sort.trim() ? `.sort(${sort.trim()})` : "";
+    return `${ref}.find(${f}${pr})${so}`;
+  };
   const docTools = (d: Doc) => (
     <>
       <button type="button" className="btn-ghost btn-xs" title={t("db.grid.copy")} onClick={() => void backend.writeClipboard(JSON.stringify(d, null, 2))}>
@@ -373,58 +389,6 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
   return (
     <div className="db-mongo-tab" style={{ display: visible ? "flex" : "none" }}>
       <div className="db-toolbar">
-        <div className="db-seg">
-          <button type="button" className={`btn-ghost btn-xs ${mode === "find" ? "active" : ""}`} onClick={() => setMode("find")}>
-            find
-          </button>
-          <button type="button" className={`btn-ghost btn-xs ${mode === "aggregate" ? "active" : ""}`} onClick={() => setMode("aggregate")}>
-            aggregate
-          </button>
-        </div>
-        {mode === "find" && (
-          <>
-            <DbHistoryInput
-              historyKey="mongoFilter"
-              className="db-mongo-q"
-              placeholder={t("db.mongo.filter")}
-              value={filter}
-              onChange={setFilter}
-              onSubmit={(v) => {
-                setFilter(v);
-                runTyped(v, sort);
-              }}
-            />
-            <DbHistoryInput
-              historyKey="mongoSort"
-              className="db-mongo-q-sm"
-              placeholder={t("db.mongo.sort")}
-              value={sort}
-              onChange={setSort}
-              onSubmit={(v) => {
-                setSort(v);
-                runTyped(filter, v);
-              }}
-            />
-            <DbHistoryInput
-              historyKey="mongoProjection"
-              className="db-mongo-q-sm"
-              placeholder={t("db.mongo.projection")}
-              value={projection}
-              onChange={setProjection}
-              onSubmit={(v) => {
-                setProjection(v);
-                runTyped();
-              }}
-            />
-          </>
-        )}
-        <button type="button" className="btn-primary btn-xs" onClick={() => runTyped()} disabled={loading}>
-          <RefreshCw size={12} className={loading ? "spin" : ""} /> {t("db.mongo.run")}
-        </button>
-        <button type="button" className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`} onClick={() => setPanelOpen((v) => !v)} title={t("db.filter.toggleTip")}>
-          <ListFilter size={13} /> {t("db.filter.toggle")}
-        </button>
-        <span className="db-spacer" />
         <div className="db-seg" title={t("db.mongo.tableView")}>
           <button type="button" className={`btn-ghost btn-xs ${!asTable && !showIndexes ? "active" : ""}`} onClick={() => setView(false)}>
             <Braces size={13} /> {t("db.mongo.docsView")}
@@ -436,17 +400,93 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             <KeyRound size={13} /> {t("db.mongo.ix.view")}
           </button>
         </div>
-        {mode === "find" && (
+        {!showIndexes && (
+          <button type="button" className="btn-ghost btn-xs" title={t("db.refresh")} onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+            <RefreshCw size={13} className={loading ? "spin" : ""} />
+          </button>
+        )}
+        {!ro && !showIndexes && (
+          <>
+            <span className="db-sep" />
+            <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.insert")} onClick={() => setEditing({ doc: null, text: "{\n  \n}" })}>
+              <Plus size={13} /> {t("db.edit.addShort")}
+            </button>
+          </>
+        )}
+        <span className="db-spacer" />
+        {mode === "find" && !showIndexes && (
           <button type="button" className="btn-ghost btn-xs" title={t("db.export.tip")} onClick={() => setExporting(true)}>
             <Download size={13} /> {t("db.export.short")}
           </button>
         )}
-        {!ro && (
-          <button type="button" className="btn-ghost btn-xs" title={t("db.mongo.insert")} onClick={() => setEditing({ doc: null, text: "{\n  \n}" })}>
-            <Plus size={13} />
-          </button>
-        )}
+        <button type="button" className="btn-ghost btn-xs" title={t("db.toQueryTip")} onClick={() => onQuery(shellText())}>
+          <FileCode2 size={13} /> {t("db.toQuery")}
+        </button>
       </div>
+      {!showIndexes && (
+        <div className="db-querybar">
+          <button type="button" className={`btn-ghost btn-xs db-fp-toggle ${panelOpen ? "active" : ""}`} onClick={() => setPanelOpen((v) => !v)} title={t("db.filter.toggleTip")}>
+            <ListFilter size={13} /> {t("db.filter.toggle")}
+            {activeRules(rules).length + sortPairs(sort).length > 0 && <em className="db-fp-count">{activeRules(rules).length + sortPairs(sort).length}</em>}
+          </button>
+          <div className="db-seg">
+            <button type="button" className={`btn-ghost btn-xs ${mode === "find" ? "active" : ""}`} onClick={() => setMode("find")}>
+              find
+            </button>
+            <button type="button" className={`btn-ghost btn-xs ${mode === "aggregate" ? "active" : ""}`} onClick={() => setMode("aggregate")}>
+              aggregate
+            </button>
+          </div>
+          {mode === "find" ? (
+            <>
+              <div className="db-qfield db-qfield-main">
+                <span className="db-qkw">filter</span>
+                <DbHistoryInput
+                  historyKey="mongoFilter"
+                  placeholder={t("db.mongo.filter")}
+                  value={filter}
+                  onChange={setFilter}
+                  onSubmit={(v) => {
+                    setFilter(v);
+                    runTyped(v, sort);
+                  }}
+                />
+              </div>
+              <div className="db-qfield">
+                <span className="db-qkw">sort</span>
+                <DbHistoryInput
+                  historyKey="mongoSort"
+                  placeholder={t("db.mongo.sort")}
+                  value={sort}
+                  onChange={setSort}
+                  onSubmit={(v) => {
+                    setSort(v);
+                    runTyped(filter, v);
+                  }}
+                />
+              </div>
+              <div className="db-qfield">
+                <span className="db-qkw">projection</span>
+                <DbHistoryInput
+                  historyKey="mongoProjection"
+                  placeholder={t("db.mongo.projection")}
+                  value={projection}
+                  onChange={setProjection}
+                  onSubmit={(v) => {
+                    setProjection(v);
+                    runTyped();
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <span className="db-querybar-note">{t("db.mongo.pipelineHint")}</span>
+          )}
+          <button type="button" className="btn-primary btn-xs" onClick={() => runTyped()} disabled={loading} title={t("db.filter.runTip")}>
+            <Play size={12} /> {t("db.mongo.run")}
+          </button>
+        </div>
+      )}
       {panelOpen && (
         <DbFilterPanel
           columns={knownFields}
@@ -608,40 +648,6 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
           </div>
         </DbModal>
       )}
-    </div>
-  );
-};
-
-/** `db.runCommand` console for a database. */
-export const DbMongoConsole: React.FC<{ paneId: string; database: string; visible: boolean }> = ({ paneId, database, visible }) => {
-  const { t } = useTranslation();
-  const [cmd, setCmd] = useState('{ "dbStats": 1 }');
-  const [out, setOut] = useState("");
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
-    try {
-      setOut(JSON.stringify(await db.mongoCommand(paneId, database, cmd), null, 2));
-    } catch (e) {
-      setOut(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="db-editor-tab" style={{ display: visible ? "flex" : "none" }}>
-      <div className="db-toolbar">
-        <button type="button" className="btn-primary btn-xs" onClick={() => void run()} disabled={busy}>
-          {t("db.mongo.runCommand")}
-        </button>
-        <span className="db-db-label">{database}</span>
-      </div>
-      <div className="db-mongo-console">
-        <div className="db-mongo-pipeline">
-          <DbSqlEditor value={cmd} onChange={setCmd} language="json" onRun={() => void run()} autoFocus />
-        </div>
-        <pre className="db-mongo-json db-mongo-out">{out}</pre>
-      </div>
     </div>
   );
 };

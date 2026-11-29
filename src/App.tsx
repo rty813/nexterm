@@ -2641,7 +2641,7 @@ export const App: React.FC = () => {
         ...recent.map(
           (s): MenuItem => ({
             label: s.label,
-            icon: <ProtocolBadge protocol={s.protocol} size={13} />,
+            icon: <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />,
             onClick: () => openSessionInNewTab(s, groupId),
           })
         ),
@@ -2658,7 +2658,7 @@ export const App: React.FC = () => {
             ? { label: `${n.name} (${n.sessionCount})`, icon: <Folder size={13} />, children: toItems(n.children) }
             : {
                 label: n.session.label,
-                icon: <ProtocolBadge protocol={n.session.protocol} size={13} />,
+                icon: <ProtocolBadge protocol={n.session.protocol} db={n.session.db} size={13} />,
                 onClick: () => openSessionInNewTab(n.session, groupId),
               }
         );
