@@ -2141,3 +2141,127 @@
 .proto-database svg {
   display: block;
 }
+
+/* ---------- grid: columns, search ---------- */
+.db-grid-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.db-grid.is-dragging,
+.db-grid.is-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.db-hcell.dragging {
+  opacity: 0.45;
+}
+.db-drop-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  background: var(--accent);
+  z-index: 6;
+  pointer-events: none;
+}
+.db-corner {
+  justify-content: center;
+  padding-right: 0;
+}
+.db-corner-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm, 3px);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.db-corner-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.db-corner-btn.active {
+  color: var(--accent);
+}
+.db-cell.search-hit {
+  background: color-mix(in srgb, var(--warning, #d19a66) 28%, transparent);
+}
+.db-cell.search-current {
+  background: color-mix(in srgb, var(--warning, #d19a66) 60%, transparent);
+  box-shadow: inset 0 0 0 1px var(--warning, #d19a66);
+}
+.db-grid-search.terminal-search-bar {
+  top: 30px;
+  right: 18px;
+}
+.db-col-chooser {
+  position: absolute;
+  top: 26px;
+  left: 4px;
+  z-index: 20;
+  width: 260px;
+  max-height: min(420px, calc(100% - 34px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+}
+.db-col-chooser-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.db-col-chooser-head input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 12px;
+}
+.db-col-chooser-count {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.db-col-chooser-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+}
+.db-col-chooser-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.db-col-chooser-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.db-col-chooser-item:hover {
+  background: var(--bg-hover);
+}
+.db-col-chooser-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--border-subtle);
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dbFallbackLabel, dbSessionFromUrl, dbTargetSummary, parseDbUrl, redactUri } from "../utils/dbSession";
 import { cellCopyText, cellText, parseEditInput, sameCell } from "../utils/dbCell";
-import { autoWidths, columnOffsets, moveFocus, selectionTsv, visibleRange, ROW_HEIGHT } from "../utils/dbGrid";
+import { autoWidths, columnOffsets, dropIndex, loadGridLayout, mergeOrder, moveFocus, moveItem, nearestMatch, saveGridLayout, searchCells, selectionTsv, visibleRange, ROW_HEIGHT, MIN_COL_SHRINK } from "../utils/dbGrid";
 import { addInsert, editCount, emptyEdits, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete } from "../utils/dbEdits";
 import { filterHistory, loadHistory, pushHistory, saveHistory } from "../utils/dbHistory";
 import { completionSchema, formatterLanguage, quoteIdent, quoteString } from "../utils/dbDialect";
@@ -499,5 +499,71 @@ describe("sorting from headers and editing MongoDB values", () => {
     expect(m.indexCommand({ keys: "[]", name: "", unique: false, sparse: false, ttl: "", partial: "" })).toEqual({ error: "keys" });
     expect(m.indexCommand({ keys: '{"a": 1}', name: "", unique: false, sparse: false, ttl: "x", partial: "" })).toEqual({ error: "ttl" });
     expect(m.indexCommand({ keys: '{"a": 1}', name: "", unique: false, sparse: false, ttl: "", partial: "{" })).toEqual({ error: "partial" });
+  });
+});
+
+describe("grid columns and search", () => {
+  it("keeps a column order when the columns change", () => {
+    expect(mergeOrder([], ["a", "b", "c"])).toEqual(["a", "b", "c"]);
+    expect(mergeOrder(["c", "a", "b"], ["a", "b", "c"])).toEqual(["c", "a", "b"]);
+    // "b" is gone; "d" comes after "c" (the column before it), "x" first.
+    expect(mergeOrder(["c", "a", "b"], ["x", "a", "c", "d"])).toEqual(["x", "c", "d", "a"]);
+    expect(mergeOrder(["a", "a"], ["a"])).toEqual(["a"]);
+  });
+
+  it("moves a column to an insertion point", () => {
+    expect(moveItem(["a", "b", "c", "d"], 0, 3)).toEqual(["b", "c", "a", "d"]);
+    expect(moveItem(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
+    expect(moveItem(["a", "b", "c", "d"], 1, 4)).toEqual(["a", "c", "d", "b"]);
+    const same = ["a", "b"];
+    expect(moveItem(same, 0, 1)).toBe(same);
+    expect(moveItem(same, 0, 0)).toBe(same);
+  });
+
+  it("finds where a dragged column drops", () => {
+    const x = columnOffsets([100, 50, 100]);
+    expect(dropIndex(x, 10)).toBe(0);
+    expect(dropIndex(x, 60)).toBe(1);
+    expect(dropIndex(x, 130)).toBe(2);
+    expect(dropIndex(x, 240)).toBe(3);
+  });
+
+  it("searches cells in the order shown", () => {
+    const rows: (string | number | null)[][] = [
+      ["Alice", 30, null],
+      ["bob", 31, "alice@x"],
+      ["Carol", 300, "c"],
+    ];
+    const at = (i: number) => rows[i];
+    expect(searchCells(3, at, [0, 1, 2], "alice").matches).toEqual([{ row: 0, col: 0 }, { row: 1, col: 2 }]);
+    expect(searchCells(3, at, [0, 1, 2], "alice", { caseSensitive: true }).matches).toEqual([{ row: 1, col: 2 }]);
+    expect(searchCells(3, at, [0, 1, 2], "30", { wholeCell: true }).matches).toEqual([{ row: 0, col: 1 }]);
+    // Shown order [2, 0]: positions are in that order; column 1 isn't searched.
+    expect(searchCells(3, at, [2, 0], "c").matches).toEqual([{ row: 0, col: 1 }, { row: 1, col: 0 }, { row: 2, col: 0 }, { row: 2, col: 1 }]);
+    expect(searchCells(3, at, [0, 1, 2], "").matches).toEqual([]);
+    const capped = searchCells(3, at, [0, 1, 2], "a", {}, 2);
+    expect(capped.matches.length).toBe(2);
+    expect(capped.capped).toBe(true);
+  });
+
+  it("starts at the match nearest the selection", () => {
+    const m = [{ row: 0, col: 1 }, { row: 2, col: 0 }, { row: 2, col: 3 }];
+    expect(nearestMatch(m, null)).toBe(0);
+    expect(nearestMatch(m, { row: 1, col: 0 })).toBe(1);
+    expect(nearestMatch(m, { row: 2, col: 1 })).toBe(2);
+    expect(nearestMatch(m, { row: 5, col: 0 })).toBe(0);
+    expect(nearestMatch([], null)).toBe(-1);
+  });
+
+  it("remembers a grid layout per key", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    expect(loadGridLayout("t1", storage)).toEqual({});
+    saveGridLayout("t1", { order: ["b", "a"], hidden: ["c"], widths: { a: 5, b: 200 } }, storage);
+    expect(loadGridLayout("t1", storage)).toEqual({ order: ["b", "a"], hidden: ["c"], widths: { a: MIN_COL_SHRINK, b: 200 } });
+    saveGridLayout("t1", { hidden: [], widths: {} }, storage);
+    expect(loadGridLayout("t1", storage)).toEqual({});
+    store.set("nexterm.db.gridLayout", "not json");
+    expect(loadGridLayout("t1", storage)).toEqual({});
   });
 });

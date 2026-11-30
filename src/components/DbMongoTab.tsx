@@ -52,6 +52,8 @@ interface Props {
   onQuery: (text: string) => void;
   /** Unsaved changes in the grid (closing the tab asks). */
   onDirty?: (dirty: boolean) => void;
+  /** Where the grid's column layout is remembered (the session; the collection is added here). */
+  layoutBase?: string;
 }
 
 /** Most documents one find fetches (the backend's FIND_MAX). */
@@ -67,7 +69,7 @@ export function asCell(v: unknown): Cell {
 }
 
 /** A collection: find with filter / sort / projection, or an aggregation pipeline; documents can be edited. */
-export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, initialView, onToast, onQuery, onDirty }) => {
+export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible, initialView, onToast, onQuery, onDirty, layoutBase }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [mode, setMode] = useState<"find" | "aggregate">("find");
@@ -631,6 +633,21 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
             }}
             rowBase={skip + slice.start}
             resetKey={`${skip}:${slice.page}`}
+            layoutKey={layoutBase ? `${layoutBase}|${collection.database}|${collection.name}` : undefined}
+            searchSource={{
+              rowCount: docs.length,
+              rowAt: (i) => {
+                const d = shownDoc(i);
+                return columns.map((c) => asCell(getPath(d, c.name)));
+              },
+              base: slice.start,
+              show: (r) => {
+                if (!paged || pageSize <= 0) return r;
+                const p = Math.floor(r / pageSize);
+                if (p !== slice.page) setPageIdx(p);
+                return r - p * pageSize;
+              },
+            }}
             sort={mode === "find" ? sortPairs(sort) : []}
             onSortSet={mode === "find" ? sortBy : undefined}
             onHeaderDoubleClick={(field) => expandableField(field) && toggleExpand(field)}

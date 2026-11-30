@@ -119,3 +119,142 @@ export function rowsJson(columns: DbColumn[], rows: Cell[][]): string {
     2
   );
 }
+
+/** The narrowest a column can be dragged or collapsed to. */
+export const MIN_COL_SHRINK = 24;
+
+/**
+ * Keeps a column order the user set when the columns change (a reload, a MongoDB sub-document expanded):
+ * columns that are gone drop out, new ones go after the column before them in `names`.
+ */
+export function mergeOrder(prev: string[], names: string[]): string[] {
+  const present = new Set(names);
+  const out = prev.filter((n, i) => present.has(n) && prev.indexOf(n) === i);
+  const placed = new Set(out);
+  names.forEach((n, k) => {
+    if (placed.has(n)) return;
+    let at = 0;
+    for (let j = k - 1; j >= 0; j--) {
+      const p = out.indexOf(names[j]);
+      if (p >= 0) {
+        at = p + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, n);
+    placed.add(n);
+  });
+  return out;
+}
+
+/** Moves `list[from]` to insertion point `to` (0..length, counted in the list before the move). */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from < 0 || from >= list.length) return list;
+  const target = to > from ? to - 1 : to;
+  if (target === from) return list;
+  const out = list.slice();
+  const [x] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(out.length, target)), 0, x);
+  return out;
+}
+
+/** Insertion point (0..n) for a column dropped at `x` (canvas coordinates without the gutter). */
+export function dropIndex(offsets: number[], x: number): number {
+  const n = offsets.length - 1;
+  for (let i = 0; i < n; i++) if (x < (offsets[i] + offsets[i + 1]) / 2) return i;
+  return n;
+}
+
+export interface SearchOptions {
+  caseSensitive?: boolean;
+  /** The whole cell must equal the text. */
+  wholeCell?: boolean;
+}
+
+/**
+ * Cells whose text contains `query`, row by row. `cols` are the column indexes in the row, in the order
+ * shown; a match's `col` is the position in `cols`. Stops after `limit` matches.
+ */
+export function searchCells(
+  rowCount: number,
+  rowAt: (i: number) => Cell[],
+  cols: number[],
+  query: string,
+  opts: SearchOptions = {},
+  limit = 10_000
+): { matches: CellPos[]; capped: boolean } {
+  const matches: CellPos[] = [];
+  if (!query) return { matches, capped: false };
+  const q = opts.caseSensitive ? query : query.toLowerCase();
+  for (let r = 0; r < rowCount; r++) {
+    const row = rowAt(r);
+    for (let c = 0; c < cols.length; c++) {
+      const v = row[cols[c]];
+      if (v === null || v === undefined) continue;
+      const raw = cellText(v, 2000);
+      const text = opts.caseSensitive ? raw : raw.toLowerCase();
+      if (opts.wholeCell ? text === q : text.includes(q)) {
+        if (matches.length >= limit) return { matches, capped: true };
+        matches.push({ row: r, col: c });
+      }
+    }
+  }
+  return { matches, capped: false };
+}
+
+/** The match at or after `from` (row-major), wrapping; -1 when there are none. */
+export function nearestMatch(matches: CellPos[], from: CellPos | null): number {
+  if (!matches.length) return -1;
+  if (!from) return 0;
+  const i = matches.findIndex((m) => m.row > from.row || (m.row === from.row && m.col >= from.col));
+  return i < 0 ? 0 : i;
+}
+
+/** What the user changed about a grid's columns (kept per table in localStorage, not synced). */
+export interface GridLayout {
+  order?: string[];
+  hidden?: string[];
+  widths?: Record<string, number>;
+}
+
+const LAYOUT_KEY = "nexterm.db.gridLayout";
+const LAYOUT_MAX = 300;
+type Store = Pick<Storage, "getItem" | "setItem">;
+
+function readLayouts(storage: Pick<Storage, "getItem">): Record<string, GridLayout & { t?: number }> {
+  try {
+    const v = JSON.parse(storage.getItem(LAYOUT_KEY) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadGridLayout(key: string, storage: Pick<Storage, "getItem"> = localStorage): GridLayout {
+  const v = readLayouts(storage)[key];
+  if (!v || typeof v !== "object") return {};
+  const strings = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : undefined);
+  const widths: Record<string, number> = {};
+  if (v.widths && typeof v.widths === "object") {
+    for (const [k, w] of Object.entries(v.widths)) if (typeof w === "number" && Number.isFinite(w)) widths[k] = Math.max(MIN_COL_SHRINK, Math.min(4000, w));
+  }
+  return { order: strings(v.order), hidden: strings(v.hidden), widths };
+}
+
+/** Saves a layout (an empty one removes the entry); the least recently saved entries go past the cap. */
+export function saveGridLayout(key: string, layout: GridLayout, storage: Store = localStorage): void {
+  const all = readLayouts(storage);
+  const empty = !layout.order?.length && !layout.hidden?.length && !Object.keys(layout.widths ?? {}).length;
+  if (empty) delete all[key];
+  else all[key] = { ...layout, t: Date.now() };
+  const keys = Object.keys(all);
+  if (keys.length > LAYOUT_MAX) {
+    keys.sort((a, b) => (all[a].t ?? 0) - (all[b].t ?? 0));
+    for (const k of keys.slice(0, keys.length - LAYOUT_MAX)) delete all[k];
+  }
+  try {
+    storage.setItem(LAYOUT_KEY, JSON.stringify(all));
+  } catch {
+    // Storage full: the layout just isn't remembered.
+  }
+}

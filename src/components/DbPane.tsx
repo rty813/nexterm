@@ -12,6 +12,7 @@ import { DbEditorTab } from "./DbEditorTab";
 import { DbTableTab } from "./DbTableTab";
 import { DbRedisBrowser } from "./DbRedisBrowser";
 import { DbMongoTab } from "./DbMongoTab";
+import { GRID_FIND_EVENT } from "./DbResultGrid";
 import { DbMongoShell } from "./DbMongoShell";
 import { DbMongoImportDialog } from "./DbMongoImport";
 import { DbExportDialog, DbImportDialog } from "./DbDialogs";
@@ -260,6 +261,18 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     return items;
   };
 
+  /** Opens the search bar of the grid the user is looking at; false when no grid is shown. */
+  const openGridFind = (): boolean => {
+    const root = containerRef.current;
+    if (!root) return false;
+    const boxes = Array.from(root.querySelectorAll<HTMLElement>(".db-grid-box")).filter((el) => el.offsetParent !== null);
+    const active = document.activeElement;
+    const target = boxes.find((el) => active && el.contains(active)) ?? boxes[0];
+    if (!target) return false;
+    target.dispatchEvent(new CustomEvent(GRID_FIND_EVENT));
+    return true;
+  };
+
   // App-level pane commands.
   useEffect(() => {
     const api: PaneApi = {
@@ -267,7 +280,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       paste: noop,
       selectAll: noop,
       clear: noop,
-      find: noop,
+      find: () => void openGridFind(),
       focus: () => containerRef.current?.focus(),
       toggleTimestamps: noop,
       reset: noop,
@@ -323,6 +336,13 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       className={`db-pane ${aiControl?.mode === "active" ? "pane-ai-held" : ""}`}
       tabIndex={-1}
       onMouseDown={() => onActivate(paneId)}
+      onKeyDown={(e) => {
+        // Ctrl+F: the grid's own search, not WebView2's find bar (which can't see the virtualized rows).
+        // The SQL editor (CodeMirror) handles it before it gets here.
+        if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+        e.preventDefault();
+        openGridFind();
+      }}
       data-active={isActive || undefined}
       style={{ display: visible ? "flex" : "none" }}
     >
@@ -406,6 +426,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           onToast={extras.onToast}
                           onDirty={dirtyFor(tab.id)}
                           onQuery={(sql) => newQuery(tab.table!.database, tab.table!.schema, sql)}
+                          layoutBase={session.id}
                         />
                       );
                     case "mongo":
@@ -420,6 +441,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           onToast={extras.onToast}
                           onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
                           onDirty={dirtyFor(tab.id)}
+                          layoutBase={session.id}
                         />
                       );
                     case "shell":

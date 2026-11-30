@@ -49,10 +49,12 @@ interface Props {
   /** Unsaved edits (closing the tab asks). */
   onDirty: (dirty: boolean) => void;
   onQuery: (sql: string) => void;
+  /** Where the grid's column layout is remembered (the session; the table is added here). */
+  layoutBase?: string;
 }
 
 /** A table's rows (paged, filtered, sorted, editable) and its structure. */
-export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery }) => {
+export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery, layoutBase }) => {
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
   const [view, setView] = useState(initialView);
@@ -433,6 +435,17 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 resetKey={`${offset}:${slice.page}`}
                 hidden={hidden}
                 reveal={reveal}
+                layoutKey={layoutBase ? `${layoutBase}|${table.database}|${table.schema}|${table.name}` : undefined}
+                searchSource={{
+                  rowCount,
+                  rowAt,
+                  base: slice.start,
+                  show: (r) => {
+                    const p = pageSize > 0 ? Math.floor(r / pageSize) : 0;
+                    if (p !== slice.page) setPageIdx(p);
+                    return r - p * pageSize;
+                  },
+                }}
                 keyColumns={meta.rowKey}
                 sort={order}
                 onSortSet={sortBy}
