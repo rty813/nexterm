@@ -236,8 +236,24 @@ impl PaneDb {
     }
 }
 
+/// What MCP's list_panes shows of a database pane, connected or not.
+#[derive(Debug, Clone)]
+pub struct PaneStatus {
+    /// Session name.
+    pub label: String,
+    pub engine: String,
+    /// "host:port", or the SQLite file.
+    pub target: String,
+    /// "connecting" | "connected" | "error"
+    pub status: &'static str,
+    pub error: Option<String>,
+    pub read_only: bool,
+}
+
 #[derive(Default)]
 pub struct DbManager {
+    /// Every pane with a connect attempt (until it disconnects).
+    statuses: Mutex<HashMap<String, PaneStatus>>,
     panes: Mutex<HashMap<String, Arc<PaneDb>>>,
     /// The newest connect attempt of each pane: only it may install the pane. Attempts are
     /// numbered by the frontend, because two calls can reach the backend in either order.
@@ -255,7 +271,16 @@ impl DbManager {
         lock(&self.panes).len()
     }
 
+    pub fn status(&self, instance_id: &str) -> Option<PaneStatus> {
+        lock(&self.statuses).get(instance_id).cloned()
+    }
+
+    pub fn statuses(&self) -> Vec<(String, PaneStatus)> {
+        lock(&self.statuses).iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
     pub fn disconnect(&self, instance_id: &str) {
+        lock(&self.statuses).remove(instance_id);
         lock(&self.attempts).remove(instance_id);
         let pane = lock(&self.panes).remove(instance_id);
         drop_in_runtime(pane);
@@ -275,12 +300,28 @@ impl DbManager {
             }
             attempts.insert(instance_id.to_string(), attempt);
             lock(&self.panes).remove(instance_id);
+            let db = session.db.clone().unwrap_or_default();
+            let target = if db.engine == "sqlite" {
+                db.file.clone()
+            } else if session.port > 0 {
+                format!("{}:{}", session.host, session.port)
+            } else {
+                session.host.clone()
+            };
+            lock(&self.statuses).insert(
+                instance_id.to_string(),
+                PaneStatus { label: session.label.clone(), engine: db.engine.clone(), target, status: "connecting", error: None, read_only: db.read_only },
+            );
         }
         let current = || lock(&self.attempts).get(instance_id) == Some(&attempt);
         sink.emit_state(instance_id, "connecting", None);
         let result = open_pane(instance_id, &session, Arc::clone(&sink)).await;
         if !current() {
             bail!("已被新的连接取代");
+        }
+        if let Some(s) = lock(&self.statuses).get_mut(instance_id) {
+            s.status = if result.is_ok() { "connected" } else { "error" };
+            s.error = result.as_ref().err().map(|e| format!("{e:#}"));
         }
         match result {
             Ok(pane) => {
@@ -332,8 +373,10 @@ mod manager_tests {
         assert!(m.connect_attempt("p", sqlite(dir.path()), sink.clone(), 1).await.is_err());
         assert!(m.get("p").is_ok());
         assert_eq!(m.count(), 1);
+        assert_eq!(m.status("p").map(|s| s.status), Some("connected"));
         m.disconnect("p");
         assert!(m.get("p").is_err());
+        assert!(m.status("p").is_none());
         assert!(lock(&sink.0).iter().any(|s| s == "connected"));
     }
 }

@@ -28,6 +28,7 @@ pub mod local_pty;
 pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
+pub mod mcp_db;
 pub mod models;
 pub mod net;
 pub mod notify;

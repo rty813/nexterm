@@ -18,6 +18,7 @@ import { DbExportDialog, DbImportDialog } from "./DbDialogs";
 import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
 import type { MenuItem } from "./ContextMenu";
 import { DbEngineIcon } from "./DbEngineIcon";
+import { AiControlBanner } from "./AiControlBanner";
 import { backend } from "../services/backend";
 import { connReason, tidyConnError, topologyAddresses } from "../utils/dbConnError";
 import "../styles/db.css";
@@ -85,6 +86,11 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const [treeWidth, setTreeWidth] = useState(260);
   const [schemaVersion, setSchemaVersion] = useState(0);
   const schemaChanged = useCallback(() => setSchemaVersion((v) => v + 1), []);
+  // The AI (MCP db_query) created or changed something.
+  useEffect(() => {
+    const un = db.onSchemaChanged((id) => id === paneId && schemaChanged());
+    return () => void un.then((f) => f());
+  }, [paneId, schemaChanged]);
   const [exporting, setExporting] = useState<TableRef | null>(null);
   const [importing, setImporting] = useState<{ table: TableRef; columns: string[] } | null>(null);
   const [mongoExport, setMongoExport] = useState<TableRef | null>(null);
@@ -301,6 +307,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const tabIcon = (k: TabKind) =>
     k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : <Table2 size={12} />;
   const title = useMemo(() => dbTargetSummary(session), [session]);
+  const aiControl = extras.aiControls[paneId];
 
   const submitAuth = (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,158 +320,161 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   return (
     <div
       ref={containerRef}
-      className="db-pane"
+      className={`db-pane ${aiControl?.mode === "active" ? "pane-ai-held" : ""}`}
       tabIndex={-1}
       onMouseDown={() => onActivate(paneId)}
       data-active={isActive || undefined}
       style={{ display: visible ? "flex" : "none" }}
     >
-      {info && info.engine === "redis" ? (
-        <DbRedisBrowser paneId={paneId} info={info} visible={visible} onToast={extras.onToast} />
-      ) : info ? (
-        <>
-          <div className="db-side" style={{ width: treeWidth }}>
-            <div className="db-side-head" title={title}>
-              <DbEngineIcon db={cfg} size={14} />
-              <span className="db-side-title">{dbEngineLabel(cfg)}</span>
-              <span className="db-side-version">{info.version}</span>
-              {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
+      {aiControl && <AiControlBanner control={aiControl} onControl={(mode) => extras.onAiControl(leaf, mode)} />}
+      <div className="db-pane-body">
+        {info && info.engine === "redis" ? (
+          <DbRedisBrowser paneId={paneId} info={info} visible={visible} onToast={extras.onToast} />
+        ) : info ? (
+          <>
+            <div className="db-side" style={{ width: treeWidth }}>
+              <div className="db-side-head" title={title}>
+                <DbEngineIcon db={cfg} size={14} />
+                <span className="db-side-title">{dbEngineLabel(cfg)}</span>
+                <span className="db-side-version">{info.version}</span>
+                {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
+              </div>
+              <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
             </div>
-            <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
-          </div>
-          <div className="db-vsplit" onMouseDown={() => (dragging.current = true)} />
-          <div className="db-main">
-            <div className="db-tabs">
-              {tabs.map((tab) => (
-                <div
-                  key={tab.id}
-                  className={`db-tab ${tab.id === active ? "active" : ""}`}
-                  onClick={() => setActive(tab.id)}
-                  onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
-                  title={tab.table ? `${tab.table.database}${tab.table.schema ? `.${tab.table.schema}` : ""}.${tab.table.name}` : tab.title}
-                >
-                  {tabIcon(tab.kind)}
-                  <span className="db-tab-title">{tab.kind === "editor" || tab.kind === "shell" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
-                  {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
-                  <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
-                    <X size={11} />
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("db.newQuery")} onClick={() => newQuery(info.database, "")}>
-                <Plus size={13} />
-              </button>
+            <div className="db-vsplit" onMouseDown={() => (dragging.current = true)} />
+            <div className="db-main">
+              <div className="db-tabs">
+                {tabs.map((tab) => (
+                  <div
+                    key={tab.id}
+                    className={`db-tab ${tab.id === active ? "active" : ""}`}
+                    onClick={() => setActive(tab.id)}
+                    onAuxClick={(e) => e.button === 1 && void closeTab(tab.id)}
+                    title={tab.table ? `${tab.table.database}${tab.table.schema ? `.${tab.table.schema}` : ""}.${tab.table.name}` : tab.title}
+                  >
+                    {tabIcon(tab.kind)}
+                    <span className="db-tab-title">{tab.kind === "editor" || tab.kind === "shell" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
+                    {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
+                    <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" className="btn-ghost btn-xs db-tab-new" title={t("db.newQuery")} onClick={() => newQuery(info.database, "")}>
+                  <Plus size={13} />
+                </button>
+              </div>
+              <div className="db-tab-body">
+                {tabs.length === 0 && (
+                  <div className="db-placeholder">
+                    <Database size={28} />
+                    <span>{info.engine === "mongodb" ? t("db.mongo.pick") : t("db.pickTable")}</span>
+                  </div>
+                )}
+                {tabs.map((tab) => {
+                  const shown = tab.id === active;
+                  switch (tab.kind) {
+                    case "editor":
+                      return (
+                        <DbEditorTab
+                          key={tab.id}
+                          paneId={paneId}
+                          tabId={tab.id}
+                          sessionId={session.id}
+                          info={info}
+                          databases={databases}
+                          initialDatabase={tab.database}
+                          initialSchema={tab.schema}
+                          initialSql={tab.sql}
+                          visible={shown}
+                          onToast={extras.onToast}
+                          onDirty={dirtyFor(tab.id)}
+                          onSqlChange={sqlFor(tab.id, tab.id === firstEditor)}
+                          onTitle={titleFor(tab.id)}
+                          onSchemaChange={schemaChanged}
+                        />
+                      );
+                    case "table":
+                      return (
+                        <DbTableTab
+                          key={tab.id}
+                          paneId={paneId}
+                          info={info}
+                          table={tab.table!}
+                          initialView={tab.view ?? "data"}
+                          visible={shown}
+                          onToast={extras.onToast}
+                          onDirty={dirtyFor(tab.id)}
+                          onQuery={(sql) => newQuery(tab.table!.database, tab.table!.schema, sql)}
+                        />
+                      );
+                    case "mongo":
+                      return (
+                        <DbMongoTab
+                          key={tab.id}
+                          paneId={paneId}
+                          info={info}
+                          collection={tab.table!}
+                          initialView={tab.view}
+                          visible={shown}
+                          onToast={extras.onToast}
+                          onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
+                          onDirty={dirtyFor(tab.id)}
+                        />
+                      );
+                    case "shell":
+                      return (
+                        <DbMongoShell
+                          key={tab.id}
+                          paneId={paneId}
+                          tabId={tab.id}
+                          sessionId={session.id}
+                          info={info}
+                          databases={databases}
+                          initialDatabase={tab.database}
+                          initialText={tab.sql}
+                          visible={shown}
+                          onToast={extras.onToast}
+                          onTextChange={sqlFor(tab.id, tab.id === firstEditor)}
+                          onTitle={titleFor(tab.id)}
+                          onSchemaChange={schemaChanged}
+                        />
+                      );
+                  }
+                })}
+              </div>
             </div>
-            <div className="db-tab-body">
-              {tabs.length === 0 && (
-                <div className="db-placeholder">
-                  <Database size={28} />
-                  <span>{info.engine === "mongodb" ? t("db.mongo.pick") : t("db.pickTable")}</span>
-                </div>
-              )}
-              {tabs.map((tab) => {
-                const shown = tab.id === active;
-                switch (tab.kind) {
-                  case "editor":
-                    return (
-                      <DbEditorTab
-                        key={tab.id}
-                        paneId={paneId}
-                        tabId={tab.id}
-                        sessionId={session.id}
-                        info={info}
-                        databases={databases}
-                        initialDatabase={tab.database}
-                        initialSchema={tab.schema}
-                        initialSql={tab.sql}
-                        visible={shown}
-                        onToast={extras.onToast}
-                        onDirty={dirtyFor(tab.id)}
-                        onSqlChange={sqlFor(tab.id, tab.id === firstEditor)}
-                        onTitle={titleFor(tab.id)}
-                        onSchemaChange={schemaChanged}
-                      />
-                    );
-                  case "table":
-                    return (
-                      <DbTableTab
-                        key={tab.id}
-                        paneId={paneId}
-                        info={info}
-                        table={tab.table!}
-                        initialView={tab.view ?? "data"}
-                        visible={shown}
-                        onToast={extras.onToast}
-                        onDirty={dirtyFor(tab.id)}
-                        onQuery={(sql) => newQuery(tab.table!.database, tab.table!.schema, sql)}
-                      />
-                    );
-                  case "mongo":
-                    return (
-                      <DbMongoTab
-                        key={tab.id}
-                        paneId={paneId}
-                        info={info}
-                        collection={tab.table!}
-                        initialView={tab.view}
-                        visible={shown}
-                        onToast={extras.onToast}
-                        onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
-                        onDirty={dirtyFor(tab.id)}
-                      />
-                    );
-                  case "shell":
-                    return (
-                      <DbMongoShell
-                        key={tab.id}
-                        paneId={paneId}
-                        tabId={tab.id}
-                        sessionId={session.id}
-                        info={info}
-                        databases={databases}
-                        initialDatabase={tab.database}
-                        initialText={tab.sql}
-                        visible={shown}
-                        onToast={extras.onToast}
-                        onTextChange={sqlFor(tab.id, tab.id === firstEditor)}
-                        onTitle={titleFor(tab.id)}
-                        onSchemaChange={schemaChanged}
-                      />
-                    );
+          </>
+        ) : (
+          <div className="db-connecting">
+            {connecting ? (
+              <div className="db-conn-wait">
+                <DbEngineIcon db={cfg} size={30} />
+                <span>
+                  <Loader2 size={13} className="spin" /> {t("db.connecting", { target: title })}
+                </span>
+              </div>
+            ) : failed && !authOpen ? (
+              <DbConnectError
+                name={session.label || title}
+                target={title}
+                engine={<DbEngineIcon db={cfg} size={30} />}
+                message={leaf.statusMessage ?? ""}
+                ended={leaf.status === "disconnected"}
+                onReconnect={() => onReconnectPane(paneId)}
+                onLogin={
+                  cfg.engine !== "sqlite"
+                    ? () => {
+                        setUserInput(session.username);
+                        setAuthOpen(true);
+                      }
+                    : undefined
                 }
-              })}
-            </div>
+              />
+            ) : null}
           </div>
-        </>
-      ) : (
-        <div className="db-connecting">
-          {connecting ? (
-            <div className="db-conn-wait">
-              <DbEngineIcon db={cfg} size={30} />
-              <span>
-                <Loader2 size={13} className="spin" /> {t("db.connecting", { target: title })}
-              </span>
-            </div>
-          ) : failed && !authOpen ? (
-            <DbConnectError
-              name={session.label || title}
-              target={title}
-              engine={<DbEngineIcon db={cfg} size={30} />}
-              message={leaf.statusMessage ?? ""}
-              ended={leaf.status === "disconnected"}
-              onReconnect={() => onReconnectPane(paneId)}
-              onLogin={
-                cfg.engine !== "sqlite"
-                  ? () => {
-                      setUserInput(session.username);
-                      setAuthOpen(true);
-                    }
-                  : undefined
-              }
-            />
-          ) : null}
-        </div>
-      )}
+        )}
+      </div>
 
       {authOpen && (
         <div className="pane-auth-overlay" onMouseDown={(e) => e.stopPropagation()}>

@@ -1,5 +1,6 @@
 // Database pane commands (src-tauri/src/db/commands.rs).
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "./backend";
 import type { SessionConfig } from "../types/domain";
 import type {
@@ -39,6 +40,11 @@ export const db = {
   async connect(instanceId: string, session: SessionConfig): Promise<DbInfo> {
     need();
     return invoke<DbInfo>("db_connect", { instanceId, session, attempt: ++attemptSeq });
+  },
+  /** An MCP agent changed the schema or data of a pane (its object tree reloads). */
+  onSchemaChanged(handler: (instanceId: string) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return Promise.resolve(() => undefined);
+    return listen<{ instanceId: string }>("db-schema-changed", (e) => handler(e.payload.instanceId));
   },
   disconnect(instanceId: string): void {
     if (isTauriRuntime()) void invoke("db_disconnect", { instanceId }).catch(() => undefined);

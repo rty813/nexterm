@@ -3386,14 +3386,15 @@ export const App: React.FC = () => {
           const req = myAiRequests[0];
           const leaf = findLeaf(ws.root, req.instanceId);
           const name = leaf ? tabTitle(leaf) : req.title;
+          const isDb = leaf?.session.protocol === "database";
           return (
             <AiRequestDialog
               key={req.requestId}
               requestKey={req.requestId}
-              title={req.resume ? t("ai.requestResumeTitle", { client: req.client }) : t("ai.requestTitle", { client: req.client })}
-              message={t("ai.requestMessage", { client: req.client, name })}
+              title={isDb ? t("ai.requestDbTitle", { client: req.client }) : req.resume ? t("ai.requestResumeTitle", { client: req.client }) : t("ai.requestTitle", { client: req.client })}
+              message={isDb ? t("ai.requestDbMessage", { client: req.client, name }) : t("ai.requestMessage", { client: req.client, name })}
               reason={req.reason}
-              note={t("ai.requestNote")}
+              note={isDb ? t("ai.requestDbNote") : t("ai.requestNote")}
               allowLabel={t("ai.requestAllow")}
               more={myAiRequests.length - 1 + aiOpenRequests.length}
               onAnswer={(accept) => answerAiRequest(req, accept)}
@@ -3411,7 +3412,13 @@ export const App: React.FC = () => {
               : t("ai.openTargetMessage", { client: aiOpenRequests[0].client, target: aiOpenRequests[0].label })
           }
           reason={aiOpenRequests[0].reason}
-          note={t("ai.openNote")}
+          note={
+            (aiOpenRequests[0].sessionId
+              ? sessions.find((s) => s.id === aiOpenRequests[0].sessionId)?.protocol === "database"
+              : parseQuickConnectInput(aiOpenRequests[0].label)?.protocol === "database")
+              ? t("ai.openDbNote")
+              : t("ai.openNote")
+          }
           allowLabel={t("ai.openAllow")}
           more={aiOpenRequests.length - 1}
           onAnswer={(accept) => answerAiOpen(aiOpenRequests[0], accept)}

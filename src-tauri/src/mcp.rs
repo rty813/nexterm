@@ -43,7 +43,8 @@ const INSTRUCTIONS: &str = "Nexterm 终端控制。先用 list_panes 查看窗�
 用户在 Nexterm 中确认后才能读屏和输入（control 为 active 的窗格可以直接操作）。\
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
 长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH 窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（SFTP，不支持时用 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
-需要连接新的机器或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（用户确认后新窗格直接归你控制）；\
+数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
+需要连接新的机器、数据库或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（用户确认后新窗格直接归你控制）；\
 自己打开的窗格用完可以用 close_pane 关闭。\
 用户可以随时暂停或收回控制，此时工具会返回错误，请停止操作并等待用户。用户拒绝申请后不要反复申请。\
 不要执行破坏性命令（删除数据、重启、格式化等），除非用户明确要求。";
@@ -353,7 +354,7 @@ impl Drop for Busy {
 }
 
 /// Why the agent may not use the pane right now, if it may not.
-fn control_error(id: &str) -> Option<String> {
+pub(crate) fn control_error(id: &str) -> Option<String> {
     match lock(registry()).controls.get(id).map(|c| c.mode) {
         None => Some(format!("你还没有控制窗格 {id}（或用户已收回控制）。先调用 request_control 申请，等用户确认。")),
         Some(ControlMode::Paused) => Some("用户暂停了 AI 对该窗格的控制，请停止操作，等待用户继续。".into()),
@@ -427,13 +428,13 @@ fn tool_defs() -> Value {
     let mut tools = json!([
         {
             "name": "list_panes",
-            "description": "列出 Nexterm 中打开的终端窗格：id、标题、协议、目标主机、连接状态、control（none 未授权 / active 你在控制 / paused 用户暂停）、是否有待确认的申请、是否有 Shell 集成、是否有命令正在运行。",
+            "description": "列出 Nexterm 中打开的终端窗格和数据库窗格：id、标题、协议、目标主机、连接状态、control（none 未授权 / active 你在控制 / paused 用户暂停）、是否有待确认的申请；终端窗格还有是否有 Shell 集成、是否有命令正在运行，数据库窗格还有引擎（engine）和是否只读（readOnly）。",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         },
         {
             "name": "request_control",
-            "description": "申请控制一个窗格：Nexterm 弹窗请用户确认，同意后你可以读屏和输入，用户键盘在此期间被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
+            "description": "申请控制一个窗格：Nexterm 弹窗请用户确认，同意后你可以读屏和输入（数据库窗格：查看结构和执行查询），终端窗格的用户键盘在此期间被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -455,7 +456,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "open_session",
-            "description": "请用户确认后，在 Nexterm 新开一个标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"），二选一。主机密钥确认和密码由用户在 Nexterm 中完成。返回新窗格 id。",
+            "description": "请用户确认后，在 Nexterm 新开一个标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端或数据库会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。主机密钥确认和密码由用户在 Nexterm 中完成。返回新窗格 id。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -568,6 +569,7 @@ fn tool_defs() -> Value {
     ]);
     if let Some(list) = tools.as_array_mut() {
         list.extend(crate::mcp_files::tool_defs(&pane));
+        list.extend(crate::mcp_db::tool_defs(&pane));
     }
     tools
 }
@@ -785,9 +787,32 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                 }))
             })
             .collect();
+        for (id, s) in ctx.databases.statuses() {
+            if Some(id.as_str()) == own {
+                continue;
+            }
+            let control = controls.get(&id);
+            let title = control.map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.label.clone());
+            let mode = control.map(|c| serde_json::to_value(c.mode).unwrap_or_default()).unwrap_or_else(|| json!("none"));
+            let mut v = json!({
+                "pane": id,
+                "title": title,
+                "control": mode,
+                "requestPending": pending.contains(&id),
+                "protocol": "database",
+                "engine": s.engine,
+                "target": s.target,
+                "status": s.status,
+                "readOnly": s.read_only,
+            });
+            if let Some(e) = s.error {
+                v["error"] = json!(e);
+            }
+            panes.push(v);
+        }
         panes.sort_by_key(|p| p["title"].as_str().unwrap_or("").to_string());
         if panes.is_empty() {
-            return Ok("Nexterm 里没有打开的终端窗格。".into());
+            return Ok("Nexterm 里没有打开的终端或数据库窗格。".into());
         }
         return Ok(serde_json::to_string_pretty(&panes).unwrap_or_default());
     }
@@ -838,20 +863,34 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
         "request_control" => {
             let reason: String = arg_str(args, "reason").unwrap_or("").trim().chars().take(500).collect();
             let wait = Duration::from_secs(arg_u64(args, "timeout_sec", REQUEST_WAIT_DEFAULT, 600).max(1));
-            return request_control(app, conns, &pane, &reason, caller, wait);
+            return request_control(app, &ctx, &pane, &reason, caller, wait);
         }
         "release_control" => {
             if !lock(registry()).controls.contains_key(&pane) {
                 return Ok("你没有控制这个窗格，无需释放。".into());
             }
             set_control(&pane, None, "");
+            if ctx.databases.status(&pane).is_some() {
+                return Ok("已把数据库窗格还给用户。".into());
+            }
             return Ok("已把窗格还给用户，键盘已解锁。".into());
         }
-        "close_pane" => return close_pane(app, conns, &pane),
+        "close_pane" => return close_pane(app, &ctx, &pane),
         _ => {}
     }
     if let Some(e) = control_error(&pane) {
         return Err(e);
+    }
+    let is_db = ctx.databases.status(&pane).is_some();
+    if crate::mcp_db::TOOL_NAMES.contains(&name) {
+        if !is_db {
+            return Err("这不是数据库窗格；终端窗格用 run_command / send_keys / read_screen。".into());
+        }
+        let _busy = Busy::take(&pane, Some(crate::mcp_db::activity(name, args)))?;
+        return crate::mcp_db::call(app, name, &pane, args);
+    }
+    if is_db {
+        return Err("这是数据库窗格，不能读屏、输入或传文件。用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行查询。".into());
     }
     match name {
         "read_history" => return read_history(&pane, args),
@@ -975,13 +1014,13 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
 /// `wait`. Asking again while a request waits joins it instead of opening another dialog.
 fn request_control(
     app: &AppHandle,
-    conns: &crate::manager::ConnectionManager,
+    ctx: &crate::AppContext,
     pane: &str,
     reason: &str,
     caller: &Caller,
     wait: Duration,
 ) -> Result<String, String> {
-    let rt = conns.pane_runtime(pane).ok_or("该窗格没有活动的连接（用 list_panes 查看可用窗格）")?;
+    let label = pane_label(ctx, pane).ok_or("该窗格没有活动的连接（用 list_panes 查看可用窗格）")?;
     let now = Instant::now();
     let auto_allow = AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed);
     let (request_id, announce) = {
@@ -993,8 +1032,8 @@ fn request_control(
         // "Allow without asking" is on. A pane the user paused by hand still asks.
         if auto_allow && mode != Some(ControlMode::Paused) {
             drop(r);
-            set_control(pane, Some(ControlMode::Active), &rt.label);
-            return Ok(format!("已自动授权（设置中开启了“MCP 控制无需确认”），你现在控制窗格「{}」。完成后请用 release_control 归还。", rt.label));
+            set_control(pane, Some(ControlMode::Active), &label);
+            return Ok(format!("已自动授权（设置中开启了“MCP 控制无需确认”），你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
         }
         match r.pending.get(pane) {
             Some(p) if p.rejected_at.is_none() => (p.request_id.clone(), None),
@@ -1008,7 +1047,7 @@ fn request_control(
                     client: client_display(caller.client.as_deref()),
                     reason: reason.to_string(),
                     resume: mode == Some(ControlMode::Paused),
-                    title: rt.label.clone(),
+                    title: label.clone(),
                     rejected_at: None,
                 };
                 r.pending.insert(pane.to_string(), request.clone());
@@ -1031,7 +1070,7 @@ fn request_control(
         {
             let r = lock(registry());
             if r.controls.get(pane).is_some_and(|c| c.mode == ControlMode::Active) {
-                return Ok(format!("用户已同意，你现在控制窗格「{}」。完成后请用 release_control 归还。", rt.label));
+                return Ok(format!("用户已同意，你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
             }
             match r.pending.get(pane) {
                 Some(p) if p.request_id == request_id => {
@@ -1050,6 +1089,11 @@ fn request_control(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Session name of an open pane (terminal or database).
+fn pane_label(ctx: &crate::AppContext, pane: &str) -> Option<String> {
+    ctx.connections.pane_runtime(pane).map(|rt| rt.label).or_else(|| ctx.databases.status(pane).map(|s| s.label))
 }
 
 fn saved_sessions(ctx: &crate::AppContext) -> Result<Vec<crate::models::SessionConfig>, String> {
@@ -1091,6 +1135,15 @@ fn find_session<'a>(sessions: &'a [crate::models::SessionConfig], key: &str) -> 
 
 fn session_summary(s: &crate::models::SessionConfig) -> String {
     let user = if s.username.is_empty() { String::new() } else { format!("{}@", s.username) };
+    if let Some(db) = s.db.as_ref().filter(|_| s.protocol == crate::models::ProtocolType::Database) {
+        let place = if db.engine == "sqlite" {
+            db.file.clone()
+        } else {
+            let host = if s.port > 0 { format!("{user}{}:{}", s.host.trim(), s.port) } else { format!("{user}{}", s.host.trim()) };
+            if db.database.is_empty() { host } else { format!("{host}/{}", db.database) }
+        };
+        return format!("{} {place}", db.engine);
+    }
     match s.host.trim() {
         "" => serde_json::to_value(&s.protocol).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
         host if s.port > 0 => format!("{user}{host}:{}", s.port),
@@ -1116,8 +1169,8 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         (Some(key), None) => {
             let sessions = saved_sessions(ctx)?;
             let s = find_session(&sessions, key)?;
-            if !s.protocol.is_terminal() || s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
-                return Err(format!("「{}」不是终端会话（数据库 / 远程桌面 / Logcat），不能用 MCP 读屏或输入，请让用户在 Nexterm 里打开。", s.label));
+            if s.protocol.is_desktop() || s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
+                return Err(format!("「{}」是远程桌面或 Logcat 会话，MCP 不能操作，请让用户在 Nexterm 里打开。", s.label));
             }
             request.session_id = Some(s.id.clone());
             request.label = s.label.clone();
@@ -1126,10 +1179,6 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         (None, Some(t)) => {
             if t.contains(['\n', '\r']) || t.chars().count() > 300 {
                 return Err("target 必须是一行快速连接地址".into());
-            }
-            const DB_SCHEMES: &[&str] = &["mysql", "mariadb", "postgres", "postgresql", "pg", "sqlserver", "mssql", "redis", "rediss", "mongodb", "mongodb+srv", "clickhouse", "sqlite"];
-            if t.split_once("://").is_some_and(|(scheme, _)| DB_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())) {
-                return Err("数据库连接不是终端，不能用 MCP 读屏或输入，请让用户在 Nexterm 里打开。".into());
             }
             request.target = Some(t.to_string());
             request.label = t.to_string();
@@ -1184,6 +1233,29 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
     let start = Instant::now();
     let mut connected_at: Option<Instant> = None;
     loop {
+        if let Some(s) = ctx.databases.status(&pane) {
+            match s.status {
+                "connected" => {
+                    return Ok(format!(
+                        "已打开并连接数据库「{}」，你已控制它。用 db_list_objects / db_describe / db_query 操作。\n{}",
+                        request.label,
+                        serde_json::to_string_pretty(&json!({
+                            "pane": pane,
+                            "protocol": "database",
+                            "engine": s.engine,
+                            "target": s.target,
+                            "status": s.status,
+                            "readOnly": s.read_only,
+                        }))
+                        .unwrap_or_default()
+                    ));
+                }
+                "error" => {
+                    return Err(format!("新标签页「{}」连接数据库失败，窗格 id: {pane}：{}", request.label, s.error.unwrap_or_default()));
+                }
+                _ => {}
+            }
+        }
         let rt = conns.pane_runtime(&pane);
         let status = rt.as_ref().map(|r| r.status.as_str()).unwrap_or("connecting");
         match status {
@@ -1222,7 +1294,7 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
 }
 
 /// Close a pane the agent opened itself and still controls.
-fn close_pane(app: &AppHandle, conns: &crate::manager::ConnectionManager, pane: &str) -> Result<String, String> {
+fn close_pane(app: &AppHandle, ctx: &crate::AppContext, pane: &str) -> Result<String, String> {
     {
         let r = lock(registry());
         if !r.opened.contains(pane) {
@@ -1235,7 +1307,7 @@ fn close_pane(app: &AppHandle, conns: &crate::manager::ConnectionManager, pane: 
     let _ = app.emit("mcp-close-pane", json!({ "instanceId": pane }));
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
-        if conns.pane_runtime(pane).is_none() && !lock(registry()).opened.contains(pane) {
+        if pane_label(ctx, pane).is_none() && !lock(registry()).opened.contains(pane) {
             return Ok("窗格已关闭。".into());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -1704,6 +1776,21 @@ mod tests {
     }
 
     #[test]
+    fn database_sessions_summarized_by_engine_and_place() {
+        use crate::models::{DbConfig, ProtocolType, SessionConfig};
+        let s = |engine: &str, host: &str, port: u16, user: &str| SessionConfig {
+            protocol: ProtocolType::Database,
+            host: host.into(),
+            port,
+            username: user.into(),
+            db: Some(DbConfig { engine: engine.into(), file: "C:/d/a.db".into(), database: "shop".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(session_summary(&s("sqlite", "", 0, "")), "sqlite C:/d/a.db");
+        assert_eq!(session_summary(&s("mysql", "10.0.0.5", 3306, "root")), "mysql root@10.0.0.5:3306/shop");
+    }
+
+    #[test]
     fn accepted_open_hands_the_new_pane_to_the_agent() {
         let put = |id: &str| {
             lock(registry()).open_requests.insert(
@@ -1771,7 +1858,7 @@ mod tests {
         let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}});
         assert_eq!(local_response(&init).unwrap().unwrap()["result"]["protocolVersion"], DEFAULT_PROTOCOL);
         let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
-        assert_eq!(local_response(&list).unwrap().unwrap()["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(local_response(&list).unwrap().unwrap()["result"]["tools"].as_array().unwrap().len(), 19);
         assert!(local_response(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap().is_none());
         assert!(local_response(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call"})).is_none());
         assert_eq!(local_response(&json!({"jsonrpc":"2.0","id":4,"method":"x"})).unwrap().unwrap()["error"]["code"], -32601);

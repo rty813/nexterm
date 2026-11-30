@@ -21,7 +21,7 @@ use crate::AppContext;
 
 type R<T> = Result<T, String>;
 
-fn err(e: anyhow::Error) -> String {
+pub(crate) fn err(e: anyhow::Error) -> String {
     tidy_error(&format!("{e:#}"))
 }
 
@@ -71,6 +71,11 @@ pub fn db_disconnect(ctx: State<'_, AppContext>, instance_id: String) {
 #[tauri::command]
 pub async fn db_tree(ctx: State<'_, AppContext>, instance_id: String, path: Vec<String>) -> R<Vec<TreeNode>> {
     let p = pane(&ctx, &instance_id)?;
+    tree_of(&p, &path).await
+}
+
+/// Children of a node of the object tree (`path` to it; empty: the top level).
+pub(crate) async fn tree_of(p: &PaneDb, path: &[String]) -> R<Vec<TreeNode>> {
     match p.engine() {
         Engine::Redis => match p.redis.lock().await.as_mut() {
             Some(c) if path.is_empty() => c.databases().await.map_err(err),
@@ -78,7 +83,7 @@ pub async fn db_tree(ctx: State<'_, AppContext>, instance_id: String, path: Vec<
         },
         Engine::Mongodb => {
             let client = p.mongo.as_ref().ok_or("未连接")?;
-            match path.as_slice() {
+            match path {
                 [] => mongo::databases(client).await.map_err(err),
                 [db] => mongo::collections(client, db).await.map_err(err),
                 _ => Ok(Vec::new()),
@@ -88,7 +93,7 @@ pub async fn db_tree(ctx: State<'_, AppContext>, instance_id: String, path: Vec<
             // PostgreSQL lists a database's schemas and tables over a connection to it.
             let db = if engine == Engine::Postgres { path.first().cloned().unwrap_or_default() } else { String::new() };
             let mut g = p.conn("meta", &db).await.map_err(err)?;
-            sql::tree(g.conn(), engine, &path).await.map_err(err)
+            sql::tree(g.conn(), engine, path).await.map_err(err)
         }
     }
 }
@@ -172,7 +177,7 @@ fn meta_db(p: &PaneDb, t: &TableRef) -> String {
     if p.engine() == Engine::Postgres { t.database.clone() } else { String::new() }
 }
 
-async fn table_info_of(p: &PaneDb, table: &TableRef) -> R<TableInfo> {
+pub(crate) async fn table_info_of(p: &PaneDb, table: &TableRef) -> R<TableInfo> {
     if p.engine() == Engine::Mongodb {
         let client = p.mongo.as_ref().ok_or("未连接")?;
         let ix = mongo::indexes(client, &table.database, &table.name).await.map_err(err)?;
@@ -626,7 +631,7 @@ pub async fn db_run_file(
 
 // ---- Redis ----
 
-async fn redis_conn<'a>(p: &'a PaneDb) -> R<tokio::sync::MutexGuard<'a, Option<redis::Conn>>> {
+pub(crate) async fn redis_conn<'a>(p: &'a PaneDb) -> R<tokio::sync::MutexGuard<'a, Option<redis::Conn>>> {
     let mut g = p.redis.lock().await;
     if g.is_none() {
         *g = Some(redis::open(&p.ctx).await.map_err(err)?);
@@ -689,7 +694,7 @@ pub async fn db_redis_command(ctx: State<'_, AppContext>, instance_id: String, d
 
 // ---- MongoDB ----
 
-fn mongo_client(p: &PaneDb) -> R<&mongodb::Client> {
+pub(crate) fn mongo_client(p: &PaneDb) -> R<&mongodb::Client> {
     p.mongo.as_ref().ok_or_else(|| "未连接".to_string())
 }
 
