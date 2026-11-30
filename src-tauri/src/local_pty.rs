@@ -179,7 +179,7 @@ pub fn spawn_local_pty(
     let injector = side_sh.is_some().then(|| Arc::new(Mutex::new(Injector::new(Instant::now()))));
     match (&injector, side_sh) {
         (Some(injector), Some(side)) => {
-            drive_injection(side, Arc::clone(injector), Arc::clone(&writer), Arc::clone(&sink), instance_id.clone(), startup)
+            drive_injection(side, Arc::clone(injector), Arc::clone(&writer), Arc::clone(&sink), instance_id.clone(), startup, session.env.clone())
         }
         _ => {
             if let Some(line) = startup {
@@ -330,6 +330,7 @@ fn drive_injection(
     sink: Arc<dyn TerminalSink>,
     instance_id: String,
     startup: Option<String>,
+    env: Vec<crate::models::EnvVar>,
 ) {
     let token: String = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
     // 0: running, 1: scripts in place, 2: nothing uploaded.
@@ -337,7 +338,7 @@ fn drive_injection(
     let side = Arc::new(side);
     {
         let (injector, upload, side) = (Arc::clone(&injector), Arc::clone(&upload), Arc::clone(&side));
-        let script = format!("{}\n{}", side.prelude, crate::shell_integration::upload_script(&token));
+        let script = format!("{}\n{}", side.prelude, crate::shell_integration::upload_script(&token, &env));
         std::thread::spawn(move || {
             let ok = side.run(&script, Duration::from_secs(8)).is_some_and(|out| crate::shell_integration::upload_ok(&out));
             upload.store(if ok { 1 } else { 2 }, Ordering::Release);

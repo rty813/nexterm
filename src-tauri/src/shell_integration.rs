@@ -20,6 +20,7 @@
 //! adding a loader, and sources the script immediately. Automatic SSH injection above
 //! remains independent of startup files.
 
+use crate::models::EnvVar;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -66,14 +67,42 @@ fn base(token: &str) -> String {
     format!("/tmp/.nexterm-si-{token}")
 }
 
+/// A name the shells accept for a variable (`[A-Za-z_][A-Za-z0-9_]*`).
+fn valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The session's environment variables as lines for the bash / zsh or the fish script,
+/// values single-quoted (literal). Invalid names and values with line breaks or NUL are
+/// skipped: they would not survive the heredoc and the shells' quoting.
+fn env_lines(env: &[EnvVar], fish: bool) -> String {
+    let mut out = String::new();
+    for v in env {
+        let name = v.name.trim();
+        if !valid_env_name(name) || v.value.contains(['\n', '\r', '\0']) {
+            continue;
+        }
+        if fish {
+            let value = v.value.replace('\\', "\\\\").replace('\'', "\\'");
+            out += &format!("set -gx {name} '{value}'\n");
+        } else {
+            out += &format!("export {name}='{}'\n", v.value.replace('\'', "'\\''"));
+        }
+    }
+    out
+}
+
 /// POSIX sh run on an exec channel: prints `ok` when the login shell is bash, zsh or fish
-/// and the scripts are in place.
-pub fn upload_script(token: &str) -> String {
+/// and the scripts are in place. `env` goes at the top of each script, so it is set in
+/// the shell even when an installed copy of the integration is already loaded.
+pub fn upload_script(token: &str, env: &[EnvVar]) -> String {
     let d = base(token);
     let mut s = String::from("case \"${SHELL##*/}\" in bash|zsh|fish) ;; *) exit 0 ;; esac\numask 077\n");
     s += &format!("d={d}\nrm -f \"$d\" \"$d\".*\n");
     for (ext, body) in [("bash", BASH), ("zsh", ZSH), ("fish", FISH)] {
-        s += &format!("cat > \"$d.{ext}\" <<'NEXTERM_SI_EOF'\n{}\nNEXTERM_SI_EOF\n", lf(body).trim_end());
+        let exports = env_lines(env, ext == "fish");
+        s += &format!("cat > \"$d.{ext}\" <<'NEXTERM_SI_EOF'\n{exports}{}\nNEXTERM_SI_EOF\n", lf(body).trim_end());
     }
     s += &format!(
         "cat > \"$d\" <<'NEXTERM_SI_EOF'\n\
@@ -449,7 +478,7 @@ mod tests {
 
     #[test]
     fn scripts_are_embedded_with_the_ready_mark() {
-        let up = upload_script("abc");
+        let up = upload_script("abc", &[]);
         assert!(up.contains("d=/tmp/.nexterm-si-abc"));
         for body in [BASH, ZSH, FISH] {
             assert!(body.contains("printf '\\e]633;P;NextermShellIntegration=1\\a'"));
@@ -460,6 +489,26 @@ mod tests {
         assert!(!up.contains('\r') && !permanent_installer().contains('\r'));
         assert_eq!(lf("f() {\r\n  :\r\n}\r\n"), "f() {\n  :\n}\n");
         assert!(!upload_ok(""));
+    }
+
+    #[test]
+    fn session_env_is_quoted_per_shell() {
+        let var = |name: &str, value: &str| EnvVar { name: name.into(), value: value.into() };
+        let env = [
+            var("APP_ENV", "prod"),
+            var(" QUOTE ", r"it's a \ $HOME"),
+            var("1BAD", "x"),
+            var("BAD-NAME", "x"),
+            var("MULTI", "a\nNEXTERM_SI_EOF\nb"),
+            var("EMPTY", ""),
+        ];
+        assert_eq!(env_lines(&env, false), "export APP_ENV='prod'\nexport QUOTE='it'\\''s a \\ $HOME'\nexport EMPTY=''\n");
+        assert_eq!(env_lines(&env, true), "set -gx APP_ENV 'prod'\nset -gx QUOTE 'it\\'s a \\\\ $HOME'\nset -gx EMPTY ''\n");
+
+        let up = upload_script("abc", &env);
+        assert!(up.contains("cat > \"$d.bash\" <<'NEXTERM_SI_EOF'\nexport APP_ENV='prod'\n"));
+        assert!(up.contains("cat > \"$d.fish\" <<'NEXTERM_SI_EOF'\nset -gx APP_ENV 'prod'\n"));
+        assert_eq!(up.matches("\nNEXTERM_SI_EOF\n").count(), 4, "the heredocs stay intact");
     }
 
     /// Isolated WSL homes: `cargo test --lib installs_shell_integration -- --ignored --nocapture`.

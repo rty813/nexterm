@@ -256,6 +256,7 @@ fn parse_windterm_sessions_with_login(
             term,
             keep_alive_secs,
             startup_command: None,
+            env: Vec::new(),
             working_dir,
             shell_command,
             serial,

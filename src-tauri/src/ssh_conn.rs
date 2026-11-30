@@ -657,7 +657,7 @@ pub fn spawn_ssh_session(
         let (si_tx, mut si_rx) = mpsc::unbounded_channel::<bool>();
         if !injector.is_done() {
             let handle = Arc::clone(&handle);
-            let script = crate::shell_integration::upload_script(&si_token);
+            let script = crate::shell_integration::upload_script(&si_token, &session.env);
             tokio::spawn(async move {
                 let res = tokio::time::timeout(Duration::from_secs(8), run_exec(&handle, &script)).await;
                 let _ = si_tx.send(matches!(res, Ok(Ok(ref out)) if crate::shell_integration::upload_ok(out)));

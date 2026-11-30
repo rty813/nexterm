@@ -102,6 +102,9 @@ pub struct SessionConfig {
     pub keep_alive_secs: u64,
     #[serde(default)]
     pub startup_command: Option<String>,
+    /// Environment variables exported into the shell by shell integration (SSH, WSL, Git Bash).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<EnvVar>,
     #[serde(default)]
     pub working_dir: Option<String>,
     #[serde(default)]
@@ -139,6 +142,15 @@ pub struct SessionConfig {
     /// Frontend-only options (terminal keys, bell, tab color, ...) kept verbatim.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One `SessionConfig::env` entry; the value is literal (no `$VAR` expansion).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvVar {
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
 }
 
 /// ADB session options (`SessionConfig::adb`). A WLAN device's address is `host` / `port`.

@@ -171,6 +171,12 @@ export interface CredentialInput {
   appliesTo?: OnekeyTargets | null;
 }
 
+/** One `SessionConfig.env` entry (Rust `EnvVar`). */
+export interface EnvVar {
+  name: string;
+  value: string;
+}
+
 export interface SessionConfig {
   id: string;
   label: string;
@@ -194,6 +200,8 @@ export interface SessionConfig {
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;
+  /** Exported into the shell by shell integration (SSH, WSL, Git Bash); values are literal. */
+  env?: EnvVar[];
   workingDir?: string;
   shellCommand?: string;
   serial?: SerialConfig | null;

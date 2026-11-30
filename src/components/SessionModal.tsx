@@ -13,6 +13,7 @@ import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
+import { formatEnvText, parseEnvText } from "../utils/sessionEnv";
 import {
   DEFAULT_DESKTOP,
   type AdbConfig,
@@ -39,6 +40,8 @@ const REMOTE: ProtocolType[] = ["ssh", "tcp", "telnet", "rdp", "vnc"];
 /** Default port per network protocol: switching protocol replaces a port left at another's default. */
 const DEFAULT_PORTS: Partial<Record<ProtocolType, number>> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900, adb: 5555 };
 const LOCAL: ProtocolType[] = ["powershell", "cmd", "wsl", "gitbash", "custom"];
+/** Shells that shell integration loads into, so `env` reaches them. */
+const ENV_PROTOCOLS: ProtocolType[] = ["ssh", "wsl", "gitbash"];
 
 interface SessionModalProps {
   initial?: SessionConfig | null;
@@ -115,6 +118,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [startupCommand, setStartupCommand] = useState(
     initial?.startupCommand ?? ""
   );
+  const [envText, setEnvText] = useState(() => formatEnvText(initial?.env));
+  const parsedEnv = parseEnvText(envText);
   const [workingDir, setWorkingDir] = useState(initial?.workingDir ?? "");
   const [shellCommand, setShellCommand] = useState(initial?.shellCommand ?? "");
 
@@ -247,6 +252,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       term: term.trim() || "xterm-256color",
       keepAliveSecs: Number(keepAliveSecs) || 0,
       startupCommand: startupCommand.trim() || undefined,
+      env: ENV_PROTOCOLS.includes(protocol) && parsedEnv.vars.length ? parsedEnv.vars : undefined,
       workingDir: workingDir.trim() || undefined,
       shellCommand: shellCommand.trim() || undefined,
       serial: protocol === "serial" ? serialCfg : null,
@@ -295,7 +301,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   // Options most sessions never touch stay folded, unless this session uses them.
   const [moreOpen, setMoreOpen] = useState(
     () =>
-      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.autoLog || initial?.antiIdleSecs) ||
+      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
       (initial?.term ?? "xterm-256color") !== "xterm-256color"
   );
 
@@ -961,6 +967,25 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                     />
                   </label>
                 </div>
+
+                {ENV_PROTOCOLS.includes(protocol) && (
+                  <label className="field">
+                    <span>{t("sessionModal.envVars")}</span>
+                    <textarea
+                      className="text-input"
+                      rows={3}
+                      spellCheck={false}
+                      placeholder={"APP_ENV=prod\nJAVA_OPTS=-Xmx1g"}
+                      value={envText}
+                      onChange={(e) => setEnvText(e.target.value)}
+                    />
+                    <p className="adv-hint field-hint-inline">
+                      {parsedEnv.invalid.length
+                        ? t("sessionModal.envInvalid", { lines: parsedEnv.invalid.join(", ") })
+                        : t("sessionModal.envTip")}
+                    </p>
+                  </label>
+                )}
 
                 <div className="form-grid-2">
                   <label className="field">
