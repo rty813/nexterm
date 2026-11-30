@@ -39,6 +39,8 @@
 - **MongoDB 与 Redis**：MongoDB 文档表格（子文档可展开）、索引视图、mongosh 风格查询编辑器、修改后保存写入、导入 JSON / CSV；Redis 键浏览（按模式与类型扫描）、各类型值编辑与命令行。
 - **连接迁移**：从 **Navicat**（含 MongoDB 副本集）和 **dbx** 导入数据库连接。
 
+![数据库窗格：PostgreSQL 对象树与表信息面板，右侧浏览和编辑表数据](docs/media/database.jpg)
+
 ### 远程文件浏览器（SFTP / SCP）
 
 - **自动降级与联动**：`Ctrl+Shift+O` 打开，无 SFTP 时自动降级 SCP + Shell；支持路径补全、**跟随终端 `cd`** 与跨服务器常用目录书签（`Ctrl+D`）。

@@ -39,6 +39,8 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **MongoDB & Redis**: MongoDB document grid (expandable sub-documents), index view, mongosh-style query editor, pending edits written on Save, JSON / CSV import; Redis key browser (scan by pattern and type), value editing for every type, and a command line.
 - **Connection Migration**: Import database connections from **Navicat** (including MongoDB replica sets) and **dbx**.
 
+![Database pane: PostgreSQL object tree with the table info panel, and the table data grid on the right](docs/media/database.jpg)
+
 ### Remote File Browser (SFTP / SCP)
 
 - **Automatic Fallback & Sync**: Open with `Ctrl+Shift+O`; falls back to SCP + shell when SFTP is unavailable. Includes path auto-completion, **auto-follow terminal `cd`**, and per-server or shared folder bookmarks (`Ctrl+D`).
