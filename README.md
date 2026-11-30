@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 <img src="src-tauri/icons/128x128.png" alt="" width="64" align="right" />
 
-**Nexterm** is a fast, modern Windows terminal client built with Rust, Tauri v2, React, and [xterm.js](https://xtermjs.org), supporting **SSH, local shells (PowerShell / CMD / WSL), Telnet, raw TCP, serial ports, Android (ADB)**, and embedded **RDP / VNC** remote desktops.
+**Nexterm** is a fast, modern Windows terminal client built with Rust, Tauri v2, React, and [xterm.js](https://xtermjs.org), supporting **SSH, local shells (PowerShell / CMD / WSL), Telnet, raw TCP, serial ports, Android (ADB)**, embedded **RDP / VNC** remote desktops, and a database client for **MySQL, PostgreSQL, SQLite, SQL Server, ClickHouse, Redis, and MongoDB**.
 
 It keeps WindTerm's productive workflow (session tree, nested splits, quick commands, one-click migration) and adds deep tooling for daily engineering, ops, and AI agents. Windows 10 / 11 only · v`0.2.0` ([Download Releases](https://github.com/rty813/nexterm/releases)).
 
@@ -13,6 +13,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 ## Highlights
 
 - **All-in-One Protocols & Remote Desktop**: Run SSH, local ConPTY, Serial, ADB, and embedded RDP / VNC side by side in one workspace.
+- **Built-in Database Client**: SQL editor, visual filters, grid editing, and import/export for the major relational databases plus Redis and MongoDB, through the same jump hosts and proxies.
 - **Integrated File Workflow**: Side-by-side SFTP browser (automatic SCP fallback) with parallel transfers, instant previews, and **local edit with auto-upload on save**.
 - **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Gemini CLI**, plus a built-in human-in-the-loop **MCP server**.
 - **Zero-Knowledge Remote Access & Sharing**: Control desktop terminals from any phone or browser via QR code with E2EE, or share a single terminal via a one-off link with on-request control.
@@ -28,6 +29,15 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **Embedded RDP / VNC**: NLA, TOFU certificate verification, bidirectional clipboard (including files & folders), local audio playback, pane-driven dynamic resize, and macOS Screen Sharing—routable through SSH jump hosts or proxies.
 - **Port Forwarding & In-Band Transfers**: Local (`-L`), remote (`-R`), and dynamic (`-D`) forwarding; one-click X11 via bundled VcXsrv; **ZMODEM / XMODEM / YMODEM** (with conflict handling) and session logging.
 - **Shell Integration**: Automatic prompt, command, and directory tracking (OSC 133 / 633 / 7) for SSH (`bash` / `zsh` / `fish`), WSL, and local PowerShell, plus one-click context-menu install for nested shells and serial consoles.
+
+### Database Client
+
+- **Many Engines**: MySQL (and MariaDB, TiDB, OceanBase, Doris, StarRocks), PostgreSQL (and Redshift, openGauss, Greenplum), SQLite, SQL Server, ClickHouse, Redis, and MongoDB—with TLS, SSH jump hosts or proxies, and optional read-only sessions.
+- **Object Tree & Info Panel**: Browse databases, schemas, tables, views, and collections; the selection shows row counts, sizes, and indexes. View table structure and DDL.
+- **SQL Editor**: Syntax highlighting and completion of databases, tables, and columns; `Ctrl+Enter` runs the statement at the cursor, or run a whole script or SQL file and cancel anytime. Multiple result tabs, per-tab transactions, and confirmation before dangerous statements (DROP, TRUNCATE, changes without WHERE).
+- **Table Browsing & Editing**: Paging, visual filters (parenthesised groups, quick filters) and sorting, cells colored by type; edit, add, and delete rows, committed in one transaction on Save. Export to CSV / TSV / Excel / JSON / INSERT, import from CSV.
+- **MongoDB & Redis**: MongoDB document grid (expandable sub-documents), index view, mongosh-style query editor, pending edits written on Save, JSON / CSV import; Redis key browser (scan by pattern and type), value editing for every type, and a command line.
+- **Connection Migration**: Import database connections from **Navicat** (including MongoDB replica sets) and **dbx**.
 
 ### Remote File Browser (SFTP / SCP)
 
@@ -46,7 +56,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 - **Live Status & Notifications**: Tabs show whether Claude Code, Codex, or Gemini CLI is **Working**, **Waiting for Approval**, **Finished**, or in **Error**; taskbar flash + system notification lets you jump straight to the pane.
 - **One-Click Hooks + Screen Fallback**: Install status hooks in one click for local Windows, SSH, and WSL, with automatic screen-detection fallback.
-- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP. Every takeover or new session requires **dialog approval**, locks pane keyboard input during delegation, and can be paused or reclaimed anytime.
+- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP; on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly). Every takeover or new session requires **dialog approval**, locks pane keyboard input during delegation, and can be paused or reclaimed anytime.
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP demo: Claude Code asks Nexterm to open WSL and check disk usage" width="820" /></a>
@@ -83,7 +93,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 ### Sync, Migration & Customization
 
 - **Cloud Sync & Versioned Backups**: Sync sessions, commands, themes, settings, history, and plugins to **S3-compatible storage, WebDAV, GitHub Gist, or a local/network folder**, with conflict resolution, point-in-time restore, and password-encrypted export/import (PBKDF2 + AES-256-GCM). Machine-local settings stay local.
-- **Easy Migration**: One-click import from **WindTerm** (including optional credentials, quick commands, and themes), `~/.ssh/config`, **Xshell**, **MobaXterm**, **SecureCRT**, and **FinalShell**.
+- **Easy Migration**: One-click import from **WindTerm** (including optional credentials, quick commands, and themes), `~/.ssh/config`, **Xshell**, **MobaXterm**, **SecureCRT**, and **FinalShell**, plus database connections from **Navicat** and **dbx**.
 - **Security & Ops**: Shared **Credential Manager** across SSH / RDP / VNC sessions and jump hosts; local secrets encrypted with Windows DPAPI; built-in **Server Resources** panel (CPU, RAM, network, disk, uptime) for Linux SSH panes.
 - **Customization & Maintenance**: 20 built-in themes + custom theme editor + synced terminal background image; customizable shortcuts, toolbar, English / Simplified Chinese UI, searchable settings (`Ctrl+F`), SHA-256-verified in-app updater, and app proxy settings.
 
@@ -163,7 +173,7 @@ cd relay; npm test                                       # relay & E2EE protocol
 | Path | Contents |
 | --- | --- |
 | `src/` | Front end (React + TypeScript); `utils/` holds UI-independent logic and unit tests |
-| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, SFTP / SCP, ADB / scrcpy, full scrollback, MCP, remote access & sharing |
+| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, databases, SFTP / SCP, ADB / scrcpy, full scrollback, MCP, remote access & sharing |
 | `relay/` | Self-hosted relay server, remote access PWA, and session share page (Node.js) |
 | `plugins/` | Hello starter plugin and SDK type definitions |
 | `bench/` | Throughput and memory benchmark scripts |

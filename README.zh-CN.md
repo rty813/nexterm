@@ -4,7 +4,7 @@
 
 <img src="src-tauri/icons/128x128.png" alt="" width="64" align="right" />
 
-**Nexterm** 是一款高性能 Windows 终端客户端，基于 Rust + Tauri v2 + React + [xterm.js](https://xtermjs.org) 构建，支持 **SSH、本地 Shell（PowerShell / CMD / WSL）、Telnet、Raw TCP、串口、Android（ADB）** 以及内嵌 **RDP / VNC** 远程桌面。
+**Nexterm** 是一款高性能 Windows 终端客户端，基于 Rust + Tauri v2 + React + [xterm.js](https://xtermjs.org) 构建，支持 **SSH、本地 Shell（PowerShell / CMD / WSL）、Telnet、Raw TCP、串口、Android（ADB）**、内嵌 **RDP / VNC** 远程桌面，以及 **MySQL、PostgreSQL、SQLite、SQL Server、ClickHouse、Redis、MongoDB** 数据库客户端。
 
 延续 WindTerm 的高效交互（会话树、嵌套分屏、快捷命令、一键迁移），面向日常开发、运维与 AI 协同场景打造。仅支持 Windows 10 / 11，当前版本 `0.2.0`（[下载发布版](https://github.com/rty813/nexterm/releases)）。
 
@@ -13,6 +13,7 @@
 ## 核心亮点
 
 - **全协议与远程桌面**：在一个窗口内并排使用 SSH、本地 ConPTY、串口、ADB 与内嵌 RDP / VNC。
+- **内置数据库客户端**：SQL 编辑器、可视化筛选与表格编辑、导入导出，覆盖主流关系型数据库与 Redis / MongoDB，同样可走跳板机与代理。
 - **一体化文件工作流**：SFTP 侧边栏（无 SFTP 自动降级 SCP），支持并发传输、免下载预览与**本地编辑保存自动回传**。
 - **AI Agent 深度协同**：实时感知 **Claude Code / Codex / Gemini CLI** 状态并推送桌面通知；内置人工审批的 **MCP 服务器**。
 - **零知识远程访问与会话分享**：手机 / 浏览器扫码即连，端到端加密；支持一次性链接分享单个终端并按需授权控制。
@@ -28,6 +29,15 @@
 - **内嵌 RDP / VNC**：支持 NLA、TOFU 证书确认、双向剪贴板（含文件/文件夹）、本机音频播放、随窗格自适应分辨率与 macOS 屏幕共享，可走 SSH 跳板机或代理。
 - **端口转发与终端传输**：本地（`-L`）/ 远程（`-R`）/ 动态（`-D`）转发；内置 VcXsrv 一键 X11 转发；支持 **ZMODEM / XMODEM / YMODEM**（含接收重名冲突处理）与会话日志。
 - **Shell 集成**：自动注入目录与命令追踪（OSC 133 / 633 / 7），支持 SSH（`bash` / `zsh` / `fish`）、WSL 与本地 PowerShell，也可右键一键安装到嵌套 Shell / 串口。
+
+### 数据库客户端
+
+- **多种引擎**：MySQL（及 MariaDB、TiDB、OceanBase、Doris、StarRocks）、PostgreSQL（及 Redshift、openGauss、Greenplum）、SQLite、SQL Server、ClickHouse、Redis、MongoDB；支持 TLS，可走 SSH 跳板机或代理，可设为只读会话。
+- **对象树与信息面板**：浏览库、模式、表、视图与集合，选中后显示行数、大小、索引等信息；查看表结构与建表语句。
+- **SQL 编辑器**：语法高亮与库表列补全，`Ctrl+Enter` 执行光标所在语句，执行脚本或 SQL 文件、随时取消；多结果分页签，事务跟随编辑器标签页；危险语句（DROP、TRUNCATE、无 WHERE 的修改）执行前确认。
+- **表格浏览与编辑**：分页、可视化筛选（括号分组、快速筛选）与排序，按数据类型着色；双击修改、新增与删除，保存时一个事务提交；导出 CSV / TSV / Excel / JSON / INSERT，导入 CSV。
+- **MongoDB 与 Redis**：MongoDB 文档表格（子文档可展开）、索引视图、mongosh 风格查询编辑器、修改后保存写入、导入 JSON / CSV；Redis 键浏览（按模式与类型扫描）、各类型值编辑与命令行。
+- **连接迁移**：从 **Navicat**（含 MongoDB 副本集）和 **dbx** 导入数据库连接。
 
 ### 远程文件浏览器（SFTP / SCP）
 
@@ -46,7 +56,7 @@
 
 - **实时状态与通知**：标签页自动显示 Claude Code / Codex / Gemini CLI 的**工作中 / 待审批 / 已完成 / 出错**状态；后台任务完成、请求权限或报错时闪屏并弹窗通知，点击直达窗格。
 - **一键 Hooks + 读屏兜底**：本机、SSH 与 WSL 一键安装状态 Hooks，未安装时自动回退读屏识别。
-- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格上浏览目录与上传/下载文件。每次接管或新建会话均需**弹窗确认**，托管期间自动锁键盘，随时可暂停或收回控制。
+- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格上浏览目录与上传/下载文件；在数据库窗格中浏览库表、查看表结构、执行查询（使用独立连接，只读会话照样拦截写入，危险语句需显式声明）。每次接管或新建会话均需**弹窗确认**，托管期间自动锁键盘，随时可暂停或收回控制。
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP 演示：Claude Code 通过 Nexterm 打开 WSL 查看磁盘占用" width="820" /></a>
@@ -83,7 +93,7 @@
 ### 同步、迁移与个性化
 
 - **云同步与版本恢复**：支持同步至 **S3 兼容存储、WebDAV、GitHub Gist、本地/网络文件夹**，提供冲突合并、历史版本回滚与加密导出/导入（PBKDF2 + AES-256-GCM）；本机专属配置自动隔离。
-- **一键迁移**：支持从 **WindTerm**（含可选密码、快捷命令与配色）、`~/.ssh/config`、**Xshell**、**MobaXterm**、**SecureCRT** 与 **FinalShell** 导入会话。
+- **一键迁移**：支持从 **WindTerm**（含可选密码、快捷命令与配色）、`~/.ssh/config`、**Xshell**、**MobaXterm**、**SecureCRT** 与 **FinalShell** 导入会话，从 **Navicat**、**dbx** 导入数据库连接。
 - **安全与运维工具**：凭据管理器（多会话共用密钥/密码）；本机凭据与敏感配置经 Windows DPAPI 加密；Linux SSH 会话内置「服务器资源」实时监控面板。
 - **个性化与维护**：20 套内置主题 + 自定义主题 + 终端背景图；可自定义快捷键、工具栏、中英文界面与设置搜索（`Ctrl+F`）；支持 GitHub Releases 应用内自动更新（校验 SHA-256）与应用代理设置。
 
@@ -163,7 +173,7 @@ cd relay; npm test                                       # 中继与加密协议
 | 路径 | 说明 |
 | --- | --- |
 | `src/` | 前端（React + TypeScript），`utils/` 存放与 UI 解耦的纯逻辑与单元测试 |
-| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、SFTP / SCP、ADB / scrcpy、完整历史、MCP、远程访问与分享等 |
+| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、数据库、SFTP / SCP、ADB / scrcpy、完整历史、MCP、远程访问与分享等 |
 | `relay/` | 远程访问自建中继、PWA 与会话分享页（Node.js） |
 | `plugins/` | Hello 示例插件与 SDK 类型定义 |
 | `bench/` | 吞吐与内存基准测试脚本 |
