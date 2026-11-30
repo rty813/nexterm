@@ -257,7 +257,10 @@ fn upsert(list: &mut Vec<Credential>, input: CredentialInput) -> Result<String, 
 }
 
 fn takes_login(session: &SessionConfig) -> bool {
-    matches!(session.protocol, ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc)
+    matches!(
+        session.protocol,
+        ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database
+    )
 }
 
 /// Whether connecting this session needs the credential store.

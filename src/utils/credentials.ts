@@ -2,7 +2,7 @@ import type { AuthType, CredentialSummary, ProtocolType, SessionConfig } from ".
 
 /** Protocols whose login can come from the credential manager (Rust `credentials::takes_login`); Telnet answers the login prompts with it. */
 export function takesCredential(protocol: ProtocolType): boolean {
-  return protocol === "ssh" || protocol === "telnet" || protocol === "rdp" || protocol === "vnc";
+  return protocol === "ssh" || protocol === "telnet" || protocol === "rdp" || protocol === "vnc" || protocol === "database";
 }
 
 /** The login credentials a session of this protocol can use, by name: only SSH takes private keys. */

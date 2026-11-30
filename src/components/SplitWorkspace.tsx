@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { Suspense, lazy, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Cpu, Download, GitBranch, Plus, SquareTerminal, Terminal } from "lucide-react";
 import type {
@@ -13,6 +13,9 @@ import type {
 import { TerminalPane } from "./TerminalPane";
 import { DesktopPane } from "./DesktopPane";
 import { LogcatPane } from "./LogcatPane";
+// The SQL editor (CodeMirror) loads with the first database tab.
+const DbPane = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPane })));
+const DbPaneBoundary = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPaneBoundary })));
 import { useGitBashFound } from "../hooks/useGitBash";
 import { isDesktopProtocol, isLogcatSession } from "../types/domain";
 import type { PaneExtras, ReconnectCredentials } from "./TerminalPane";
@@ -404,6 +407,19 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
                 onReconnectPane={(id) => onReconnectPane(id)}
                 onPrefs={(id, prefs) => extras.onLogcatPrefs?.(id, prefs)}
               />
+            ) : leaf.session.protocol === "database" ? (
+              <Suspense fallback={null}>
+                <DbPaneBoundary title={t("db.crashed")} retryLabel={t("pane.reconnect")} onRetry={() => onReconnectPane(leaf.paneId)}>
+                <DbPane
+                  leaf={leaf}
+                  visible={visible}
+                  isActive={visible && slot.group.id === activeGroupId}
+                  extras={extras}
+                  onActivate={onActivatePane}
+                  onReconnectPane={onReconnectPane}
+                />
+                </DbPaneBoundary>
+              </Suspense>
             ) : isDesktopProtocol(leaf.session.protocol) ? (
               <DesktopPane
                 leaf={leaf}

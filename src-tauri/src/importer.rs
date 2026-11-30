@@ -273,6 +273,7 @@ fn parse_windterm_sessions_with_login(
             skip_host_key_check: obj.get("ssh.verifyServerFingerprint").and_then(|v| v.as_bool()) == Some(false),
             desktop: None,
             adb: None,
+            db: None,
             extra: match get_str("session.dataType") {
                 Some(t) if t.eq_ignore_ascii_case("binary") => {
                     [("dataType".to_string(), Value::from("binary"))].into_iter().collect()
@@ -773,6 +774,28 @@ pub fn discover_import_sources() -> Vec<DiscoveryCandidate> {
         }
     }
 
+    // Database clients: Navicat (registry) and dbx (dbx.db).
+    let navicat = crate::importer_navicat::registry_count();
+    if navicat > 0 {
+        candidates.push(DiscoveryCandidate {
+            source_type: "navicat_registry".to_string(),
+            label: "Navicat 连接".to_string(),
+            path: r"HKCU\Software\PremiumSoft".to_string(),
+            item_count: navicat,
+        });
+    }
+    for file in crate::importer_dbx::db_files() {
+        let count = crate::importer_dbx::count(&file);
+        if count > 0 {
+            candidates.push(DiscoveryCandidate {
+                source_type: "dbx".to_string(),
+                label: "dbx 连接".to_string(),
+                path: file.to_string_lossy().to_string(),
+                item_count: count,
+            });
+        }
+    }
+
     // 3. Check sibling/parent WindTerm 2.7.0 installation if running inside workspace
     if let Ok(cwd) = std::env::current_dir() {
         for ancestor in cwd.ancestors().take(4) {
@@ -1053,6 +1076,21 @@ pub fn import_from_path(source_type: &str, path_str: &str, secret: Option<&str>)
                 passwords_skipped: r.passwords_skipped,
                 keys_missing: r.keys_missing,
                 updated: 0,
+                ..Default::default()
+            })
+        }
+        "navicat" | "navicat_registry" | "dbx" => {
+            let (r, name) = match source_type {
+                "navicat" => (crate::importer_navicat::import_ncx(path)?, "Navicat"),
+                "navicat_registry" => (crate::importer_navicat::import_registry(), "Navicat"),
+                _ => (crate::importer_dbx::import_path(path)?, "dbx"),
+            };
+            anyhow::ensure!(!r.sessions.is_empty() || r.skipped > 0, "{} 中没有可导入的连接", name);
+            Ok(ImportResult {
+                summary: format!("已从 {} 导入 {} 个数据库连接", name, r.sessions.len()),
+                sessions: r.sessions,
+                skipped: r.skipped,
+                passwords_skipped: r.passwords_skipped,
                 ..Default::default()
             })
         }

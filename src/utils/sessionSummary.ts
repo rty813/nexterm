@@ -1,5 +1,6 @@
 import type { SessionConfig } from "../types/domain";
 import { adbTargetSummary } from "./adbSession";
+import { dbTargetSummary } from "./dbSession";
 
 /** One-line target description shown in the sidebar, pane header and status bar. */
 export function sessionTargetSummary(s: SessionConfig): string {
@@ -16,6 +17,8 @@ export function sessionTargetSummary(s: SessionConfig): string {
       return `${s.host} @ ${s.serial?.baudRate ?? 115200}`;
     case "adb":
       return adbTargetSummary(s);
+    case "database":
+      return dbTargetSummary(s);
     default:
       return s.protocol.toUpperCase();
   }

@@ -1,5 +1,6 @@
 import type { SessionConfig } from "../types/domain";
 import { adbSessionFor } from "./adbSession";
+import { dbSessionFromUrl } from "./dbSession";
 
 function makeId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -12,6 +13,7 @@ function makeId(): string {
  * - `powershell` | `pwsh` | `cmd` | `wsl`
  * - `tcp://127.0.0.1:47331` | `tcp 127.0.0.1:47331` | `telnet://10.0.0.1` | `telnet 10.0.0.1 2323`
  * - `ssh -p 2222 user@host` | `ssh user@host:2222` | `user@host:port` | `192.168.1.10`
+ * - database URLs: `mysql://user@host/db`, `postgres://...`, `redis://...`, `mongodb+srv://...`
  */
 export function parseQuickConnectInput(raw: string): SessionConfig | null {
   const trimmed = raw.trim();
@@ -81,6 +83,10 @@ export function parseQuickConnectInput(raw: string): SessionConfig | null {
   }
 
   // adb, adb <serial>, adb 192.168.1.5[:5555] (also adb://...).
+  // mysql://, postgres://, redis://, mongodb://, sqlserver://, clickhouse://, sqlite:///file
+  const database = dbSessionFromUrl(trimmed, makeId());
+  if (database) return { ...database, group: "Quick Connect" };
+
   const adb = /^adb(?::\/\/|\s+|$)(.*)$/i.exec(trimmed);
   if (adb) {
     const target = adb[1].trim().replace(/\/+$/, "");

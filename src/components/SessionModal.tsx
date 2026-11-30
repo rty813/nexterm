@@ -6,6 +6,8 @@ import { SessionAdvanced, advancedToSession, initialAdvanced } from "./SessionAd
 import { ProtocolBadge } from "./ProtocolBadge";
 import { GroupInput } from "./GroupInput";
 import { AdbSessionFields } from "./AdbSessionFields";
+import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
+import { DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
@@ -14,6 +16,8 @@ import { resolveLogin } from "../utils/credentials";
 import {
   DEFAULT_DESKTOP,
   type AdbConfig,
+  type DbConfig,
+  type ProxyConfig,
   hasDataType,
   isDesktopProtocol,
   type AuthType,
@@ -30,7 +34,7 @@ const BAUD_RATES = [
   921600, 1000000, 1500000, 2000000, 3000000,
 ];
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "adb", "powershell", "cmd", "wsl", "gitbash", "serial", "telnet", "tcp", "custom"];
+const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "adb", "powershell", "cmd", "wsl", "gitbash", "serial", "telnet", "tcp", "custom"];
 const REMOTE: ProtocolType[] = ["ssh", "tcp", "telnet", "rdp", "vnc"];
 /** Default port per network protocol: switching protocol replaces a port left at another's default. */
 const DEFAULT_PORTS: Partial<Record<ProtocolType, number>> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900, adb: 5555 };
@@ -132,6 +136,10 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const isDesktop = isDesktopProtocol(protocol);
   const [adbCfg, setAdbCfg] = useState<AdbConfig>({ serial: "", connect: "usb", view: "shell", ...(initial?.adb ?? {}) });
   const setAdb = (patch: Partial<AdbConfig>) => setAdbCfg((c) => ({ ...c, ...patch }));
+  const [dbCfg, setDbCfg] = useState<DbConfig>({ ...DEFAULT_DB, ...(initial?.db ?? {}) });
+  const setDb = (patch: Partial<DbConfig>) => setDbCfg((c) => ({ ...c, ...patch }));
+  const isDb = protocol === "database";
+  const [dbProxy, setDbProxy] = useState<ProxyConfig>(initial?.protocol === "database" && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 });
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
 
   useEffect(() => {
@@ -199,13 +207,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ? adbCfg.connect === "wlan"
         ? `ADB ${host}`
         : `ADB ${adbCfg.serial || "auto"}`
+      : isDb
+      ? dbFallbackLabel({ host, port, username: login.username, db: dbCfg })
       : isDesktop
       ? `${protocol.toUpperCase()} ${host}${port && port !== DEFAULT_PORTS[protocol] ? `:${port}` : ""}`
       : protocol.toUpperCase();
 
   const buildResult = (): SessionConfig => {
     const jumpCfg: JumpHostConfig | null =
-      (protocol === "ssh" || isDesktop) && jumpEnabled && jumpHost.trim()
+      (protocol === "ssh" || isDesktop || (isDb && dbCfg.engine !== "sqlite")) && jumpEnabled && jumpHost.trim()
         ? {
             enabled: true,
             host: jumpHost.trim(),
@@ -225,7 +235,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       group: group.trim(),
       protocol,
       host: host.trim(),
-      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") ? 0 : protocol === "adb" ? Number(port) || 5555 : Number(port) || DEFAULT_PORTS[protocol] || 0,
+      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : Number(port) || DEFAULT_PORTS[protocol] || 0,
       username: login.username.trim(),
       authType: protocol === "ssh" ? login.authType : "none",
       // A credential replaces the session's own secrets.
@@ -247,6 +257,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ...advancedToSession(advanced, protocol),
       desktop: isDesktop ? { ...desktop, domain: protocol === "rdp" ? desktop.domain.trim() : "" } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
+      db: isDb ? dbCfg : null,
+      ...(isDb
+        ? {
+            host: dbCfg.engine === "sqlite" ? "" : host.trim(),
+            proxy: dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            tunnels: [],
+            x11: null,
+          }
+        : {}),
     };
   };
 
@@ -285,6 +304,10 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const pickProtocol = (p: ProtocolType) => {
     setProtocol(p);
+    if (p === "database") {
+      setPort(dbDefaultPort(dbCfg.engine, dbCfg.variant));
+      return;
+    }
     const fallback = DEFAULT_PORTS[p];
     if (fallback && (!port || Object.values(DEFAULT_PORTS).includes(port))) setPort(fallback);
   };
@@ -366,6 +389,50 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   />
                 </label>
               </div>
+            )}
+
+            {isDb && (
+              <DbSessionFields
+                cfg={dbCfg}
+                onCfg={setDb}
+                host={host}
+                port={port}
+                onHost={setHost}
+                onPort={setPort}
+                onUrl={(p) => {
+                  setHost(p.host);
+                  setPort(p.port);
+                  if (p.username) setUsername(p.username);
+                  if (p.password !== undefined) setPassword(p.password);
+                  setDbCfg(p.db);
+                }}
+                login={
+                  dbCfg.engine === "sqlite" ? null : (
+                    <>
+                      {picker(false)}
+                      <div className="form-grid-2">
+                        <label className="field">
+                          <span>{t("sessionModal.username")}</span>
+                          <input
+                            type="text"
+                            className="text-input"
+                            value={login.username}
+                            disabled={login.usernameLocked}
+                            placeholder={dbCfg.engine === "postgres" ? "postgres" : dbCfg.engine === "mysql" ? "root" : dbCfg.engine === "sqlserver" ? "sa" : ""}
+                            onChange={(e) => setUsername(e.target.value)}
+                          />
+                        </label>
+                        {!login.credentialId && (
+                          <label className="field">
+                            <span>{t("sessionModal.pwdLabel")}</span>
+                            <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                          </label>
+                        )}
+                      </div>
+                    </>
+                  )
+                }
+              />
             )}
 
             {protocol === "adb" && (
@@ -728,7 +795,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               <ChevronRight size={14} />
               <span>{t("sessionForm.more")}</span>
               {!moreOpen && (
-                <em>{t(protocol === "ssh" ? "sessionForm.moreHintSsh" : isDesktop ? "desktop.moreHint" : "sessionForm.moreHint")}</em>
+                <em>{t(protocol === "ssh" ? "sessionForm.moreHintSsh" : isDesktop ? "desktop.moreHint" : isDb ? "db.form.moreHint" : "sessionForm.moreHint")}</em>
               )}
             </button>
 
@@ -798,7 +865,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {(protocol === "ssh" || isDesktop) && (
+                {isDb && dbCfg.engine !== "sqlite" && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+
+                {(protocol === "ssh" || isDesktop || (isDb && dbCfg.engine !== "sqlite")) && (
                   <div className="JumpBox">
                     <label className="checkbox-row">
                       <input type="checkbox" checked={jumpEnabled} onChange={(e) => setJumpEnabled(e.target.checked)} />
@@ -862,7 +931,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {!isDesktop && (
+                {!isDesktop && !isDb && (
                 <>
                 <div className={protocol === "ssh" ? "form-grid-3" : "form-grid-2"}>
                   <label className="field">

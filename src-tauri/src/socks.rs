@@ -223,9 +223,100 @@ pub async fn accept<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S) -> Result<(Soc
     }
 }
 
+/// RFC 1929 username / password request: VER=1 ULEN UNAME PLEN PASSWD.
+pub fn parse_socks5_userpass(buf: &[u8]) -> Parsed<(Vec<u8>, Vec<u8>)> {
+    if buf.len() < 2 {
+        return Ok(None);
+    }
+    if buf[0] != 1 {
+        return Err(refuse(vec![1, 1], "bad SOCKS5 auth request"));
+    }
+    let ulen = buf[1] as usize;
+    if buf.len() < 3 + ulen {
+        return Ok(None);
+    }
+    let plen = buf[2 + ulen] as usize;
+    if buf.len() < 3 + ulen + plen {
+        return Ok(None);
+    }
+    let user = buf[2..2 + ulen].to_vec();
+    let pass = buf[3 + ulen..3 + ulen + plen].to_vec();
+    Ok(Some(((user, pass), 3 + ulen + plen)))
+}
+
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// SOCKS5 only, and only for a client that sends `user` / `pass` (a local proxy that other
+/// programs on this computer must not be able to use). Like [`accept`] otherwise.
+pub async fn accept_with_auth<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    user: &str,
+    pass: &str,
+) -> Result<(SocksRequest, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(64);
+    fill(s, &mut buf).await?;
+    if buf[0] != 5 {
+        bail!("only SOCKS5 is accepted");
+    }
+    let (methods, used) = parse_or_fill(s, &mut buf, parse_socks5_greeting).await?;
+    buf.drain(..used);
+    if !methods.contains(&2) {
+        s.write_all(&[5, 0xff]).await?;
+        bail!("client offered no username / password auth");
+    }
+    s.write_all(&[5, 2]).await?;
+    let ((u, p), used) = parse_or_fill(s, &mut buf, parse_socks5_userpass).await?;
+    buf.drain(..used);
+    let ok = same_secret(&u, user.as_bytes()) & same_secret(&p, pass.as_bytes());
+    s.write_all(&[1, if ok { 0 } else { 1 }]).await?;
+    if !ok {
+        bail!("wrong SOCKS5 credentials");
+    }
+    let (req, used) = parse_or_fill(s, &mut buf, parse_socks5_request).await?;
+    Ok((req, buf.split_off(used)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn userpass_auth_is_parsed_and_checked() {
+        let req = [1, 2, b'a', b'b', 3, b'x', b'y', b'z'];
+        let ((u, p), used) = parse_socks5_userpass(&req).unwrap().unwrap();
+        assert_eq!((u.as_slice(), p.as_slice(), used), (&b"ab"[..], &b"xyz"[..], 8));
+        assert_eq!(parse_socks5_userpass(&req[..6]).unwrap(), None);
+        assert!(parse_socks5_userpass(&[2, 0]).is_err());
+        assert!(same_secret(b"k", b"k") && !same_secret(b"k", b"j") && !same_secret(b"k", b"kk"));
+    }
+
+    #[tokio::test]
+    async fn accept_with_auth_refuses_wrong_credentials() {
+        use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+        for (pass, ok) in [("secret", true), ("nope", false)] {
+            let (mut client, mut server) = duplex(256);
+            let task = tokio::spawn(async move { accept_with_auth(&mut server, "u", "secret").await });
+            client.write_all(&[5, 1, 2]).await.unwrap();
+            let mut reply = [0u8; 2];
+            client.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [5, 2]);
+            let mut auth = vec![1, 1, b'u', pass.len() as u8];
+            auth.extend_from_slice(pass.as_bytes());
+            client.write_all(&auth).await.unwrap();
+            client.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply[1] == 0, ok);
+            if ok {
+                client.write_all(&[5, 1, 0, 3, 2, b'd', b'b', 0, 80]).await.unwrap();
+            }
+            let res = task.await.unwrap();
+            assert_eq!(res.is_ok(), ok);
+            if let Ok((req, _)) = res {
+                assert_eq!((req.host.as_str(), req.port), ("db", 80));
+            }
+        }
+    }
 
     #[test]
     fn test_parse_socks4_and_4a() {

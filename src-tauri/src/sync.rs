@@ -4,7 +4,7 @@
 //! A bundle is one JSON file holding the selected data files:
 //!
 //! ```text
-//! { "format": "nexterm-config", "version": 1, "hash", "exportedAt", "device",
+//! { "format": "nexterm-config", "version": 1 | 2, "hash", "exportedAt", "device",
 //!   "data": { "sessions": [...], "settings": {...}, ... } }
 //! ```
 //!
@@ -30,12 +30,14 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::models::{AppSettings, ImportedTheme, QuickCommand, SessionConfig};
+use crate::models::{AppSettings, ImportedTheme, QuickCommand};
 use crate::storage::Storage;
 use crate::local_secrets::{self, Kind};
 
 pub const FORMAT: &str = "nexterm-config";
-pub const VERSION: u64 = 1;
+/// The newest bundle version this build reads. Bundles are written as the oldest version
+/// that can hold them ([`bundle_version`]).
+pub const VERSION: u64 = 2;
 const PBKDF2_ITERATIONS: u32 = 210_000;
 
 /// Category -> data files (without `.json`) it covers.
@@ -293,7 +295,7 @@ pub fn seal(data: &Map<String, Value>, password: &str) -> Result<Vec<u8>, String
     require_export_password(data, password)?;
     let mut out = Map::new();
     out.insert("format".into(), FORMAT.into());
-    out.insert("version".into(), VERSION.into());
+    out.insert("version".into(), bundle_version(data).into());
     out.insert("hash".into(), data_hash(data).into());
     out.insert("exportedAt".into(), chrono::Utc::now().to_rfc3339().into());
     out.insert("device".into(), device_name().into());
@@ -322,6 +324,17 @@ pub fn seal(data: &Map<String, Value>, password: &str) -> Result<Vec<u8>, String
         out.insert("ciphertext".into(), B64.encode(buf).into());
     }
     serde_json::to_vec_pretty(&Value::Object(out)).map_err(|e| e.to_string())
+}
+
+/// Version 1 unless a session has a protocol that builds up to 0.1.16 do not know: those
+/// would reject the whole sessions list as damaged, so the bundle is marked version 2, which
+/// they refuse up front as made by a newer version.
+fn bundle_version(data: &Map<String, Value>) -> u64 {
+    let sessions = data.get("sessions").and_then(Value::as_array).into_iter().flatten();
+    let newer = sessions.into_iter().any(|s| {
+        s.get("protocol").and_then(Value::as_str).is_some_and(|p| !crate::storage::LEGACY_PROTOCOLS.contains(&p))
+    });
+    if newer { 2 } else { 1 }
 }
 
 fn require_export_password(data: &Map<String, Value>, password: &str) -> Result<(), String> {
@@ -477,7 +490,7 @@ pub fn merge_settings(local: &Value, incoming: &Value, mode: ImportMode) -> Valu
 fn validate(file: &str, value: &Value) -> Result<(), String> {
     let bad = |e: serde_json::Error| format!("{}: {}", file, e);
     match file {
-        "sessions" => serde_json::from_value::<Vec<SessionConfig>>(value.clone()).map(|_| ()).map_err(bad),
+        "sessions" => crate::storage::check_sessions(value).map_err(|e| format!("{}: {}", file, e)),
         "credentials" => serde_json::from_value::<Vec<crate::credentials::Credential>>(value.clone()).map(|_| ()).map_err(bad),
         "quick_commands" => serde_json::from_value::<Vec<QuickCommand>>(value.clone()).map(|_| ()).map_err(bad),
         "custom_themes" => serde_json::from_value::<Vec<ImportedTheme>>(value.clone()).map(|_| ()).map_err(bad),
@@ -1592,6 +1605,30 @@ mod tests {
         assert_eq!(Envelope::parse(newer.to_string().as_bytes()).unwrap_err(), code::NEWER_VERSION);
     }
 
+    #[test]
+    fn bundles_with_new_protocols_are_marked_version_2() {
+        let version = |sessions: Value| {
+            let data = Map::from_iter([("sessions".into(), sessions)]);
+            let bytes = seal(&data, "pw").unwrap();
+            let raw: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(Envelope::parse(&bytes).is_ok());
+            raw["version"].as_u64().unwrap()
+        };
+        assert_eq!(version(json!([session("a")])), 1);
+        assert_eq!(version(json!([{ "id": "r", "protocol": "rdp" }, { "id": "d", "protocol": "adb" }])), 1);
+        assert_eq!(version(json!([session("a"), { "id": "n", "protocol": "database" }])), 2);
+        let data = Map::from_iter([("quick_commands".into(), json!([{ "id": "1" }]))]);
+        let raw: Value = serde_json::from_slice(&seal(&data, "").unwrap()).unwrap();
+        assert_eq!(raw["version"], 1);
+    }
+
+    #[test]
+    fn sessions_from_a_newer_version_are_accepted() {
+        let newer = json!({ "id": "n", "protocol": "quantum", "label": "later" });
+        assert!(validate("sessions", &json!([session("a"), newer])).is_ok());
+        assert!(validate("sessions", &json!([{ "id": "n" }])).is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     fn session_exports_require_password_and_restore_to_local_ciphertext() {
@@ -1800,7 +1837,7 @@ mod tests {
     }
 
     fn session(id: &str) -> Value {
-        let mut s = serde_json::to_value(SessionConfig { id: id.into(), label: id.into(), ..Default::default() }).unwrap();
+        let mut s = serde_json::to_value(crate::models::SessionConfig { id: id.into(), label: id.into(), ..Default::default() }).unwrap();
         s["label"] = json!(id);
         s
     }

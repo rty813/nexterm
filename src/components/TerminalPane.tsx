@@ -25,10 +25,8 @@ import {
   X,
   MonitorSmartphone,
   Share2,
-  Bot,
   Pause,
   Play,
-  Square,
   LogOut,
   Smartphone,
   ScrollText,
@@ -40,6 +38,7 @@ import { backgroundOf } from "../utils/themeCustom";
 import { backend, isTauriRuntime, type RemoteAuth, type RemoteLoginPayload } from "../services/backend";
 import { terminalBus } from "../services/terminalBus";
 import { registerMcpScreen } from "../services/mcpScreen";
+import { AiControlBanner } from "./AiControlBanner";
 import { DataInterpreter } from "./DataInterpreter";
 import { ByteMark } from "../utils/byteMark";
 import { byteUnderCursor, selectedBytes, type ByteSelection, type ScreenLine } from "../utils/dataInterpreter";
@@ -1768,26 +1767,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           </button>
         </div>
       )}
-      {aiControl && (
-        <div className={`pane-ai-banner ${aiControl.mode === "paused" ? "ai-paused" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
-          <Bot size={13} />
-          <span className="pane-ai-state">{aiControl.mode === "active" ? t("ai.active") : t("ai.paused")}</span>
-          {aiControl.activity && <code className="pane-ai-activity" title={aiControl.activity}>{aiControl.activity}</code>}
-          <span className="pane-ai-spacer" />
-          {aiControl.mode === "active" ? (
-            <button type="button" title={t("ai.pauseTip")} onClick={() => extras.onAiControl(leaf, "paused")}>
-              <Pause size={12} /> {t("ai.pause")}
-            </button>
-          ) : (
-            <button type="button" title={t("ai.resumeTip")} onClick={() => extras.onAiControl(leaf, "active")}>
-              <Play size={12} /> {t("ai.resume")}
-            </button>
-          )}
-          <button type="button" className="pane-ai-stop" title={t("ai.stopTip")} onClick={() => extras.onAiControl(leaf, null)}>
-            <Square size={11} /> {t("ai.stop")}
-          </button>
-        </div>
-      )}
+      {aiControl && <AiControlBanner control={aiControl} onControl={(mode) => extras.onAiControl(leaf, mode)} />}
       {syncBadge && (
         // WindTerm-style bar on top of a pane whose typing is broadcast.
         <div className={`pane-sync-bar ${syncPausedHere ? "sync-bar-paused" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
@@ -1894,7 +1874,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       {showSplitChrome && (
         <div className="pane-mini-header">
           <div className="pane-mini-title">
-            <ProtocolBadge protocol={leaf.session.protocol} size={12} />
+            <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />
             <span className="pane-mini-label">{leaf.session.label}</span>
             <span className="pane-mini-target">{targetSummary}</span>
           </div>

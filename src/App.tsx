@@ -31,7 +31,8 @@ import {
 } from "./utils/layout";
 import { canReuseSsh, duplicateReusesSsh } from "./utils/duplicate";
 import { dropZoneAt, type DropHint } from "./utils/dropZones";
-import { isLogcatSession, type LogcatPrefs } from "./types/domain";
+import { isLogcatSession, isTerminalSession, type LogcatPrefs } from "./types/domain";
+import { dbPaneDirty } from "./services/dbPanes";
 import { adbDeviceLabel, adbSerialOf, adbSessionFor, logcatSessionOf } from "./utils/adbSession";
 import { AdbScreenPanel } from "./components/AdbScreenPanel";
 import { AdbDevicePanel } from "./components/AdbDevicePanel";
@@ -647,6 +648,7 @@ export const App: React.FC = () => {
         rdp: "RDP",
         vnc: "VNC",
         adb: "ADB",
+        database: "Database",
       };
       openSessionInNewTab(
         {
@@ -769,10 +771,19 @@ export const App: React.FC = () => {
   /** Close tabs, asking first when live connections would end (WindTerm terminal.askBeforeCloseTab). */
   const closePanesAsk = useCallback(
     async (paneIds: string[]) => {
-      const live = paneIds
-        .map((id) => findLeaf(wsRef.current.root, id))
-        .filter((l): l is TerminalLeafNode => Boolean(l && !l.locked && (l.status === "connected" || l.status === "connecting")));
-      if (live.length && settingsRef.current.askBeforeCloseTab !== false) {
+      const leaves = paneIds.map((id) => findLeaf(wsRef.current.root, id));
+      const live = leaves.filter((l): l is TerminalLeafNode => Boolean(l && !l.locked && (l.status === "connected" || l.status === "connecting")));
+      // Unsaved grid edits or an open transaction in a database pane: always ask.
+      const unsaved = leaves.filter((l): l is TerminalLeafNode => Boolean(l && !l.locked && dbPaneDirty(l.paneId)));
+      if (unsaved.length) {
+        const a = await ask({
+          title: t("confirm.closeTabTitle"),
+          message: t("db.confirm.closePane", { name: tabTitle(unsaved[0]), count: unsaved.length }),
+          okLabel: t("confirm.close"),
+          danger: true,
+        });
+        if (!a.ok) return;
+      } else if (live.length && settingsRef.current.askBeforeCloseTab !== false) {
         const a = await ask({
           title: t("confirm.closeTabTitle"),
           message:
@@ -855,7 +866,7 @@ export const App: React.FC = () => {
       pausedAll: syncPausedRef.current,
       pausedPanes: syncPausedPanesRef.current,
       channels: syncChannelsRef.current,
-      allPanes: scope === "off" ? [] : allLeaves(root).map((l) => l.paneId),
+      allPanes: scope === "off" ? [] : allLeaves(root).filter((l) => isTerminalSession(l.session)).map((l) => l.paneId),
       visiblePanes: scope === "visible" ? allGroups(root).map((g) => activeLeafOf(g)!.paneId) : [],
       sourcePaneId,
     });
@@ -1926,10 +1937,11 @@ export const App: React.FC = () => {
       }
       return out;
     }
-    const leaves =
+    const leaves = (
       syncScope === "all"
         ? allLeaves(ws.root)
-        : allGroups(ws.root).map((g) => activeLeafOf(g)!);
+        : allGroups(ws.root).map((g) => activeLeafOf(g)!)
+    ).filter((l) => isTerminalSession(l.session));
     if (leaves.length > 1) leaves.forEach((l) => (out[l.paneId] = t("pane.syncing")));
     return out;
   }, [syncScope, syncChannels, ws.root, t]);
@@ -2224,7 +2236,8 @@ export const App: React.FC = () => {
   // Remote access lists every window's tabs; each window reports its own.
   const remoteTabsJson = JSON.stringify(
     allGroups(ws.root).flatMap((g) =>
-      g.tabs.map((l) => ({
+      // Database panes have no screen to mirror on the phone.
+      g.tabs.filter((l) => l.session.protocol !== "database").map((l) => ({
         id: l.paneId,
         title: tabTitle(l),
         status: l.status,
@@ -2663,7 +2676,7 @@ export const App: React.FC = () => {
         ...recent.map(
           (s): MenuItem => ({
             label: s.label,
-            icon: <ProtocolBadge protocol={s.protocol} size={13} />,
+            icon: <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />,
             onClick: () => openSessionInNewTab(s, groupId),
           })
         ),
@@ -2680,7 +2693,7 @@ export const App: React.FC = () => {
             ? { label: `${n.name} (${n.sessionCount})`, icon: <Folder size={13} />, children: toItems(n.children) }
             : {
                 label: n.session.label,
-                icon: <ProtocolBadge protocol={n.session.protocol} size={13} />,
+                icon: <ProtocolBadge protocol={n.session.protocol} db={n.session.db} size={13} />,
                 onClick: () => openSessionInNewTab(n.session, groupId),
               }
         );
@@ -3186,7 +3199,7 @@ export const App: React.FC = () => {
         {senderOpen && (
           <SenderPanel
             items={senders}
-            targets={allLeaves(ws.root).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
+            targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
             activePaneId={activeLeaf?.paneId ?? null}
             preferredPaneId={senderPaneId}
             onChange={(next) => {
@@ -3518,14 +3531,15 @@ export const App: React.FC = () => {
           const req = myAiRequests[0];
           const leaf = findLeaf(ws.root, req.instanceId);
           const name = leaf ? tabTitle(leaf) : req.title;
+          const isDb = leaf?.session.protocol === "database";
           return (
             <AiRequestDialog
               key={req.requestId}
               requestKey={req.requestId}
-              title={req.resume ? t("ai.requestResumeTitle", { client: req.client }) : t("ai.requestTitle", { client: req.client })}
-              message={t("ai.requestMessage", { client: req.client, name })}
+              title={isDb ? t("ai.requestDbTitle", { client: req.client }) : req.resume ? t("ai.requestResumeTitle", { client: req.client }) : t("ai.requestTitle", { client: req.client })}
+              message={isDb ? t("ai.requestDbMessage", { client: req.client, name }) : t("ai.requestMessage", { client: req.client, name })}
               reason={req.reason}
-              note={t("ai.requestNote")}
+              note={isDb ? t("ai.requestDbNote") : t("ai.requestNote")}
               allowLabel={t("ai.requestAllow")}
               more={myAiRequests.length - 1 + aiOpenRequests.length}
               onAnswer={(accept) => answerAiRequest(req, accept)}
@@ -3543,7 +3557,13 @@ export const App: React.FC = () => {
               : t("ai.openTargetMessage", { client: aiOpenRequests[0].client, target: aiOpenRequests[0].label })
           }
           reason={aiOpenRequests[0].reason}
-          note={t("ai.openNote")}
+          note={
+            (aiOpenRequests[0].sessionId
+              ? sessions.find((s) => s.id === aiOpenRequests[0].sessionId)?.protocol === "database"
+              : parseQuickConnectInput(aiOpenRequests[0].label)?.protocol === "database")
+              ? t("ai.openDbNote")
+              : t("ai.openNote")
+          }
           allowLabel={t("ai.openAllow")}
           more={aiOpenRequests.length - 1}
           onAnswer={(accept) => answerAiOpen(aiOpenRequests[0], accept)}
