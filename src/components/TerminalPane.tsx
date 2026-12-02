@@ -16,6 +16,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
+  FolderOpen,
   KeyRound,
   LoaderCircle,
   RotateCw,
@@ -251,6 +252,10 @@ export interface ReconnectCredentials {
   password?: string;
   /** A saved login credential picked in the login form instead of a password. */
   credentialId?: string;
+  /** The login form's mode; only sent when it changed (a typed password, or a private key). */
+  authType?: "password" | "privatekey";
+  privateKeyPath?: string;
+  passphrase?: string;
   remember?: boolean;
 }
 
@@ -354,6 +359,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   const asksPassword = usesPassword && !(needsUsername && leaf.session.credentialId);
   const needsInitialPassword =
     needsUsername || (usesPassword && !hasSavedLogin(leaf.session) && !leaf.session.credentialHandoff);
+  /** The password box: asked for, or the form switched a key session back to a password. */
+  const showPasswordField = asksPassword || (isSsh && !usesPassword);
 
   const [awaitingPassword, setAwaitingPassword] =
     useState<boolean>(needsInitialPassword);
@@ -361,6 +368,16 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   const [waitingPlugin, setWaitingPlugin] = useState<string | null>(null);
   const [passwordInput, setPasswordInput] = useState<string>("");
   const [usernameInput, setUsernameInput] = useState<string>(leaf.session.username);
+  /** The login form's mode: a password, or a private key file (a quick connect starts on a password). */
+  const [authMode, setAuthMode] = useState<"password" | "privatekey">(
+    leaf.session.authType === "privatekey" ? "privatekey" : "password"
+  );
+  const [keyPathInput, setKeyPathInput] = useState<string>(leaf.session.privateKeyPath ?? "");
+  const [keyPassphraseInput, setKeyPassphraseInput] = useState<string>(leaf.session.passphrase ?? "");
+  const pickKeyFile = async () => {
+    const picked = await backend.pickFile(t("sessionModal.selectKeyTitle"));
+    if (picked) setKeyPathInput(picked);
+  };
   const highlighterRef = useRef<OutputHighlighter | null>(null);
   const rulerMarksRef = useRef<ReturnType<typeof installRulerMarks> | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
@@ -1243,9 +1260,17 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     }
     if (needsUsername && !usernameInput.trim()) return;
     setAwaitingPassword(false);
-    onReconnectPane(leaf.paneId, {
+    onReconnectPane(leaf.paneId, authMode === "privatekey" ? {
       username: usernameInput.trim() || undefined,
-      password: asksPassword ? passwordInput : undefined,
+      authType: "privatekey",
+      privateKeyPath: keyPathInput,
+      passphrase: keyPassphraseInput,
+      remember: rememberPwd,
+    } : {
+      username: usernameInput.trim() || undefined,
+      // Switching a key session to a password: the mode must change with it.
+      authType: usesPassword ? undefined : "password",
+      password: showPasswordField ? passwordInput : undefined,
       remember: rememberPwd,
     });
   };
@@ -1982,7 +2007,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 {t("pane.sshAuthTitle")} — {targetSummary}
               </span>
             </div>
-            {asksPassword && loginCredentials.length > 0 && (
+            {loginCredentials.length > 0 && (
               <select
                 className="text-input"
                 aria-label={t("credentials.login")}
@@ -1997,6 +2022,28 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 ))}
               </select>
             )}
+            {isSsh && !pickedLogin && (
+              <div className="seg-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === "password"}
+                  className={authMode === "password" ? "active" : ""}
+                  onClick={() => setAuthMode("password")}
+                >
+                  {t("pane.authPassword")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === "privatekey"}
+                  className={authMode === "privatekey" ? "active" : ""}
+                  onClick={() => setAuthMode("privatekey")}
+                >
+                  {t("pane.authKey")}
+                </button>
+              </div>
+            )}
             {needsUsername && !pickedLogin?.username && (
               <input
                 type="text"
@@ -2008,7 +2055,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 required
               />
             )}
-            {asksPassword && !pickedLogin && (
+            {authMode === "password" && showPasswordField && !pickedLogin && (
               <input
                 type="password"
                 autoFocus={!needsUsername}
@@ -2018,6 +2065,39 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 onChange={(e) => setPasswordInput(e.target.value)}
               />
             )}
+            {authMode === "privatekey" && !pickedLogin && (
+              <>
+                <label className="field">
+                  <span>{t("sessionModal.keyFile")}</span>
+                  <div className="input-with-btn">
+                    <input
+                      type="text"
+                      className="text-input"
+                      placeholder="~/.ssh/id_ed25519"
+                      value={keyPathInput}
+                      onChange={(e) => setKeyPathInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => void pickKeyFile()}
+                      title={t("sessionModal.selectKeyTitle")}
+                    >
+                      <FolderOpen size={14} />
+                    </button>
+                  </div>
+                </label>
+                <label className="field">
+                  <span>{t("sessionModal.passphrase")}</span>
+                  <input
+                    type="password"
+                    className="text-input"
+                    value={keyPassphraseInput}
+                    onChange={(e) => setKeyPassphraseInput(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
             <div className="pane-auth-footer">
               <label className="checkbox-row">
                 <input
@@ -2025,7 +2105,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                   checked={rememberPwd}
                   onChange={(e) => setRememberPwd(e.target.checked)}
                 />
-                <span>{asksPassword ? t("pane.rememberPwd") : t("pane.rememberUser")}</span>
+                <span>{authMode === "privatekey" && !pickedLogin ? t("pane.rememberKey") : asksPassword ? t("pane.rememberPwd") : t("pane.rememberUser")}</span>
               </label>
               <button type="submit" className="btn-primary btn-sm">
                 {t("pane.connectNow")}
@@ -2045,14 +2125,13 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
               {leaf.statusMessage ? `: ${leaf.statusMessage}` : ""}
             </span>
             <div className="banner-actions">
-              {leaf.session.protocol === "ssh" &&
-                leaf.session.authType === "password" && (
+              {leaf.session.protocol === "ssh" && (
                   <button
                     type="button"
                     className="btn-ghost btn-xs"
                     onClick={() => setAwaitingPassword(true)}
                   >
-                    {t("pane.changePwd")}
+                    {t("pane.changeLogin")}
                   </button>
                 )}
               <button

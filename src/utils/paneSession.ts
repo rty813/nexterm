@@ -10,16 +10,42 @@ export function hasSavedLogin(session: Pick<SessionConfig, "password" | "credent
   return Boolean(session.credentialId) || hasSavedPassword(session);
 }
 
+/** What a login form asks the connection to change: a password, a picked credential, or a private key. */
+export interface LoginFill {
+  username?: string;
+  password?: string;
+  /** A saved login credential picked in the login form instead of a password. */
+  credentialId?: string;
+  /** The form's mode; only a key login sends it ("privatekey" keeps the typed password out). */
+  authType?: "password" | "privatekey";
+  privateKeyPath?: string;
+  passphrase?: string;
+  remember?: boolean;
+}
+
 /**
  * What a login form changes in the session: a typed password replaces its credential, a picked
- * credential replaces the password (`username`: the credential's own user name, when it has one).
+ * credential replaces the password (`username`: the credential's own user name, when it has one),
+ * a private key replaces both. The form's mode also resets the secret of the other mode, so
+ * switching from a key to a password (and back) never leaves a stale one behind.
  */
-export function loginPatch(creds?: { username?: string; password?: string; credentialId?: string }): Partial<Pick<SessionConfig, "username" | "password" | "credentialId">> {
+export function loginPatch(creds?: LoginFill): Partial<Pick<SessionConfig, "username" | "password" | "credentialId" | "authType" | "privateKeyPath" | "passphrase">> {
   if (creds?.credentialId) {
     return { ...(creds.username ? { username: creds.username } : {}), credentialId: creds.credentialId, password: undefined };
   }
+  if (creds?.authType === "privatekey") {
+    return {
+      ...(creds.username ? { username: creds.username } : {}),
+      authType: "privatekey",
+      privateKeyPath: creds.privateKeyPath?.trim() || undefined,
+      passphrase: creds.passphrase || undefined,
+      password: undefined,
+      credentialId: undefined,
+    };
+  }
   return {
     ...(creds?.username !== undefined ? { username: creds.username } : {}),
+    ...(creds?.authType === "password" ? { authType: "password" as const, privateKeyPath: undefined, passphrase: undefined } : {}),
     ...(creds?.password !== undefined ? { password: creds.password, credentialId: undefined } : {}),
   };
 }
@@ -78,7 +104,7 @@ export function savePaneProfile(sessions: SessionConfig[], live: SessionConfig, 
  * gets one, otherwise the password would be gone after a restart. Plugin handoff sessions
  * belong to the plugin and are never turned into profiles.
  */
-export function rememberPaneLogin(sessions: SessionConfig[], live: SessionConfig, credentials: Partial<Pick<SessionConfig, "username" | "password" | "credentialId">>): SessionConfig[] {
+export function rememberPaneLogin(sessions: SessionConfig[], live: SessionConfig, credentials: Partial<Pick<SessionConfig, "username" | "password" | "credentialId" | "authType" | "privateKeyPath" | "passphrase">>): SessionConfig[] {
   if (sessions.some((session) => session.id === live.id)) {
     return sessions.map((session) => session.id === live.id ? { ...session, ...credentials } : session);
   }
@@ -87,16 +113,23 @@ export function rememberPaneLogin(sessions: SessionConfig[], live: SessionConfig
 }
 
 /**
- * The saved password profile a quick-connect address refers to. Each parse makes a new id,
- * so without this a remembered login is never found again. An address with no user only
- * matches when exactly one profile fits, so it can't log in as the wrong account.
+ * The saved profile a quick-connect address refers to. Each parse makes a new id, so without
+ * this a remembered login is never found again. A profile that can log in without asking (a
+ * saved password, a credential, or a private key file) is used as it is; a plain password
+ * address only matches those. An address with no user only matches when exactly one profile
+ * fits, so it can't log in as the wrong account.
  */
 export function findSavedLogin(sessions: SessionConfig[], parsed: SessionConfig): SessionConfig | undefined {
   if (parsed.protocol !== "ssh" || parsed.authType !== "password") return undefined;
   const host = parsed.host.toLowerCase();
   const matches = sessions.filter((session) =>
-    session.protocol === "ssh" && session.authType === "password" && hasSavedLogin(session)
+    session.protocol === "ssh" && logsInWithoutAsking(session)
     && session.host.toLowerCase() === host && session.port === parsed.port
     && (!parsed.username || session.username === parsed.username));
   return parsed.username || matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Nothing to ask before connecting: a saved password, a credential, or a private key file. */
+function logsInWithoutAsking(session: SessionConfig): boolean {
+  return hasSavedLogin(session) || (session.authType === "privatekey" && Boolean(session.privateKeyPath?.trim()));
 }

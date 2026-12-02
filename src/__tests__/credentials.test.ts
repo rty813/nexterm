@@ -64,6 +64,27 @@ describe("sessions with a credential", () => {
     expect(loginPatch({ credentialId: "anon" })).toEqual({ credentialId: "anon", password: undefined });
   });
 
+  it("switches the quick-connect login form to a private key", () => {
+    const patch = loginPatch({ username: "git", authType: "privatekey", privateKeyPath: " ~/.ssh/id_ed25519 ", passphrase: "pp" });
+    expect(patch).toEqual({
+      username: "git", authType: "privatekey", privateKeyPath: "~/.ssh/id_ed25519", passphrase: "pp", password: undefined, credentialId: undefined,
+    });
+    // A quick-connect tab gets a profile that later quick connects find again (no prompt).
+    const quick: SessionConfig = { ...ssh, username: "", password: undefined, authType: "password" };
+    const [profile] = rememberPaneLogin([], quick, patch);
+    expect(profile).toMatchObject({ authType: "privatekey", privateKeyPath: "~/.ssh/id_ed25519", passphrase: "pp" });
+    expect(findSavedLogin([profile], { ...quick, id: "other" })).toBe(profile);
+    expect(hasSavedLogin(profile)).toBe(false);
+  });
+
+  it("switches back from a key to a password", () => {
+    expect(loginPatch({ authType: "password", password: "x" })).toEqual({
+      authType: "password", privateKeyPath: undefined, passphrase: undefined, password: "x", credentialId: undefined,
+    });
+    // No mode given (older callers): the current auth type stays.
+    expect(loginPatch({ password: "x" })).toEqual({ password: "x", credentialId: undefined });
+  });
+
   it("keep the reference (not a secret) in workspace snapshots", () => {
     expect(withoutSessionSecrets(withCred).credentialId).toBe("pw");
   });
