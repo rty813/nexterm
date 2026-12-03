@@ -103,3 +103,5 @@ jobs:
         with:
           files: artifacts/**/*
           generate_release_notes: true
+          # v0.3.0-1 and the like: a pre-release (the in-app update ignores those).
+          prerelease: ${{ contains(github.ref_name, '-') }}
