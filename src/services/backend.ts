@@ -1247,14 +1247,11 @@ export const backend = {
     await invoke("mcp_set_control", { instanceId, mode, title });
   },
 
-  /** The command that adds Nexterm to Claude Code / Codex / Gemini CLI as an MCP server. */
+  /** The command that adds Nexterm as an MCP server for the selected CLI. */
   async mcpClientCommand(client: McpClient): Promise<string> {
     if (!isTauriRuntime()) {
-      return client === "codex"
-        ? "codex mcp add nexterm nexterm.exe mcp"
-        : client === "gemini"
-          ? "gemini mcp add --scope user nexterm nexterm.exe mcp"
-          : "claude mcp add --scope user nexterm nexterm.exe mcp";
+      const scope = client === "claude" ? " --scope user" : "";
+      return `${client} mcp add${scope} nexterm nexterm.exe mcp`;
     }
     return invoke<string>("mcp_client_command", { client });
   },
@@ -1336,10 +1333,10 @@ export const backend = {
   async agentHooksReadLocal(): Promise<{
     claudeDir: boolean;
     codexDir: boolean;
-    geminiDir: boolean;
+    agyDir: boolean;
     claudeSettings: string | null;
     codexHooks: string | null;
-    geminiSettings: string | null;
+    agyHooks: string | null;
     scriptInstalled: boolean;
     script: string | null;
   }> {
@@ -1351,7 +1348,7 @@ export const backend = {
     script: string | null;
     claudeSettings: string | null;
     codexHooks: string | null;
-    geminiSettings: string | null;
+    agyHooks: string | null;
   }): Promise<void> {
     if (!isTauriRuntime()) throw new Error("desktop only");
     await invoke("agent_hooks_write_local", { files });

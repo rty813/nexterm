@@ -175,7 +175,7 @@ export interface PaneExtras {
   aiControls: Record<string, AiControl>;
   /** Hand the pane to the agent ("active"), pause ("paused"), or take it back (null). */
   onAiControl: (leaf: TerminalLeafNode, mode: AiControlMode | null) => void;
-  /** Copy the command that adds Nexterm to Claude Code as an MCP server. */
+  /** Copy the command that adds Nexterm as an MCP server for an agent. */
   onCopyMcpCommand: (client: McpClient) => void;
   onAgentState: (paneId: string, status: AgentStatus | null) => void;
   /** Host the shell reported (OSC 7, title, prompt), shown after the tab name. */
@@ -680,6 +680,16 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     // The command running now, for the tab (see utils/runningCommand.ts).
     const tracker = new CommandTracker((cmd) => extrasRef.current.onRunningCommand(leaf.paneId, cmd));
     trackerRef.current = tracker;
+    // Shell integration reports when agy returns. Ignore its old screen until the next command.
+    let hookSeen = false;
+    let agentScanPaused = false;
+    const trackAgentShell = (data: string) => {
+      if (/^C(?:;|$)/.test(data)) agentScanPaused = false;
+      if (!/^D(?:;|$)/.test(data) || extrasRef.current.agentStates[leaf.paneId]?.app !== "agy") return;
+      hookSeen = false;
+      agentScanPaused = true;
+      extrasRef.current.onAgentState(leaf.paneId, null);
+    };
     let enterMarker: IMarker | undefined;
     let enterTimer = 0;
     /** The whole (wrapped) input line Enter was pressed on, once the shell redrew it. */
@@ -701,12 +711,14 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const osc633Disp = term.parser.registerOscHandler(633, (data) => {
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data, 633);
+      trackAgentShell(data);
       return false;
     });
     const osc133Disp = term.parser.registerOscHandler(133, (data) => {
       // C comes in the same chunk as the newline: take the command line before it starts.
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data);
+      trackAgentShell(data);
       const w = watchRef.current;
       if (!w) return false;
       if (data.startsWith("C") && w.phase === "waiting") watchRef.current = { ...w, phase: "running", startedAt: Date.now() };
@@ -720,11 +732,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     };
 
     // Agent hooks report their state as OSC 7501 (Herdr's format).
-    let hookSeen = false;
     const oscDisp = term.parser.registerOscHandler(7501, (data) => {
       const p = parseOsc7501(data);
       if (!p) return true;
-      hookSeen = true;
+      hookSeen = p.state !== "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
         p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, source: "hook", since: Date.now() }
@@ -748,6 +759,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const scanScreen = (quietConfirmed = false) => {
       window.clearTimeout(doneTimer);
       doneTimer = 0;
+      if (agentScanPaused) return;
       const buf = term.buffer.active;
       const lines: string[] = [];
       for (let y = Math.max(0, term.rows - 24); y < term.rows; y++) {
@@ -757,6 +769,19 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       if (prev?.app === "codex" && codexDetachedFromTerminal(lines, textBeforeCursor(term), buf.type === "normal")) {
         hookSeen = false;
         extrasRef.current.onAgentState(leaf.paneId, null);
+        return;
+      }
+      // agy has no permission-request hook. The screen can briefly supersede its working
+      // state while a confirmation is open, then return to the most recent hook state.
+      if (prev?.app === "agy" && prev.source === "hook" && settingsRef.current.agentScreenDetect !== false
+        && (prev.state === "working" || prev.state === "blocked")) {
+        const guessed = detectFromScreen(lines, prev);
+        const blocked = guessed?.state === "blocked";
+        if (blocked !== (prev.state === "blocked")) {
+          extrasRef.current.onAgentState(leaf.paneId, {
+            ...prev, state: blocked ? "blocked" : "working", kind: blocked ? "permission" : undefined, since: Date.now(),
+          });
+        }
         return;
       }
       if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") return;
@@ -1559,7 +1584,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             { type: "separator" as const },
             { label: t("ai.copyMcpCommand"), onClick: () => extras.onCopyMcpCommand("claude") },
             { label: t("ai.copyCodexCommand"), onClick: () => extras.onCopyMcpCommand("codex") },
-            { label: t("ai.copyGeminiCommand"), onClick: () => extras.onCopyMcpCommand("gemini") },
+            { label: t("ai.copyAgyCommand"), onClick: () => extras.onCopyMcpCommand("agy") },
           ].filter(Boolean) as MenuItem[],
         },
         (leaf.session.protocol === "ssh" || leaf.session.protocol === "wsl") && {
@@ -1568,7 +1593,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           children: [
             { label: hookLine("Claude Code", hooks?.claude), disabled: true, checked: hooks?.claude === "installed" },
             { label: hookLine("Codex", hooks?.codex), disabled: true, checked: hooks?.codex === "installed" },
-            { label: hookLine("Gemini CLI", hooks?.gemini), disabled: true, checked: hooks?.gemini === "installed" },
+            { label: hookLine("Antigravity CLI", hooks?.agy), disabled: true, checked: hooks?.agy === "installed" },
             ...(hooks?.outdated ? [{ label: t("agent.outdatedHint"), disabled: true }] : []),
             { type: "separator" as const },
             { label: hooksOn ? t("agent.reinstallRemote") : t("agent.installRemote"), onClick: () => extras.onAgentHooks(leaf, true) },
@@ -1579,7 +1604,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
                 void extras.agentHookStatus(leaf, true).then((st) =>
                   extras.onToast(
                     st
-                      ? `${hookLine("Claude Code", st.claude)}  ·  ${hookLine("Codex", st.codex)}  ·  ${hookLine("Gemini CLI", st.gemini)}${st.outdated ? `  ·  ${t("agent.outdatedHint")}` : ""}`
+                      ? [
+                          hookLine("Claude Code", st.claude), hookLine("Codex", st.codex), hookLine("Antigravity CLI", st.agy),
+                          ...(st.outdated ? [t("agent.outdatedHint")] : []),
+                        ].join("  ·  ")
                       : t("agent.checkFailed")
                   )
                 ),

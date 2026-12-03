@@ -1,4 +1,4 @@
-//! AI agent status (Claude Code, Codex, Gemini CLI ...) reported by their lifecycle hooks.
+//! AI agent status reported by lifecycle hooks.
 //!
 //! Remote shells: the hook script writes OSC 7501 (Herdr's format) to the pane's tty and
 //! the terminal parses it. Local shells (ConPTY drops unknown OSC sequences): the hook
@@ -137,9 +137,8 @@ fn codex_dir() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".codex")))
 }
 
-/// Gemini CLI keeps `.gemini` under GEMINI_CLI_HOME when that is set, else under the home directory.
-fn gemini_dir() -> Option<PathBuf> {
-    std::env::var_os("GEMINI_CLI_HOME").map(PathBuf::from).or_else(home).map(|h| h.join(".gemini"))
+fn agy_root() -> Option<PathBuf> {
+    home().map(|h| h.join(".gemini"))
 }
 
 fn script_path() -> Option<PathBuf> {
@@ -151,10 +150,10 @@ fn script_path() -> Option<PathBuf> {
 pub struct LocalHookFiles {
     pub claude_dir: bool,
     pub codex_dir: bool,
-    pub gemini_dir: bool,
+    pub agy_dir: bool,
     pub claude_settings: Option<String>,
     pub codex_hooks: Option<String>,
-    pub gemini_settings: Option<String>,
+    pub agy_hooks: Option<String>,
     pub script_installed: bool,
     /// Installed script, to tell an outdated install.
     pub script: Option<String>,
@@ -163,14 +162,15 @@ pub struct LocalHookFiles {
 pub fn read_local() -> LocalHookFiles {
     let cd = claude_dir();
     let xd = codex_dir();
-    let gd = gemini_dir();
+    let agy = agy_root();
+    let agy_dir = agy.as_ref().is_some_and(|d| d.join("antigravity-cli").is_dir());
     LocalHookFiles {
         claude_dir: cd.as_ref().map(|d| d.is_dir()).unwrap_or(false),
         codex_dir: xd.as_ref().map(|d| d.is_dir()).unwrap_or(false),
-        gemini_dir: gd.as_ref().map(|d| d.is_dir()).unwrap_or(false),
+        agy_dir,
         claude_settings: cd.and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok()),
         codex_hooks: xd.and_then(|d| std::fs::read_to_string(d.join("hooks.json")).ok()),
-        gemini_settings: gd.and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok()),
+        agy_hooks: agy.and_then(|d| std::fs::read_to_string(d.join("config").join("hooks.json")).ok()),
         script_installed: script_path().map(|p| p.is_file()).unwrap_or(false),
         script: script_path().and_then(|p| std::fs::read_to_string(p).ok()),
     }
@@ -183,8 +183,7 @@ pub struct LocalHookWrite {
     pub script: Option<String>,
     pub claude_settings: Option<String>,
     pub codex_hooks: Option<String>,
-    #[serde(default)]
-    pub gemini_settings: Option<String>,
+    pub agy_hooks: Option<String>,
 }
 
 fn write_with_backup(path: PathBuf, content: &str) -> Result<(), String> {
@@ -216,8 +215,10 @@ pub fn write_local(w: LocalHookWrite) -> Result<(), String> {
     if let (Some(content), Some(dir)) = (&w.codex_hooks, codex_dir()) {
         write_with_backup(dir.join("hooks.json"), content)?;
     }
-    if let (Some(content), Some(dir)) = (&w.gemini_settings, gemini_dir()) {
-        write_with_backup(dir.join("settings.json"), content)?;
+    if let (Some(content), Some(root)) = (&w.agy_hooks, agy_root()) {
+        let dir = root.join("config");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        write_with_backup(dir.join("hooks.json"), content)?;
     }
     Ok(())
 }

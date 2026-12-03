@@ -15,7 +15,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **All-in-One Protocols & Remote Desktop**: Run SSH, local ConPTY, Serial, ADB, and embedded RDP / VNC side by side in one workspace.
 - **Built-in Database Client**: SQL editor, visual filters, grid editing, and import/export for the major relational databases plus Redis and MongoDB, through the same jump hosts and proxies.
 - **Integrated File Workflow**: Side-by-side SFTP browser (automatic SCP fallback) with parallel transfers, instant previews, and **local edit with auto-upload on save**.
-- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Gemini CLI**, plus a built-in human-in-the-loop **MCP server**.
+- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Antigravity CLI (agy)**, plus a built-in human-in-the-loop **MCP server**.
 - **Zero-Knowledge Remote Access & Sharing**: Control desktop terminals from any phone or browser via QR code with E2EE, or share a single terminal via a one-off link with on-request control.
 - **Full Scrollback & Plugins**: Compressed backend scrollback for every line ever printed with fast whole-history search, plus an installable plugin platform and store.
 
@@ -56,7 +56,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 ### AI Agents & MCP Server
 
-- **Live Status & Notifications**: Tabs show whether Claude Code, Codex, or Gemini CLI is **Working**, **Waiting for Approval**, **Finished**, or in **Error**; taskbar flash + system notification lets you jump straight to the pane.
+- **Live Status & Notifications**: Tabs show whether Claude Code, Codex, or Antigravity CLI (agy) is **Working**, **Waiting for Approval**, **Finished**, or in **Error**; taskbar flash + system notification lets you jump straight to the pane.
 - **One-Click Hooks + Screen Fallback**: Install status hooks in one click for local Windows, SSH, and WSL, with automatic screen-detection fallback.
 - **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP; on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly). Every takeover or new session requires **dialog approval**, locks pane keyboard input during delegation, and can be paused or reclaimed anytime.
 

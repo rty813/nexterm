@@ -569,7 +569,7 @@ export interface AppSettings {
   fullHistoryDiskMb?: number;
   /** The old 50000-line scrollback default was lowered once (full history holds the rest). */
   scrollbackMigrated?: boolean;
-  /** Guess Claude Code / Codex state from the screen when their hooks are not installed (default on). */
+  /** Guess agent state from the screen when its hooks are not installed (default on). */
   agentScreenDetect?: boolean;
   /** Windows notification when an agent finishes, needs approval or fails (default on). */
   agentNotify?: boolean;
@@ -992,7 +992,7 @@ export interface AiOpenResult {
 }
 
 /** Agent CLIs the pane menu can copy a setup command for. */
-export type McpClient = "claude" | "codex" | "gemini";
+export type McpClient = "claude" | "codex" | "agy";
 
 /** Pane screen for the MCP `read_screen` tool (mcp.rs ScreenSnapshot). */
 export interface McpScreenSnapshot {

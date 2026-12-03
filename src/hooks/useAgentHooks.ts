@@ -7,18 +7,19 @@ import {
   AGENT_STATE_SCRIPT,
   WINDOWS_AGENT_STATE_SCRIPT,
   REMOTE_READ,
+  hasAgyHooks,
   hasOurHooks,
   hookStatus,
+  mergeAgyHooks,
   mergeClaudeSettings,
   mergeCodexHooks,
-  mergeGeminiSettings,
   parseRemoteRead,
   remoteWrite,
   type HookStatus,
 } from "../utils/agentHooks";
 
 /**
- * Claude Code / Codex / Gemini CLI status hooks: read the install status and install or
+ * Agent status hooks: read the install status and install or
  * remove them, on this computer (target null) or on an SSH session's host.
  */
 export function useAgentHooks(setToast: (message: string) => void) {
@@ -41,7 +42,7 @@ export function useAgentHooks(setToast: (message: string) => void) {
           windows: true,
           claudeSettings: f.claudeSettings ?? null,
           codexHooks: f.codexHooks ?? null,
-          geminiSettings: f.geminiSettings ?? null,
+          agyHooks: f.agyHooks ?? null,
           script: f.script ?? null,
         });
       }
@@ -62,37 +63,40 @@ export function useAgentHooks(setToast: (message: string) => void) {
     const plan = (f: {
       claudeDir: boolean;
       codexDir: boolean;
-      geminiDir: boolean;
+      agyDir: boolean;
       claudeSettings: string | null;
       codexHooks: string | null;
-      geminiSettings: string | null;
+      agyHooks: string | null;
     }, windows = false) => {
-      if (install && !f.claudeDir && !f.codexDir && !f.geminiDir) throw new Error(t("agent.noAgentDirs"));
+      if (install && !f.claudeDir && !f.codexDir && !f.agyDir) throw new Error(t("agent.noAgentDirs"));
       const want = (dir: boolean, text: string | null) => (install ? dir : hasOurHooks(text));
       const claude = want(f.claudeDir, f.claudeSettings) ? mergeClaudeSettings(f.claudeSettings, install, windows) : null;
       const codex = want(f.codexDir, f.codexHooks) ? mergeCodexHooks(f.codexHooks, install, windows) : null;
-      const gemini = want(f.geminiDir, f.geminiSettings) ? mergeGeminiSettings(f.geminiSettings, install, windows) : null;
+      const agy = (install ? f.agyDir : hasAgyHooks(f.agyHooks)) ? mergeAgyHooks(f.agyHooks, install, windows) : null;
       if (claude !== null) apps.push("Claude Code");
       if (codex !== null) apps.push("Codex");
-      if (gemini !== null) apps.push("Gemini CLI");
-      return { claude, codex, gemini };
+      if (agy !== null) apps.push("Antigravity CLI");
+      return { claude, codex, agy };
     };
     try {
       if (target) {
         const f = parseRemoteRead(await exec(target, REMOTE_READ));
         if (!f.hasBase64) throw new Error(t("agent.noBase64"));
-        const { claude, codex, gemini } = plan(f);
-        const out = await exec(target, remoteWrite(install ? AGENT_STATE_SCRIPT : null, claude, codex, gemini));
+        const { claude, codex, agy } = plan(f);
+        const out = await exec(target, remoteWrite(install ? AGENT_STATE_SCRIPT : null, claude, codex, agy));
         if (!out.includes("WTN-OK")) throw new Error(out.trim() || "exec failed");
       } else {
         const f = await backend.agentHooksReadLocal();
-        const { claude, codex, gemini } = plan({
+        const { claude, codex, agy } = plan({
           ...f,
           claudeSettings: f.claudeSettings ?? null,
           codexHooks: f.codexHooks ?? null,
-          geminiSettings: f.geminiSettings ?? null,
+          agyHooks: f.agyHooks ?? null,
         }, true);
-        await backend.agentHooksWriteLocal({ script: install ? WINDOWS_AGENT_STATE_SCRIPT : null, claudeSettings: claude, codexHooks: codex, geminiSettings: gemini });
+        await backend.agentHooksWriteLocal({
+          script: install ? WINDOWS_AGENT_STATE_SCRIPT : null,
+          claudeSettings: claude, codexHooks: codex, agyHooks: agy,
+        });
       }
       if (target) await agentHookStatus(target, true);
       const where = target ? tabTitle(target) : t("agent.thisComputer");

@@ -49,7 +49,7 @@ interface SettingsModalProps {
   navigationVersion?: number;
   /** Saved sessions, for "open at startup". */
   sessions?: SessionConfig[];
-  /** Install / remove the Claude Code and Codex status hooks on this computer. */
+  /** Install / remove agent status hooks on this computer. */
   onAgentHooksLocal: (install: boolean) => Promise<void>;
   /** Hook install status on this computer (null: could not be read). */
   localHookStatus: () => Promise<HookStatus | null>;
@@ -657,7 +657,7 @@ const AgentHookStatusLine: React.FC<{ status: HookStatus | null | undefined }> =
     <div className="hook-status-line">
       {item("Claude Code", status.claude)}
       {item("Codex", status.codex)}
-      {item("Gemini CLI", status.gemini)}
+      {item("Antigravity CLI", status.agy)}
       {status.outdated && <span className="hook-state hook-outdated">{t("agent.outdatedHint")}</span>}
     </div>
   );

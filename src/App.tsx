@@ -2200,10 +2200,15 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const copyMcpCommand = useCallback((client: McpClient) => {
+    const copied = {
+      claude: "ai.mcpCommandCopied",
+      codex: "ai.codexCommandCopied",
+      agy: "ai.agyCommandCopied",
+    } as const;
     void backend
       .mcpClientCommand(client)
       .then((cmd) => backend.writeClipboard(cmd))
-      .then(() => setToast(t(client === "codex" ? "ai.codexCommandCopied" : client === "gemini" ? "ai.geminiCommandCopied" : "ai.mcpCommandCopied")))
+      .then(() => setToast(t(copied[client])))
       .catch((e) => setToast(String(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

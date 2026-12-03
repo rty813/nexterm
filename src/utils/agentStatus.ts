@@ -1,7 +1,7 @@
 import { looksLikePrompt } from "./commandWatch";
 
 /**
- * AI agent status shown on tabs (Claude Code, Codex, Gemini CLI ...), in Herdr's model:
+ * AI agent status shown on tabs, in Herdr's model:
  * working, blocked (needs approval / an answer), done (finished, not looked at yet),
  * idle (done and seen), error.
  */
@@ -11,7 +11,7 @@ export interface AgentStatus {
   state: AgentState;
   /** For blocked: "permission" | "question". */
   kind?: string;
-  /** "claude" | "codex" | "gemini" | other program name. */
+  /** "claude" | "codex" | "agy" | other program name. */
   app: string;
   /** "hook": reported by the agent's hooks; "screen": guessed from the screen. */
   source: "hook" | "screen";
@@ -23,14 +23,19 @@ const STATES = new Set<AgentState>(["idle", "working", "blocked", "done", "error
 /** Normalize an app name from a hook ("claude-code" -> "claude"). */
 export function normalizeApp(app: string | undefined): string {
   const a = (app || "").toLowerCase();
+  if (a === "agy" || a.startsWith("antigravity")) return "agy";
   if (a.startsWith("claude")) return "claude";
   if (a.startsWith("codex")) return "codex";
-  if (a.startsWith("gemini")) return "gemini";
   return a || "agent";
 }
 
 export function agentDisplayName(app: string): string {
-  return app === "claude" ? "Claude Code" : app === "codex" ? "Codex" : app === "gemini" ? "Gemini CLI" : app;
+  switch (app) {
+    case "claude": return "Claude Code";
+    case "codex": return "Codex";
+    case "agy": return "Antigravity CLI";
+    default: return app;
+  }
 }
 
 /**
@@ -56,21 +61,17 @@ const BLOCKED = [
   /Allow (command|this|edit)\?/i,
   /❯\s*1\.\s*Yes/,
   /Press enter to confirm or esc to cancel/i,
-  // Gemini CLI: edit / MCP tool confirmations and its status line while one is open.
-  /Apply this change\?/i,
-  /Allow execution of/i,
-  /Waiting for user confirmation/i,
 ];
 /** Footer / chrome lines that only an agent's prompt shows. */
-const AGENT_UI = /\? for shortcuts|esc to interrupt|context left|accept edits on|bypass permissions on|plan mode on|⏎ send|shift\+tab to cycle|press tab twice for more|Type your message or @/i;
+const AGENT_UI = /\? for shortcuts|esc to interrupt|context left|accept edits on|bypass permissions on|plan mode on|⏎ send|shift\+tab to cycle/i;
+const AGY_BANNER = /^\s*[▄▀█ ]+Antigravity CLI \d+\.\d+/m;
+const AGY_APPROVAL = /^\s*Allow calling this tool\?\s*$/m;
 
 /** Which agent the screen belongs to, if any. */
 function screenApp(text: string): string {
-  // Gemini CLI's input placeholder; its screen may well mention the other agents.
-  if (/Type your message or @/.test(text)) return "gemini";
+  if (AGY_BANNER.test(text)) return "agy";
   if (/claude/i.test(text) || /[✻✽✢✳✶]/.test(text)) return "claude";
   if (/codex|openai/i.test(text)) return "codex";
-  if (/gemini/i.test(text)) return "gemini";
   return "agent";
 }
 
@@ -103,11 +104,11 @@ export function detectFromScreen(lines: string[], prev: AgentStatus | undefined)
   const now = Date.now();
   const app = prev?.app && prev.app !== "agent" ? prev.app : screenApp(text);
   const make = (state: AgentState, kind?: string): AgentStatus =>
-    prev && prev.state === state && prev.kind === kind ? prev : { state, kind, app, source: "screen", since: now };
-  if (BLOCKED.some((re) => re.test(text))) return make("blocked", "permission");
+    prev && prev.state === state && prev.kind === kind && prev.app === app ? prev : { state, kind, app, source: "screen", since: now };
+  if ((app === "agy" && AGY_APPROVAL.test(text)) || BLOCKED.some((re) => re.test(text))) return make("blocked", "permission");
   if (WORKING.test(text)) return make("working");
   if (!AGENT_UI.test(text)) return undefined; // no agent on screen (exited, or never ran)
   // Agent prompt, not working: it just finished, or it was already done / idle.
   if (prev && (prev.state === "working" || prev.state === "blocked")) return make("done");
-  return prev ?? make("idle");
+  return prev?.app === app ? prev : make("idle");
 }
