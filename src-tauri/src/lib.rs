@@ -30,13 +30,15 @@ pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
 pub mod models;
-pub mod net;
+pub mod node_manager;
+pub mod node_session;
+pub use nexterm_core::net;
 pub mod notify;
 pub mod output;
 pub mod pump;
-pub mod relay_link;
+pub use nexterm_core::relay_link;
 pub mod remote;
-pub mod remote_crypto;
+pub use nexterm_core::remote_crypto;
 pub mod remote_ops;
 pub mod scp;
 pub mod serial_conn;
@@ -45,7 +47,7 @@ pub mod share;
 pub mod socks;
 pub mod session_log;
 pub mod sftp;
-pub mod shell_integration;
+pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
 pub mod storage;
 mod local_secrets;
@@ -91,6 +93,8 @@ pub struct AppContext {
     pub desktops: desktop::DesktopManager,
     /// Database panes.
     pub databases: db::DbManager,
+    /// Remote nodes: saved entries and one live link per node (`node_manager.rs`).
+    pub nodes: Arc<node_manager::NodeManager>,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
     pub ask_before_quit: AtomicBool,
     /// Set once the user confirmed quitting.
@@ -106,7 +110,8 @@ impl AppContext {
             .unwrap_or_default()
     }
 
-    /// Fill in the saved logins the session refers to, right before connecting. A failure is
+    /// Fill in the saved logins the session refers to, right before connecting, after checking
+    /// the protocol can go through the session's node (if any). A failure is
     /// also shown in the pane.
     fn apply_credentials(
         &self,
@@ -114,6 +119,10 @@ impl AppContext {
         session: &mut SessionConfig,
         sink: &dyn crate::manager::TerminalSink,
     ) -> Result<(), String> {
+        if let Err(e) = crate::node_manager::check_supported(session) {
+            sink.emit_state(instance_id, "error", Some(e.clone()));
+            return Err(e);
+        }
         if !credentials::needed(session) {
             return Ok(());
         }
@@ -1961,7 +1970,22 @@ pub fn run() {
             crate::adb::locate::configure(&extra_str(&settings, "adbPath"));
             let (history_on, history_limits) = history_config(&settings);
             crate::history::configure(history_on, history_limits);
+            let nodes = {
+                use tauri::Emitter;
+                let emit_app = app.handle().clone();
+                let relay_app = app.handle().clone();
+                node_manager::NodeManager::new(
+                    storage.base_dir().to_path_buf(),
+                    Box::new(move |status| {
+                        let _ = emit_app.emit("node-status", status);
+                    }),
+                    // The remote access relay, read when needed (it can change at any time).
+                    Box::new(move || remote_config(&relay_app.state::<AppContext>().settings()).relay_url),
+                )
+            };
+            node_manager::init(nodes.clone());
             app.manage(AppContext {
+                nodes,
                 storage: Mutex::new(storage),
                 connections: ConnectionManager::new(),
                 close_action: AtomicU8::new(close_action(&settings)),
@@ -2112,6 +2136,13 @@ pub fn run() {
             credentials::save_credential,
             credentials::delete_credential,
             credentials::autofill_credential,
+            node_manager::node_list,
+            node_manager::node_connect,
+            node_manager::node_rename,
+            node_manager::node_remove,
+            node_manager::node_status,
+            node_manager::node_rpc,
+            node_manager::node_open_host_app,
             plugin_http::plugin_grant,
             plugin_http::plugin_allow_origin,
             plugin_http::plugin_revoke,

@@ -11,6 +11,8 @@ import { DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
+import { NodePicker } from "./NodePicker";
+import { nodeAdbVia, protocolUsesNode } from "../utils/nodes";
 import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
 import { formatEnvText, parseEnvText } from "../utils/sessionEnv";
@@ -146,12 +148,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const isDb = protocol === "database";
   const [dbProxy, setDbProxy] = useState<ProxyConfig>(initial?.protocol === "database" && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 });
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
+  const [node, setNode] = useState<string | null>(initial?.node ?? null);
 
   useEffect(() => {
-    if (protocol === "serial") {
-      void backend.listSerialPorts().then(setSerialPorts);
-    }
-  }, [protocol]);
+    if (protocol !== "serial") return;
+    // Through a node: the ports of the node's machine.
+    if (node) void backend.nodeSerialPorts(node).then(setSerialPorts);
+    else void backend.listSerialPorts().then(setSerialPorts);
+  }, [protocol, node]);
 
   const [jumpEnabled, setJumpEnabled] = useState(
     Boolean(initial?.jumpHost?.enabled)
@@ -263,6 +267,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ...advancedToSession(advanced, protocol),
       desktop: isDesktop ? { ...desktop, domain: protocol === "rdp" ? desktop.domain.trim() : "" } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
+      // Only SSH / Telnet / TCP go through a node; other sessions keep no `node` field.
+      node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node ? node : undefined,
       db: isDb ? dbCfg : null,
       ...(isDb
         ? {
@@ -368,6 +374,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
           <section className="form-section">
             <h4>{t("sessionForm.connection")}</h4>
+            <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
             {isRemote && (
               <div className="form-grid-3">
                 <label className="field col-span-2">
@@ -442,7 +449,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             )}
 
             {protocol === "adb" && (
-              <AdbSessionFields cfg={adbCfg} onCfg={setAdb} host={host} port={port} onHost={setHost} onPort={setPort} />
+              <AdbSessionFields cfg={adbCfg} onCfg={setAdb} host={host} port={port} onHost={setHost} onPort={setPort} via={nodeAdbVia(node)} />
             )}
 
             {protocol === "serial" && (

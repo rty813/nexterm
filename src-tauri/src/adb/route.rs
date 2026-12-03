@@ -1,5 +1,6 @@
-//! Where the adb server is: on this computer (127.0.0.1:5037), or on a Linux host behind a
-//! connected SSH pane (its own 127.0.0.1:5037, reached over that SSH connection). Every
+//! Where the adb server is: on this computer (127.0.0.1:5037), on a Linux host behind a
+//! connected SSH pane (its own 127.0.0.1:5037, reached over that SSH connection), or on a remote
+//! node's machine (`via = "node:<id>"`: every server socket is an `OPEN adb` stream). Every
 //! adb operation opens a fresh server socket through its device's route, so all features
 //! (shell, files, logcat, mirror ...) work the same either way.
 //!
@@ -23,7 +24,12 @@ pub enum Route {
     #[default]
     Local,
     Ssh(Arc<SshRoute>),
+    /// The adb server of a remote node's machine (node ID, bare digits).
+    Node(String),
 }
+
+/// `via` prefix of a route through a remote node.
+pub const NODE_VIA: &str = "node:";
 
 impl std::fmt::Debug for Route {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -83,7 +89,21 @@ impl Route {
         match self {
             Route::Local => "local".into(),
             Route::Ssh(r) => format!("ssh:{}", r.pane),
+            Route::Node(id) => format!("{NODE_VIA}{id}"),
         }
+    }
+
+    /// The `via` of a session that goes through a remote node (its node ID).
+    pub fn node_via(node: &str) -> String {
+        format!("{NODE_VIA}{}", node.trim())
+    }
+
+    /// A socket to a remote node's adb server.
+    pub async fn node_socket(node: &str) -> Result<BoxedStream> {
+        let opened = crate::node_manager::route(node)?
+            .open(node, nexterm_core::node::proto::OpenRequest::Adb, Duration::from_secs(20), "adb server")
+            .await?;
+        Ok(opened.stream)
     }
 
     pub fn is_local(&self) -> bool {
@@ -178,9 +198,14 @@ pub fn set_lookup(f: Lookup) {
     let _ = LOOKUP.set(f);
 }
 
-/// The server a session's device is on: the host of its `via` SSH pane, else this computer.
+/// The server a session's device is on: a remote node (`node:<id>`), the host of its `via` SSH
+/// pane, else this computer.
 pub fn for_via(via: Option<&str>) -> Result<Route> {
     let Some(pane) = via.map(str::trim).filter(|p| !p.is_empty()) else { return Ok(Route::Local) };
+    if let Some(node) = pane.strip_prefix(NODE_VIA) {
+        let id = nexterm_core::node::id::NodeId::parse(node).map_err(anyhow::Error::msg)?;
+        return Ok(Route::Node(id.as_str().to_string()));
+    }
     let lookup = LOOKUP.get().context("SSH 连接不可用")?;
     let link = lookup(pane).context("经由的 SSH 窗格已关闭或未连接，请重新连接它")?;
     Ok(Route::ssh(pane, link))

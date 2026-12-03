@@ -23,6 +23,9 @@ import type {
   AutofillField,
   CredentialInput,
   CredentialSummary,
+  NodeConnected,
+  NodeStatus,
+  NodeSummary,
   SessionConfig,
   TunnelConfig,
   TerminalStatePayload,
@@ -524,6 +527,35 @@ export const backend = {
     await invoke("save_sessions", { sessions });
   },
 
+  /** Saved remote nodes (`nodes.json`, local only). */
+  async nodeList(): Promise<NodeSummary[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<NodeSummary[]>("node_list");
+  },
+
+  /** Log in to a node with its password; `trust` stores a device key for later reconnects. */
+  async nodeConnect(id: string, password: string, trust: boolean, relayUrl?: string): Promise<NodeConnected> {
+    return invoke<NodeConnected>("node_connect", { id, password, trust, relayUrl: relayUrl ?? null });
+  },
+
+  async nodeRename(id: string, name: string): Promise<void> {
+    return invoke<void>("node_rename", { id, name });
+  },
+
+  async nodeRemove(id: string): Promise<void> {
+    return invoke<void>("node_remove", { id });
+  },
+
+  async nodeStatus(id: string): Promise<NodeStatus> {
+    return invoke<NodeStatus>("node_status", { id });
+  },
+
+  /** A node's link came up or went down. */
+  async onNodeStatus(handler: (s: NodeStatus) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NodeStatus>("node-status", (e) => handler(e.payload));
+  },
+
   async listCredentials(): Promise<CredentialSummary[]> {
     if (!isTauriRuntime()) return [];
     return invoke<CredentialSummary[]>("list_credentials");
@@ -773,6 +805,22 @@ export const backend = {
   async readWindTermQuickCommands(): Promise<QuickCommand[] | null> {
     if (!isTauriRuntime()) return null;
     return invoke<QuickCommand[] | null>("read_windterm_quick_commands");
+  },
+
+  /** Opens the node program (nexterm-node-gui.exe next to nexterm.exe) to share this computer. */
+  async openNodeHostApp(): Promise<void> {
+    await invoke("node_open_host_app");
+  },
+
+  /** Serial ports of a remote node's machine. */
+  async nodeSerialPorts(node: string): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    try {
+      const v = await invoke<unknown>("node_rpc", { id: node, op: "serial.list", args: null });
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
   },
 
   async listSerialPorts(): Promise<string[]> {

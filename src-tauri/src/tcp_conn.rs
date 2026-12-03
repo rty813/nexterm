@@ -21,7 +21,7 @@ pub fn spawn_tcp_session(
         let addr = format!("{}:{}", session.host.trim(), session.port);
 
         let stream_res =
-            crate::net::connect_tcp(session.host.trim(), session.port, session.proxy.as_ref(), Duration::from_secs(15)).await;
+            crate::node_manager::dial_tcp(crate::node_manager::global().as_ref(), &session, session.host.trim(), session.port, Duration::from_secs(15)).await;
         let stream = match stream_res {
             Ok(s) => s,
             Err(e) => {
@@ -30,8 +30,7 @@ pub fn spawn_tcp_session(
             }
         };
 
-        let _ = stream.set_nodelay(true);
-        let (mut rd, mut wr) = stream.into_split();
+        let (mut rd, mut wr) = tokio::io::split(stream);
         sink.emit_state(&instance_id, "connected", None);
 
         if let Some(startup) = session

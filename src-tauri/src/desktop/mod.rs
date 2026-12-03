@@ -295,8 +295,16 @@ pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream,
         }
         // ProxyCommand is an SSH-only proxy; RDP / VNC need a TCP path.
         let proxy = s.proxy.as_ref().filter(|p| p.kind != "command");
-        let connect: BoxFuture<'_, _> =
-            Box::pin(crate::net::connect_stream(s.host.trim(), s.port, &s.username, proxy, Duration::from_secs(20)));
+        let connect: BoxFuture<'_, _> = match crate::node_manager::session_node(s) {
+            // Through a remote node: its machine dials the desktop.
+            Some(node) => {
+                let node = node.to_string();
+                Box::pin(async move {
+                    crate::node_manager::route(&node)?.open_tcp(&node, s.host.trim(), s.port, proxy, Duration::from_secs(20)).await
+                })
+            }
+            None => Box::pin(crate::net::connect_stream(s.host.trim(), s.port, &s.username, proxy, Duration::from_secs(20))),
+        };
         let stream = connect.await.with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
         Ok((SyncIo::new(stream), None))
     })

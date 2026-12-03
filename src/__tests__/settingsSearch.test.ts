@@ -8,7 +8,7 @@ const lookup = (lng: "zh-CN" | "en-US", key: string): string | undefined => {
   for (const part of key.split(".")) node = (node as Tree | undefined)?.[part];
   return typeof node === "string" ? node : undefined;
 };
-const tabs: SettingsSearchTab[] = ["general", "theme", "terminal", "mouse", "logs", "xserver", "remote", "sync", "triggers", "keys", "toolbar", "plugins"];
+const tabs: SettingsSearchTab[] = ["general", "theme", "terminal", "mouse", "logs", "xserver", "remote", "nodes", "sync", "triggers", "keys", "toolbar", "plugins"];
 const zhFirst = (key: string) => [lookup("zh-CN", key) ?? key, lookup("en-US", key) ?? key];
 const enFirst = (key: string) => [lookup("en-US", key) ?? key, lookup("zh-CN", key) ?? key];
 

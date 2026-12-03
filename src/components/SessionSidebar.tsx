@@ -29,6 +29,7 @@ import {
 } from "../utils/sessionTree";
 import type { SessionConfig } from "../types/domain";
 import { ProtocolBadge } from "./ProtocolBadge";
+import { NodeMark } from "./NodeMark";
 import { sessionTargetSummary } from "../utils/sessionSummary";
 import { compactMenu, useContextMenu } from "./ContextMenu";
 import { SESSION_MIME } from "./TabBar";
@@ -312,6 +313,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         <span className="session-icon">
           <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
           {open && <span className={`session-open-dot status-${open.status}`} />}
+          {s.node && <NodeMark node={s.node} corner="top" />}
         </span>
         <div className="session-row-text">
           <span className="session-row-label">{s.label}</span>

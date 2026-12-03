@@ -30,6 +30,7 @@ location / {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 120s;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 ```
 
@@ -54,6 +55,8 @@ docker compose up -d --no-build
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `HOST_TOKEN` | 空 | 设置后，只有带这个令牌的电脑才能注册为主机。建议设置，防止别人借用你的中继。 |
 | `STORE_DIR` | 空（compose 里是 `/app/store`） | 插件商店目录，见下文“插件商店”。不设置时 `/store/` 一律返回 404。 |
+| `DATA_DIR` | `./data`（镜像里是 `/app/data`，compose 挂载为卷 `relay-data`） | 远程节点登记表 `nodes.json` 所在目录（节点 ID → 身份公钥）。 |
+| `TRUST_PROXY` | 空（compose 里是 `1`） | 设为 `1` 时，按 `X-Forwarded-For` 的最后一项识别来源 IP（用于节点加入限速）。只在所有请求都经过你自己的反向代理时设置，且代理要设置这个头。 |
 
 ## 使用
 
@@ -78,6 +81,15 @@ docker compose up -d --no-build
 - 设置页列出当前连接的设备，可以单独断开。
 - 勾选"远程设备只能查看"后，远程端不能输入、不能接管尺寸，也不能修改会话、上传或删除文件（仍可浏览和下载）。
 - 最多同时连接 8 台设备。
+
+## 远程节点
+
+中继还为远程节点提供 ID 登记和按 ID 连接，节点和控制端之间的数据全部经中继转发：
+
+- **ID 登记**：节点用自己的 Ed25519 身份公钥登记，中继随机分配一个 10 位数字 ID（首位非 0），记在 `DATA_DIR/nodes.json`。节点每次上线都要对中继发来的随机挑战签名，别人抢占不了这个 ID。`HOST_TOKEN` 对节点同样生效。
+- **登记数据丢失**：节点用原来的 ID 和公钥重新登记即可恢复原样（ID 没被别的公钥占用时）。
+- **按 ID 连接**：控制端用 ID 找到节点，之后的转发和远程访问一样，中继只见密文。不存在的 ID 返回 404；同一 IP 每分钟最多 30 次按 ID 连接，超过返回 429。
+- 中继只知道“哪个 IP 在什么时候连了哪个 ID”这类元数据，看不到密码和内容。
 
 ## 会话分享
 
@@ -118,4 +130,4 @@ npm test             # 中继 + 加密协议测试（node:test）
 
 局域网测试可以填 `http://<电脑IP>:8080`，但浏览器在非 HTTPS 页面上通常不提供 WebCrypto（`localhost` 除外），所以实际使用必须走 HTTPS。
 
-协议说明见 `server.js` 和 `public/crypto.js` 开头的注释；电脑端实现在 `src-tauri/src/remote.rs`、`share.rs`、`relay_link.rs`、`remote_crypto.rs`，两边的加密实现由 `remote_crypto.rs` 里的跨语言测试向量保证一致。
+协议说明见 `server.js`（含远程节点的挑战认证）和 `public/crypto.js` 开头的注释；电脑端实现在 `src-tauri/src/remote.rs`、`share.rs`、`relay_link.rs`、`remote_crypto.rs`，两边的加密实现由 `remote_crypto.rs` 里的跨语言测试向量保证一致。

@@ -5,7 +5,6 @@ use tokio::sync::mpsc;
 
 use crate::manager::{AsyncChannels, RuntimeControl, TerminalSink};
 use crate::models::SessionConfig;
-use crate::net::connect_tcp;
 use crate::pump::OutputPump;
 
 const IAC: u8 = 255;
@@ -457,7 +456,8 @@ pub fn spawn_telnet_session(
     tauri::async_runtime::spawn(async move {
         sink.emit_state(&instance_id, "connecting", None);
         let port = if session.port == 0 { 23 } else { session.port };
-        let stream = match connect_tcp(session.host.trim(), port, session.proxy.as_ref(), Duration::from_secs(15)).await {
+        let nodes = crate::node_manager::global();
+        let stream = match crate::node_manager::dial_tcp(nodes.as_ref(), &session, session.host.trim(), port, Duration::from_secs(15)).await {
             Ok(s) => s,
             Err(e) => {
                 let msg = format!("{:#}", e);
@@ -466,7 +466,7 @@ pub fn spawn_telnet_session(
                 return;
             }
         };
-        let (mut rd, mut wr) = stream.into_split();
+        let (mut rd, mut wr) = tokio::io::split(stream);
         let mut codec = TelnetCodec::new(&session.term, cols.max(10), rows.max(2));
         if wr.write_all(&codec.greeting()).await.is_err() {
             sink.emit_state(&instance_id, "error", Some("Telnet 握手失败".into()));

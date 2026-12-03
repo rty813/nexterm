@@ -1,0 +1,34 @@
+[package]
+name = "nexterm-core"
+version = "0.2.0"
+license = "MIT OR Apache-2.0"
+description = "Nexterm core: connections and helpers shared by the app and the remote node (no Tauri / WebView2)"
+authors = ["Nexterm Contributors"]
+edition = "2021"
+
+[lib]
+name = "nexterm_core"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+base64 = "0.22"
+flate2 = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "5"
+ring = "0.17"
+portable-pty = "0.9"
+serialport = { version = "4", default-features = false }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+spake2 = { version = "0.4", default-features = false }
+rand_core = { version = "0.6", default-features = false }
+curve25519-dalek = { version = "4.1", default-features = false }
+toml = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }

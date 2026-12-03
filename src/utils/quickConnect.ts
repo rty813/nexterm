@@ -1,6 +1,7 @@
-import type { SessionConfig } from "../types/domain";
+import type { NodeSummary, SessionConfig } from "../types/domain";
 import { adbSessionFor } from "./adbSession";
 import { dbSessionFromUrl } from "./dbSession";
+import { protocolUsesNode, resolveNodeRef, splitNodeSuffix } from "./nodes";
 
 function makeId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -14,8 +15,19 @@ function makeId(): string {
  * - `tcp://127.0.0.1:47331` | `tcp 127.0.0.1:47331` | `telnet://10.0.0.1` | `telnet 10.0.0.1 2323`
  * - `ssh -p 2222 user@host` | `ssh user@host:2222` | `user@host:port` | `192.168.1.10`
  * - database URLs: `mysql://user@host/db`, `postgres://...`, `redis://...`, `mongodb+srv://...`
+ * - a trailing ` @<node ID or saved node name>` connects through that remote node
+ *   (`ssh root@10.0.0.5 @lab`, `telnet 10.0.0.1 @123 456 7890`; SSH / Telnet / TCP only).
  */
-export function parseQuickConnectInput(raw: string): SessionConfig | null {
+export function parseQuickConnectInput(raw: string, nodes: Pick<NodeSummary, "id" | "name">[] = []): SessionConfig | null {
+  const { rest, ref } = splitNodeSuffix(raw);
+  if (ref === null) return parsePlain(raw);
+  const node = resolveNodeRef(ref, nodes);
+  const parsed = node ? parsePlain(rest) : null;
+  if (!parsed || !["ssh", "telnet", "tcp"].includes(parsed.protocol) || !protocolUsesNode(parsed.protocol)) return null;
+  return { ...parsed, node };
+}
+
+function parsePlain(raw: string): SessionConfig | null {
   const trimmed = raw.trim();
   if (!trimmed) {
     return null;

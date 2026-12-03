@@ -1,3 +1,9 @@
+# Workspace root: the app package stays here so target/ (and target/release/nexterm.exe)
+# does not move; shared crates live in crates/ (see docs/design/remote-node.zh-CN.md).
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
 [package]
 name = "nexterm"
 version = "0.2.0"
@@ -14,13 +20,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+nexterm-core = { path = "crates/nexterm-core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
-portable-pty = "0.9"
 base64 = "0.22"
 aes = "0.9"
 blowfish = { version = "0.10", features = ["bcrypt"] }
@@ -28,22 +34,18 @@ cbc = "0.2"
 pbkdf2 = "0.13"
 sha3 = "0.12"
 zeroize = "1"
-flate2 = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
 anyhow = "1"
 tempfile = "3"
 dirs = "5"
 chrono = { version = "0.4", features = ["serde"] }
-serialport = { version = "4", default-features = false }
 tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
 windows-sys = { version = "0.52", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Com", "Win32_NetworkManagement_Dns"] }
 windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
 tauri-plugin-window-state = "2"
 ring = "0.17"
-tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 russh-sftp = "3"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "json", "system-proxy", "socks"] }
 alacritty_terminal = "0.26"

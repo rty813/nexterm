@@ -7,7 +7,9 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
+
+pub use nexterm_core::sink::{AsyncChannels, ControlMsg, ExecRequest, RuntimeControl, TunnelRequest, TunnelStatus};
 
 use crate::anti_idle::{AntiIdle, PaneState};
 use crate::charset::Codec;
@@ -51,31 +53,6 @@ pub enum HostKeyDecision {
     AcceptAndSave,
 }
 
-/// A command to run on the SSH connection's own exec channel.
-pub struct ExecRequest {
-    pub command: String,
-    pub reply: oneshot::Sender<Result<String, String>>,
-}
-
-/// A port forward running on an SSH connection, as shown in the forwarding panel.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TunnelStatus {
-    pub id: String,
-    pub config: crate::models::TunnelConfig,
-    /// Port actually bound (differs from the config when it asked for port 0).
-    pub bound_port: u16,
-    /// Connections open right now / since the forward started.
-    pub active: usize,
-    pub total: usize,
-}
-
-pub enum TunnelRequest {
-    List(oneshot::Sender<Vec<TunnelStatus>>),
-    Start(crate::models::TunnelConfig, oneshot::Sender<Result<Vec<TunnelStatus>, String>>),
-    Stop(String, oneshot::Sender<Vec<TunnelStatus>>),
-}
-
 pub trait TerminalSink: Send + Sync {
     fn emit_output(&self, instance_id: &str, data: &[u8]);
     fn emit_state(&self, instance_id: &str, status: &str, message: Option<String>);
@@ -89,6 +66,23 @@ pub trait TerminalSink: Send + Sync {
 
     /// Side-channel UI events (ZModem requests and progress).
     fn emit_event(&self, _name: &str, _payload: serde_json::Value) {}
+}
+
+/// A `TerminalSink` seen as the core's `OutputSink` (local PTY, serial port).
+pub struct CoreSink(pub Arc<dyn TerminalSink>);
+
+impl nexterm_core::sink::OutputSink for CoreSink {
+    fn emit_output(&self, instance_id: &str, data: &[u8]) {
+        self.0.emit_output(instance_id, data);
+    }
+    fn emit_state(&self, instance_id: &str, status: &str, message: Option<String>) {
+        self.0.emit_state(instance_id, status, message);
+    }
+}
+
+/// Wraps an app sink for the core modules.
+pub fn core_sink(sink: Arc<dyn TerminalSink>) -> Arc<dyn nexterm_core::sink::OutputSink> {
+    Arc::new(CoreSink(sink))
 }
 
 fn pending_host_keys() -> &'static Mutex<HashMap<String, oneshot::Sender<HostKeyDecision>>> {
@@ -141,64 +135,6 @@ impl TerminalSink for TauriSink {
 
     fn emit_event(&self, name: &str, payload: serde_json::Value) {
         let _ = self.app.emit(name, payload);
-    }
-}
-
-pub enum ControlMsg {
-    Write(Vec<u8>),
-    Resize(u16, u16),
-    Close,
-}
-
-#[derive(Clone)]
-pub struct AsyncChannels {
-    pub write_tx: mpsc::UnboundedSender<Vec<u8>>,
-    pub resize_tx: mpsc::UnboundedSender<(u16, u16)>,
-    pub close_tx: mpsc::UnboundedSender<()>,
-    /// Only SSH connections can run side commands (tmux integration).
-    pub exec_tx: Option<mpsc::UnboundedSender<ExecRequest>>,
-    /// Only SSH connections can forward ports.
-    pub tunnel_tx: Option<mpsc::UnboundedSender<TunnelRequest>>,
-}
-
-#[derive(Clone)]
-pub enum RuntimeControl {
-    Sync(std_mpsc::Sender<ControlMsg>),
-    Async(AsyncChannels),
-}
-
-impl RuntimeControl {
-    pub fn send_write(&self, data: &[u8]) {
-        match self {
-            Self::Sync(tx) => {
-                let _ = tx.send(ControlMsg::Write(data.to_vec()));
-            }
-            Self::Async(ch) => {
-                let _ = ch.write_tx.send(data.to_vec());
-            }
-        }
-    }
-
-    pub fn send_resize(&self, cols: u16, rows: u16) {
-        match self {
-            Self::Sync(tx) => {
-                let _ = tx.send(ControlMsg::Resize(cols, rows));
-            }
-            Self::Async(ch) => {
-                let _ = ch.resize_tx.send((cols, rows));
-            }
-        }
-    }
-
-    pub fn send_close(&self) {
-        match self {
-            Self::Sync(tx) => {
-                let _ = tx.send(ControlMsg::Close);
-            }
-            Self::Async(ch) => {
-                let _ = ch.close_tx.send(());
-            }
-        }
     }
 }
 
@@ -557,6 +493,7 @@ impl ConnectionManager {
         if config.protocol.is_desktop() {
             anyhow::bail!("RDP / VNC 会话是远程桌面窗格，不经过终端连接");
         }
+        crate::node_manager::check_supported(&config).map_err(anyhow::Error::msg)?;
         if !config.protocol.is_terminal() {
             anyhow::bail!("数据库会话不是终端，不经过终端连接");
         }
@@ -637,6 +574,21 @@ impl ConnectionManager {
             ),
             ProtocolType::Telnet => {
                 spawn_telnet_session(instance_id.clone(), config, cols, rows, scoped_sink)
+            }
+            ProtocolType::Powershell
+            | ProtocolType::Cmd
+            | ProtocolType::Wsl
+            | ProtocolType::GitBash
+            | ProtocolType::Custom
+            | ProtocolType::Serial
+            | ProtocolType::Rdp
+            | ProtocolType::Vnc
+            | ProtocolType::Database
+                if config.node.as_deref().is_some_and(|n| !n.trim().is_empty())
+                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database) =>
+            {
+                // The serial port / the shell is on the node's machine.
+                crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink))
             }
             ProtocolType::Powershell
             | ProtocolType::Cmd

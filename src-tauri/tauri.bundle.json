@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": ["binaries/nexterm-node", "binaries/nexterm-node-gui"],
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/node-hooks.nsh"
+      }
+    }
+  }
+}

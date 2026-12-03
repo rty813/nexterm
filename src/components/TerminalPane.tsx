@@ -117,6 +117,8 @@ function translateInput(data: string, o: TerminalOptions): string {
 }
 import { sessionTargetSummary } from "../utils/sessionSummary";
 import { hasSavedLogin } from "../utils/paneSession";
+import { isNodeAuthRequired, stripNodeErrorCode } from "../utils/nodes";
+import { isWaitingForOwner, nodeStore, useNodeStore } from "../services/nodes";
 
 /** Workspace-level state and actions every pane needs (menus, logging, sync input). */
 export interface PaneExtras {
@@ -1246,6 +1248,23 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     }
   }, [isActive, awaitingPassword, searchOpen]);
 
+  // Through a node whose owner has to allow the connection first.
+  const nodeStatus = useNodeStore().status;
+  const waitingForOwner = leaf.status === "connecting" && Boolean(leaf.session.node) && isWaitingForOwner(nodeStatus[leaf.session.node ?? ""]);
+
+  // Through a node that needs its password (no trusted device, or it was revoked): ask for it
+  // in this window, then reconnect. Once per failed attempt.
+  const nodeAuthAsked = useRef(-1);
+  const onReconnectPaneRef = useRef(onReconnectPane);
+  onReconnectPaneRef.current = onReconnectPane;
+  useEffect(() => {
+    const node = leaf.session.node;
+    if (!node || leaf.status !== "error" || !isNodeAuthRequired(leaf.statusMessage)) return;
+    if (nodeAuthAsked.current === leaf.reconnectCount) return;
+    nodeAuthAsked.current = leaf.reconnectCount;
+    nodeStore.requestAuth(node, leaf.paneId, () => onReconnectPaneRef.current(leaf.paneId), leaf.statusMessage);
+  }, [leaf.status, leaf.statusMessage, leaf.reconnectCount, leaf.session.node, leaf.paneId]);
+
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (pickedLogin) {
@@ -2115,6 +2134,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         </div>
       )}
 
+      {!awaitingPassword && waitingForOwner && (
+        <div className="pane-disconnect-banner">
+          <span>{t("nodes.dialog.waiting")}</span>
+        </div>
+      )}
+
       {!awaitingPassword &&
         (leaf.status === "disconnected" || leaf.status === "error") && (
           <div className="pane-disconnect-banner">
@@ -2122,9 +2147,18 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
               {leaf.status === "error"
                 ? t("pane.connFailed")
                 : t("pane.sessionEnded")}
-              {leaf.statusMessage ? `: ${leaf.statusMessage}` : ""}
+              {leaf.statusMessage ? `: ${stripNodeErrorCode(leaf.statusMessage)}` : ""}
             </span>
             <div className="banner-actions">
+              {leaf.session.node && isNodeAuthRequired(leaf.statusMessage) && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  onClick={() => nodeStore.requestAuth(leaf.session.node!, leaf.paneId, () => onReconnectPaneRef.current(leaf.paneId), leaf.statusMessage)}
+                >
+                  {t("nodes.dialog.password")}…
+                </button>
+              )}
               {leaf.session.protocol === "ssh" && (
                   <button
                     type="button"

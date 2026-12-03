@@ -112,6 +112,52 @@ export interface JumpHostConfig {
   credentialId?: string;
 }
 
+/** A saved remote node (Rust `node_manager.rs` `NodeSummary`); the device key never leaves the backend. */
+export interface NodeSummary {
+  /** 10 digits, no spaces. */
+  id: string;
+  name: string;
+  /** Empty: the remote access relay. */
+  relayUrl: string;
+  identityPub?: string | null;
+  /** This computer is a trusted device of the node (reconnects need no password). */
+  trusted: boolean;
+  online: boolean;
+}
+
+/** What a node's HELLO says about it (Rust `node::proto::Hello`). */
+export interface NodeHello {
+  proto: number;
+  version: string;
+  os: string;
+  arch: string;
+  hostname: string;
+  caps: string[];
+  policy: unknown;
+}
+
+/** `node_status` and the `node-status` event. */
+export interface NodeStatus {
+  id: string;
+  online: boolean;
+  rttMs: number | null;
+  hello: NodeHello | null;
+  /** Why the link went down. */
+  error?: string;
+  /** Connecting, and the node's owner has to confirm first. */
+  waiting?: boolean;
+}
+
+export interface NodeConnected {
+  node: NodeSummary;
+  status: NodeStatus;
+  /** Trusting this computer failed; the link is still up. */
+  trustError: string | null;
+}
+
+/** Error prefix of a connection that needs the node's password. */
+export const NODE_AUTH_REQUIRED = "node_auth_required";
+
 /** A credential as the backend shows it: no secrets (Rust `credentials.rs`). */
 export interface CredentialSummary {
   id: string;
@@ -197,6 +243,8 @@ export interface SessionConfig {
   adb?: AdbConfig | null;
   /** Database engine and options (protocol "database"). */
   db?: DbConfig | null;
+  /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
+  node?: string | null;
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;

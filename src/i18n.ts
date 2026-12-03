@@ -6,6 +6,7 @@ import { adbResources } from "./i18n.adb";
 import { dbResources } from "./i18n.db";
 import { credentialResources } from "./i18n.credentials";
 import { onekeyResources } from "./i18n.onekey";
+import { nodeResources } from "./i18n.nodes";
 
 export const resources = {
   "zh-CN": {
@@ -1373,6 +1374,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, credentialResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, onekeyResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, dbResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

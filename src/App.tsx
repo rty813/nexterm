@@ -82,6 +82,8 @@ import { StorageLocationPrompt } from "./components/StorageLocation";
 import type { HighlightRule, StorageLocationInfo } from "./types/domain";
 import { ShareDialog } from "./components/ShareDialog";
 import { shareStore, useShareStore } from "./services/shares";
+import { nodeStore, useNodeStore } from "./services/nodes";
+import { NodeConnectDialog } from "./components/NodeConnectDialog";
 import { SenderPanel } from "./components/SenderPanel";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { TmuxPanel, type TmuxTarget } from "./components/TmuxPanel";
@@ -551,7 +553,7 @@ export const App: React.FC = () => {
     });
   };
   const saveQuickConnect = (raw: string) => {
-    const parsed = parseQuickConnectInput(raw);
+    const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
     if (!parsed) return;
     setSessionModalState({ open: true, editing: { ...parsed, group: t("sessionModal.defaultGroup") }, isNew: true });
   };
@@ -745,6 +747,7 @@ export const App: React.FC = () => {
   const relayConfigured = Boolean(remoteOf(settings).relayUrl.trim());
   useEffect(() => shareStore.setRelayConfigured(relayConfigured), [relayConfigured]);
   const { dialogPane: shareDialogPane } = useShareStore();
+  const { auth: nodeAuth, nodes: nodeList } = useNodeStore();
   const shareDialogLeaf = shareDialogPane ? findLeaf(ws.root, shareDialogPane) : null;
   // "Manage text highlights" of one pane (its rules live on the leaf, not in the settings).
   const [highlightPane, setHighlightPane] = useState<string | null>(null);
@@ -2164,7 +2167,7 @@ export const App: React.FC = () => {
     const session = req.sessionId
       ? sessionsRef.current.find((s) => s.id === req.sessionId) ?? null
       : req.target
-        ? parseQuickConnectInput(req.target)
+        ? parseQuickConnectInput(req.target, nodeStore.nodes)
         : null;
     if (!session) {
       const error = req.sessionId ? t("ai.openMissing", { name: req.label }) : t("ai.openUnparsed", { target: req.target ?? "" });
@@ -2443,7 +2446,7 @@ export const App: React.FC = () => {
     isSavedSession: (id) => sessionsRef.current.some((session) => session.id === id),
     quickCommands: allQuickCommands,
     onQuickConnect: (target) => {
-      const parsed = parseQuickConnectInput(target);
+      const parsed = parseQuickConnectInput(target, nodeStore.nodes);
       if (parsed) openSessionInNewTab(parsed);
     },
     pausedLogs,
@@ -2858,7 +2861,7 @@ export const App: React.FC = () => {
   }, [sessions]);
 
   const handleQuickConnect = (raw: string, inSplit: boolean) => {
-    const parsed = parseQuickConnectInput(raw);
+    const parsed = parseQuickConnectInput(raw, nodeStore.nodes);
     if (!parsed) return;
     rememberQuickConnect(raw);
     const session = findSavedLogin(sessionsRef.current, parsed) ?? parsed;
@@ -3488,6 +3491,17 @@ export const App: React.FC = () => {
       {isMainWindow && !settingsModalOpen && <PluginUpdateNotice onOpen={() => { setSettingsTab("plugins"); setSettingsModalOpen(true); }} />}
 
       {shareDialogLeaf && <ShareDialog paneId={shareDialogLeaf.paneId} title={tabTitle(shareDialogLeaf)} />}
+      {nodeAuth && (
+        <NodeConnectDialog
+          key={nodeAuth.id}
+          nodeId={nodeAuth.id}
+          reason={nodeAuth.reason}
+          defaultRelay={remoteOf(settings).relayUrl.trim()}
+          nodeRelay={nodeList.find((n) => n.id === nodeAuth.id)?.relayUrl}
+          retryPanes
+          onClose={(connected) => nodeStore.finishAuth(Boolean(connected))}
+        />
+      )}
 
       {highlightLeaf && (
         <HighlightDialog

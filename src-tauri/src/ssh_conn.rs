@@ -16,7 +16,7 @@ use crate::manager::{
     TunnelStatus,
 };
 use crate::models::{AuthType, JumpHostConfig, SessionConfig, TunnelConfig};
-use crate::net::{connect_stream, BoxedStream};
+use crate::net::BoxedStream;
 use crate::pump::OutputPump;
 use crate::shell_integration::{Injector, Step};
 
@@ -892,7 +892,6 @@ async fn establish_ssh_session(
     let mut handler = SshHandler::new(instance_id, &session.host, session.port, session.skip_host_key_check, Arc::clone(sink));
     handler.x11 = x11;
     let forwards = Arc::clone(&handler.remote_forwards);
-    let proxy = session.proxy.as_ref();
 
     let (mut target_handle, jump_guard) = match session
         .jump_host
@@ -919,7 +918,7 @@ async fn establish_ssh_session(
         }
         None => {
             let stream =
-                connect_stream(session.host.trim(), session.port, &username, proxy, Duration::from_secs(20)).await?;
+                crate::node_manager::dial_first_hop(crate::node_manager::global().as_ref(), session, session.host.trim(), session.port, &username, Duration::from_secs(20)).await?;
             let handle = client::connect_stream(Arc::clone(&cfg), stream, handler)
                 .await
                 .map_err(|e| map_connect_error(e, &session.host, session.port))?;
@@ -1011,7 +1010,9 @@ async fn connect_and_authenticate_jump(
     jump: &JumpHostConfig,
     sink: &Arc<dyn TerminalSink>,
 ) -> Result<client::Handle<SshHandler>> {
-    let stream = connect_stream(jump.host.trim(), jump.port, jump.username.trim(), session.proxy.as_ref(), Duration::from_secs(20))
+    // Only the first hop goes through the session's node (design 8.1).
+    let nodes = crate::node_manager::global();
+    let stream = crate::node_manager::dial_first_hop(nodes.as_ref(), session, jump.host.trim(), jump.port, jump.username.trim(), Duration::from_secs(20))
         .await
         .with_context(|| format!("无法连接到跳板机 {}:{}", jump.host, jump.port))?;
     let handler = SshHandler::new(instance_id, &jump.host, jump.port, session.skip_host_key_check, Arc::clone(sink));

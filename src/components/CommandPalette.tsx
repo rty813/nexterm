@@ -4,6 +4,7 @@ import { ArrowRight, Command, History, Search, SquareTerminal } from "lucide-rea
 import type { ProtocolType, SessionConfig } from "../types/domain";
 import { bestScore } from "../utils/fuzzy";
 import { looksLikeAddress, parseQuickConnectInput } from "../utils/quickConnect";
+import { nodeStore } from "../services/nodes";
 import { sessionTargetSummary } from "../utils/sessionSummary";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { useGitBashFound } from "../hooks/useGitBash";
@@ -110,7 +111,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     if (!commandsOnly) {
       // An address typed as in the quick connect bar.
-      if (looksLikeAddress(q) && parseQuickConnectInput(q)) {
+      if (looksLikeAddress(q) && parseQuickConnectInput(q, nodeStore.nodes)) {
         out.push({
           key: "connect",
           section: "connect",

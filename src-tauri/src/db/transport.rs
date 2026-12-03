@@ -82,6 +82,11 @@ impl Dialer {
                 .await
                 .with_context(|| format!("连接超时 ({host}:{port})"))?;
         }
+        if let Some(node) = crate::node_manager::session_node(&self.session) {
+            // Through a remote node: its machine dials the database.
+            let node = node.to_string();
+            return crate::node_manager::route(&node)?.open_tcp(&node, host, port, self.proxy.as_ref(), self.timeout).await;
+        }
         let tcp = net::connect_tcp(host, port, self.proxy.as_ref(), self.timeout).await?;
         Ok(Box::new(tcp))
     }

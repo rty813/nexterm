@@ -80,6 +80,23 @@ impl Session {
         Session { send, recv, send_seq: 0, recv_seq: 0 }
     }
 
+    fn from_keys(c2h: &[u8; 32], h2c: &[u8; 32], host: bool) -> Self {
+        let key = |raw: &[u8; 32]| LessSafeKey::new(UnboundKey::new(&AES_256_GCM, raw).expect("AES-256 key"));
+        let (send, recv) = if host { (key(h2c), key(c2h)) } else { (key(c2h), key(h2c)) };
+        Session { send, recv, send_seq: 0, recv_seq: 0 }
+    }
+
+    /// The host (remote node) end of a session whose keys came from another handshake
+    /// (`node::auth`): it seals with `h2c` and opens with `c2h`.
+    pub fn with_keys(c2h: &[u8; 32], h2c: &[u8; 32]) -> Self {
+        Self::from_keys(c2h, h2c, true)
+    }
+
+    /// The controller (client) end of [`Session::with_keys`]: seals with `c2h`, opens with `h2c`.
+    pub fn controller_with_keys(c2h: &[u8; 32], h2c: &[u8; 32]) -> Self {
+        Self::from_keys(c2h, h2c, false)
+    }
+
     /// The host end, once the phone's HELLO arrived and our ACCEPT nonce is chosen.
     pub fn host(secret: &[u8; SECRET_LEN], client_nonce: &[u8], host_nonce: &[u8]) -> Self {
         Self::new(secret, client_nonce, host_nonce, true)
@@ -163,5 +180,21 @@ mod tests {
         let mut host2 = Session::host(&secret, &nc, &nh);
         let echo = host2.seal(b"x");
         assert!(Session::host(&secret, &nc, &nh).open(&echo).is_none());
+    }
+
+    #[test]
+    fn explicit_keys_match_derived_keys() {
+        let (secret, nc, nh) = fixture();
+        let salt = [nc, nh].concat();
+        let (mut c2h, mut h2c) = ([0u8; 32], [0u8; 32]);
+        hkdf(&secret, &salt, "nexterm c2h", &mut c2h);
+        hkdf(&secret, &salt, "nexterm h2c", &mut h2c);
+        let mut host = Session::with_keys(&c2h, &h2c);
+        let mut client = Session::controller_with_keys(&c2h, &h2c);
+        assert_eq!(Session::with_keys(&c2h, &h2c).seal(b"hello"), Session::host(&secret, &nc, &nh).seal(b"hello"));
+        let to_host = client.seal(b"up");
+        assert_eq!(host.open(&to_host).as_deref(), Some(&b"up"[..]));
+        let to_client = host.seal(b"down");
+        assert_eq!(client.open(&to_client).as_deref(), Some(&b"down"[..]));
     }
 }

@@ -2,18 +2,14 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::Arc;
-use std::time::Duration;
 use anyhow::{Context, Result};
-use serialport::{DataBits, FlowControl, Parity, StopBits};
 
 use crate::manager::{ControlMsg, RuntimeControl, TerminalSink};
-use crate::models::{SerialConfig, SessionConfig};
+use crate::models::SessionConfig;
 
 /// List serial ports present on this machine (e.g. COM3, COM4).
 pub fn list_serial_ports() -> Vec<String> {
-    serialport::available_ports()
-        .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
-        .unwrap_or_default()
+    nexterm_core::serial::list_ports()
 }
 
 pub fn spawn_serial_session(
@@ -22,19 +18,7 @@ pub fn spawn_serial_session(
     sink: Arc<dyn TerminalSink>,
 ) -> Result<RuntimeControl> {
     let cfg = session.serial.clone().unwrap_or_default();
-    let port_name = session.host.trim().to_string();
-    if port_name.is_empty() {
-        anyhow::bail!("未指定串口号（例如 COM3）");
-    }
-
-    let port = serialport::new(&port_name, cfg.baud_rate)
-        .data_bits(data_bits(&cfg))
-        .parity(parity(&cfg))
-        .stop_bits(stop_bits(&cfg))
-        .flow_control(flow_control(&cfg))
-        .timeout(Duration::from_millis(50))
-        .open()
-        .with_context(|| format!("无法打开串口 {}（{} bps）", port_name, cfg.baud_rate))?;
+    let port = nexterm_core::serial::open(&session.host, &cfg)?;
 
     let mut reader = port.try_clone().context("克隆串口读取句柄失败")?;
     let mut writer = port;
@@ -102,39 +86,6 @@ pub fn spawn_serial_session(
     });
 
     Ok(RuntimeControl::Sync(ctrl_tx))
-}
-
-fn data_bits(cfg: &SerialConfig) -> DataBits {
-    match cfg.data_bits {
-        5 => DataBits::Five,
-        6 => DataBits::Six,
-        7 => DataBits::Seven,
-        _ => DataBits::Eight,
-    }
-}
-
-fn parity(cfg: &SerialConfig) -> Parity {
-    match cfg.parity.as_str() {
-        "odd" => Parity::Odd,
-        "even" => Parity::Even,
-        _ => Parity::None,
-    }
-}
-
-fn stop_bits(cfg: &SerialConfig) -> StopBits {
-    if cfg.stop_bits == 2 {
-        StopBits::Two
-    } else {
-        StopBits::One
-    }
-}
-
-fn flow_control(cfg: &SerialConfig) -> FlowControl {
-    match cfg.flow_control.as_str() {
-        "software" => FlowControl::Software,
-        "hardware" => FlowControl::Hardware,
-        _ => FlowControl::None,
-    }
 }
 
 /// What "local echo" shows for typed bytes: printable text as is, Enter as a new line,

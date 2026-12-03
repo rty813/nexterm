@@ -2,17 +2,18 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { anyInstalled, posixHookCommand, type HookStatus } from "../utils/agentHooks";
 import { useTranslation } from "react-i18next";
 import { backend } from "../services/backend";
-import { Globe, Keyboard, Monitor, Mouse, Palette, PanelTop, Puzzle, RefreshCw, ScrollText, Search, Settings2, TerminalSquare, X, Zap } from "lucide-react";
+import { Globe, Keyboard, Monitor, Mouse, Palette, PanelTop, Puzzle, RefreshCw, ScrollText, Search, Settings2, TerminalSquare, Waypoints, X, Zap } from "lucide-react";
 import { findSettingElement, searchSettings, type SettingsSearchHit } from "../utils/settingsSearch";
 import { closeActionOf, withCloseAction, type CloseAction } from "../utils/closeAction";
 import type { AppSettings, HttpProxyMode, HttpProxySettings, SessionConfig, SyncCategory, ThemeDefinition, UpdateInfo } from "../types/domain";
 import { LogTransferSettings, MouseSettingsEditor, TerminalSettings, XServerSettingsEditor } from "./SettingsTerminal";
 
 import { PluginManager } from "./StatusPlugins";
-export type SettingsTab = "general" | "theme" | "terminal" | "mouse" | "logs" | "xserver" | "remote" | "sync" | "triggers" | "keys" | "toolbar" | "plugins";
+export type SettingsTab = "general" | "theme" | "terminal" | "mouse" | "logs" | "xserver" | "remote" | "nodes" | "sync" | "triggers" | "keys" | "toolbar" | "plugins";
 import { KeymapEditor, ToolbarEditor } from "./SettingsExtra";
 import { TriggerEditor } from "./TriggerEditor";
 import { RemoteSettingsEditor } from "./SettingsRemote";
+import { NodeSettingsEditor } from "./SettingsNodes";
 import { SyncSettingsEditor } from "./SettingsSync";
 import { useCloseGuard } from "./useCloseGuard";
 import { FontFamilyField } from "./FontFamilyField";
@@ -27,6 +28,7 @@ const settingsSections = [
   { id: "logs", icon: ScrollText },
   { id: "xserver", icon: Monitor },
   { id: "remote", icon: Globe },
+  { id: "nodes", icon: Waypoints },
   { id: "sync", icon: RefreshCw },
   { id: "triggers", icon: Zap },
   { id: "keys", icon: Keyboard },
@@ -271,6 +273,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === "logs" && <LogTransferSettings draft={draft} onChange={setDraft} />}
           {tab === "xserver" && <XServerSettingsEditor draft={draft} onChange={setDraft} />}
           {tab === "remote" && <RemoteSettingsEditor draft={draft} onChange={setDraft} saved={settings} />}
+          {tab === "nodes" && <NodeSettingsEditor saved={settings} />}
           {tab === "sync" && (
             <SyncSettingsEditor
               draft={draft}

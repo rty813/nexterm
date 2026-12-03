@@ -87,9 +87,9 @@ export const adb = {
     need();
     return invoke<string>("adb_disconnect", { addr, via: via ?? null });
   },
-  async pair(addr: string, code: string): Promise<string> {
+  async pair(addr: string, code: string, via?: string | null): Promise<string> {
     need();
-    return invoke<string>("adb_pair", { addr, code });
+    return invoke<string>("adb_pair", { addr, code, via: via ?? null });
   },
   async enableWlan(serial: string, port?: number, via?: string | null): Promise<string> {
     need();

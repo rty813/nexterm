@@ -101,10 +101,39 @@ pub async fn adb_disconnect(addr: String, via: Option<String>) -> Result<String,
 }
 
 #[tauri::command]
-pub async fn adb_pair(addr: String, code: String) -> Result<String, String> {
+pub async fn adb_pair(addr: String, code: String, via: Option<String>) -> Result<String, String> {
+    // Through a remote node, its own adb program pairs (on the node's network).
+    if let super::route::Route::Node(node) = route_of(via.as_deref())? {
+        let (host, port) = split_host_port(addr.trim()).ok_or("请填写配对地址（IP:端口）和 6 位配对码")?;
+        let v = crate::node_manager::route(&node)
+            .map_err(err)?
+            .rpc(&node, "adb.pair", serde_json::json!({ "host": host, "port": port, "code": code.trim() }))
+            .await
+            .map_err(err)?;
+        return Ok(v.get("message").and_then(|m| m.as_str()).unwrap_or("Successfully paired").to_string());
+    }
     // pair needs a running server too.
     client::version(&super::route::Route::Local).await.map_err(err)?;
     locate::pair(&addr, &code).await.map_err(err)
+}
+
+/// `host:port` or `[v6]:port`.
+fn split_host_port(addr: &str) -> Option<(String, u16)> {
+    let (host, port) = addr.rsplit_once(':')?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port: u16 = port.parse().ok()?;
+    (!host.is_empty() && port != 0).then(|| (host.to_string(), port))
+}
+
+#[cfg(test)]
+mod pair_tests {
+    #[test]
+    fn host_port() {
+        assert_eq!(super::split_host_port("192.168.1.5:37000"), Some(("192.168.1.5".into(), 37000)));
+        assert_eq!(super::split_host_port("[fe80::1]:5555"), Some(("fe80::1".into(), 5555)));
+        assert_eq!(super::split_host_port("nohost"), None);
+        assert_eq!(super::split_host_port(":5"), None);
+    }
 }
 
 /// Switch a USB device to WLAN debugging (`adb tcpip 5555`) and return its Wi-Fi address.

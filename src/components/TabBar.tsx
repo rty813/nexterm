@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Bell, BellRing, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleX, Columns2, LoaderCircle, Lock, Plus, Rows2, Share2, SquarePlus, X } from "lucide-react";
 import { backend } from "../services/backend";
 import { shareStore, useShareStore } from "../services/shares";
+import { NodeMark } from "./NodeMark";
 import { shareOfPane, summarizeShare } from "../utils/share";
 import { agentDisplayName, type AgentStatus } from "../utils/agentStatus";
 import { tabTitle } from "../utils/layout";
@@ -400,7 +401,16 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
               }}
               title={`${title}${reported ? ` · ${t("tabbar.host")}: ${reported}` : ""}${runTip}${agentTip ? ` · ${agentTip}` : ""}${mark?.activity ? ` · ${t("tabbar.hasActivity")}` : ""} (${t("tabbar.renameHint")})`}
             >
-              {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />}
+              {leaf.session.node ? (
+                <span className="node-icon-wrap">
+                  {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />}
+                  <NodeMark node={leaf.session.node} />
+                </span>
+              ) : agent ? (
+                <AgentIcon status={agent} />
+              ) : (
+                <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />
+              )}
               {commandWatches[leaf.paneId] && (
                 <button
                   type="button"

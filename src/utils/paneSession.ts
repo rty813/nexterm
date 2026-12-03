@@ -125,7 +125,8 @@ export function findSavedLogin(sessions: SessionConfig[], parsed: SessionConfig)
   const matches = sessions.filter((session) =>
     session.protocol === "ssh" && logsInWithoutAsking(session)
     && session.host.toLowerCase() === host && session.port === parsed.port
-    && (!parsed.username || session.username === parsed.username));
+    && (!parsed.username || session.username === parsed.username)
+    && (session.node || null) === (parsed.node || null));
   return parsed.username || matches.length === 1 ? matches[0] : undefined;
 }
 

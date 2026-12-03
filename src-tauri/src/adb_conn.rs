@@ -18,7 +18,9 @@ use crate::pump::OutputPump;
 /// neither a serial nor an address, the only device that is ready.
 pub async fn resolve_device(session: &SessionConfig) -> Result<AdbDevice> {
     let cfg = session.adb.clone().unwrap_or_default();
-    let route = crate::adb::route::for_via(cfg.via.as_deref())?;
+    // Through a remote node, the device is on the node's adb server.
+    let node_via = crate::node_manager::session_node(session).map(crate::adb::route::Route::node_via);
+    let route = crate::adb::route::for_via(node_via.as_deref().or(cfg.via.as_deref()))?;
     let host = session.host.trim();
     if cfg.is_wlan() {
         if host.is_empty() {
@@ -40,6 +42,7 @@ pub async fn resolve_device(session: &SessionConfig) -> Result<AdbDevice> {
     let ready: Vec<_> = crate::adb::client::devices(&route).await?.into_iter().filter(|d| d.state == "device").collect();
     match ready.len() {
         0 if route.is_local() => bail!("没有已连接的 Android 设备：请用 USB 连接并允许 USB 调试"),
+        0 if matches!(route, crate::adb::route::Route::Node(_)) => bail!("节点上没有已连接的 Android 设备：请在节点那台电脑上用 USB 连接并允许 USB 调试"),
         0 => bail!("远端主机上没有已连接的 Android 设备（在那台主机上运行 adb devices 查看）"),
         1 => Ok(AdbDevice::on(route, ready[0].serial.clone())),
         _ => bail!("连接了多台设备，请在会话里选择一台"),

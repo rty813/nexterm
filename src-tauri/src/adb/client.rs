@@ -87,6 +87,7 @@ pub async fn server(route: &Route) -> Result<BoxedStream> {
     match route {
         Route::Local => Ok(Box::new(connect_server().await?)),
         Route::Ssh(r) => r.connect().await,
+        Route::Node(id) => Route::node_socket(id).await,
     }
 }
 

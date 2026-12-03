@@ -13,6 +13,7 @@ export function AdbSessionFields({
   port,
   onHost,
   onPort,
+  via,
 }: {
   cfg: AdbConfig;
   onCfg: (patch: Partial<AdbConfig>) => void;
@@ -20,6 +21,8 @@ export function AdbSessionFields({
   port: number;
   onHost: (host: string) => void;
   onPort: (port: number) => void;
+  /** `node:<id>`: the adb server of a remote node's machine (it starts the server itself). */
+  via?: string | null;
 }) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<AdbStatus | null>(null);
@@ -32,6 +35,17 @@ export function AdbSessionFields({
   const [pairCode, setPairCode] = useState("");
 
   const refresh = async () => {
+    if (via) {
+      setStatus(null);
+      try {
+        setDevices(await adb.devices(via));
+        setMessage("");
+      } catch (e) {
+        setDevices([]);
+        setMessage(String(e));
+      }
+      return;
+    }
     const s = await adb.status();
     setStatus(s);
     if (!s.path && !s.serverVersion) return;
@@ -46,11 +60,13 @@ export function AdbSessionFields({
 
   useEffect(() => {
     void refresh();
+    // The push updates come from this computer's server; a node's list is refreshed by hand.
+    if (via) return;
     let un: (() => void) | undefined;
     void adb.watchDevices(setDevices).then((u) => (un = u));
     return () => un?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [via]);
 
   const run = async (what: string, fn: () => Promise<string | void>) => {
     setBusy(what);
@@ -181,7 +197,7 @@ export function AdbSessionFields({
                 onClick={() =>
                   void run("tcpip", async () => {
                     const serial = cfg.serial || usbDevices.find((d) => d.state === "device")!.serial;
-                    const addr = await adb.enableWlan(serial);
+                    const addr = await adb.enableWlan(serial, undefined, via);
                     const { host: h, port: p } = splitAdbAddress(addr);
                     onCfg({ connect: "wlan" });
                     onHost(h);
@@ -215,7 +231,7 @@ export function AdbSessionFields({
               type="button"
               className="btn-primary"
               disabled={Boolean(busy) || !pairAddr.trim() || !pairCode.trim()}
-              onClick={() => void run("pair", () => adb.pair(pairAddr, pairCode))}
+              onClick={() => void run("pair", () => adb.pair(pairAddr, pairCode, via))}
             >
               {t("adb.pairNow")}
             </button>

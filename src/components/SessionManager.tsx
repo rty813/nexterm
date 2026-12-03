@@ -19,6 +19,7 @@ import { isDesktopProtocol, type ProtocolType, type SessionConfig } from "../typ
 import { sessionTargetSummary } from "../utils/sessionSummary";
 import { compactMenu, useContextMenu } from "./ContextMenu";
 import { ProtocolBadge } from "./ProtocolBadge";
+import { NodeMark } from "./NodeMark";
 import { SessionModal } from "./SessionModal";
 import { MoveGroupDialog } from "./MoveGroupDialog";
 import { hasSavedPassword } from "../utils/paneSession";
@@ -417,7 +418,10 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
                 </td>
                 <td>
                   <span className="manager-name">
-                    <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
+                    <span className="node-icon-wrap">
+                      <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
+                      {s.node && <NodeMark node={s.node} />}
+                    </span>
                     {s.label}
                   </span>
                 </td>

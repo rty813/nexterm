@@ -1,0 +1,39 @@
+[package]
+name = "nexterm-node-gui"
+version = "0.2.0"
+license = "MIT OR Apache-2.0"
+description = "Nexterm Node: runs a Nexterm remote node with a window and a tray icon"
+authors = ["Nexterm Contributors"]
+edition = "2021"
+
+[lib]
+name = "nexterm_node_gui"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "nexterm-node-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nexterm-core = { path = "../nexterm-core" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+dirs = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
+
+[features]
+# Set by `tauri build` (or pass it to cargo for a release build): serve the built frontend
+# from the exe instead of the Vite dev server.
+custom-protocol = ["tauri/custom-protocol"]

@@ -18,3 +18,7 @@ CLAUDE.local.md
 
 # One-off benchmark scratch folders (bench/.<name>/); the scripts and results stay tracked.
 bench/.*/
+/src-tauri/crates/nexterm-node-gui/gen
+# Sidecars copied by scripts/build-node-bins.mjs for `tauri build`.
+/src-tauri/binaries
+dist-node-gui

@@ -9,8 +9,15 @@ services:
     environment:
       - HOST_TOKEN=${HOST_TOKEN:-}
       - STORE_DIR=/app/store
+      - DATA_DIR=/app/data
+      # Set to 1 only when every request comes through your reverse proxy (it must set X-Forwarded-For).
+      - TRUST_PROXY=${TRUST_PROXY:-1}
     volumes:
       # Plugin store files: publish by copying into ./store, no image rebuild needed.
       - ./store:/app/store:ro
+      # Remote node registry (node id -> identity key). Losing it is recoverable: nodes re-register their ids.
+      - relay-data:/app/data
     ports:
       - "127.0.0.1:7085:8080"
+volumes:
+  relay-data:
