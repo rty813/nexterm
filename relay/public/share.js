@@ -4,6 +4,7 @@
 // the viewer with control may also fit the terminal to its window ("take over size").
 import { b64urlDecode, roomId, Session, HELLO, ACCEPT, concat } from "./crypto.js";
 import { installWidths, setWideAmbiguous } from "./ambiguous.js";
+import { installTouchSelect } from "./termselect.js";
 import { deviceName } from "./device.js";
 
 const P_JSON = 1;
@@ -37,6 +38,11 @@ const T = ZH
       take: "接管尺寸",
       giveSize: "还给电脑",
       takeTip: "把电脑上这个终端改成本窗口的行列数",
+      copy: "复制",
+      copyAll: "复制全部",
+      done: "完成",
+      copied: "已复制",
+      copyFailed: "复制失败",
       ended: {
         stopped: "分享已结束",
         expired: "分享链接已过期",
@@ -73,6 +79,11 @@ const T = ZH
       take: "Take over size",
       giveSize: "Give size back",
       takeTip: "Resize the terminal on the computer to fit this window",
+      copy: "Copy",
+      copyAll: "Copy all",
+      done: "Done",
+      copied: "Copied",
+      copyFailed: "Copy failed",
       ended: {
         stopped: "The share has ended",
         expired: "The share link has expired",
@@ -147,6 +158,13 @@ const term = new window.Terminal({
 });
 installWidths(term, window.Unicode11Addon.Unicode11Addon);
 term.open($("term-host"));
+// Long press: select and copy text (xterm.js has no touch selection).
+const touchSelect = installTouchSelect({
+  term,
+  wrap: $("term-wrap"),
+  body: $("term-body"),
+  labels: { copy: T.copy, copyAll: T.copyAll, done: T.done, copied: T.copied, failed: T.copyFailed },
+});
 
 let cols = 80;
 let rows = 24;
@@ -494,6 +512,7 @@ function onMessage(msg) {
       showGate({ title: msg.title || tabTitle, text: T.waiting, note: T.e2e });
       break;
     case "reset":
+      touchSelect.close();
       setWideAmbiguous(term, Boolean(msg.wide));
       term.reset();
       resizeTerm(msg.cols, msg.rows);

@@ -244,6 +244,48 @@ button {
   background: #1b1d23;
   -webkit-overflow-scrolling: touch;
 }
+/* long-press text selection: plain-text snapshot of the terminal (termselect.js) */
+.tsel {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #1b1d23;
+}
+.tsel-text {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  color: #d6d6d6;
+  white-space: pre;
+  -webkit-overflow-scrolling: touch;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+.tsel-content {
+  width: max-content;
+  padding: 1px 1px 56px;
+}
+.tsel-text ::selection {
+  background: #3a5a8a;
+}
+.tsel-bar {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(35, 38, 46, 0.94);
+  border: 1px solid var(--line);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tsel-bar .chip {
+  font-size: 14px;
+  padding: 6px 14px;
+}
 /* login / host key / reconnect card over the terminal */
 .term-gate {
   position: absolute;

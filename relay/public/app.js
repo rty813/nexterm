@@ -3,6 +3,7 @@
 // browse the files of its SSH tabs (download to the phone, upload from it).
 import { b64urlDecode, b64urlEncode, roomId, Session, HELLO, ACCEPT, concat } from "./crypto.js";
 import { installWidths, setWideAmbiguous } from "./ambiguous.js";
+import { installTouchSelect } from "./termselect.js";
 import { deviceName } from "./device.js";
 
 const P_JSON = 1;
@@ -1218,6 +1219,13 @@ const term = new window.Terminal({
 });
 installWidths(term, window.Unicode11Addon.Unicode11Addon);
 term.open($("term-host"));
+// Long press: select and copy text (xterm.js has no touch selection).
+const touchSelect = installTouchSelect({
+  term,
+  wrap: $("term-wrap"),
+  body: $("term-body"),
+  labels: { copy: "复制", copyAll: "复制全部", done: "完成", copied: "已复制", failed: "复制失败" },
+});
 
 /** The computer's size; the page scales the font so the columns fit the screen. */
 let remoteCols = 80;
@@ -1227,6 +1235,7 @@ function onTermMessage(msg) {
   // Ambiguous-width characters as the tab lays them out (before the screen that follows).
   setWideAmbiguous(term, Boolean(msg.wide));
   if (msg.t === "reset") {
+    touchSelect.close();
     term.reset();
     resizeTerm(msg.cols, msg.rows);
     if (currentTab) currentTab.takenBy = msg.takenBy;
@@ -1303,6 +1312,7 @@ function phoneGeometry() {
 }
 
 function openTab(tab) {
+  touchSelect.close();
   watching = tab.id;
   currentTab = tab;
   gateRetry = false;
@@ -1320,6 +1330,7 @@ function leaveTerm() {
     if (currentTab?.takenBy === "me") void cur.sendJson({ t: "release", id: watching });
     void cur.sendJson({ t: "sub", id: null });
   }
+  touchSelect.close();
   watching = null;
   currentTab = null;
   renderGate();
