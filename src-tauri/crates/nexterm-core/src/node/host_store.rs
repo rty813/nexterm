@@ -275,8 +275,13 @@ pub fn read_secret(path: &Path, purpose: &[u8]) -> Result<Option<Vec<u8>>, Strin
 /// The default data directory of the node (design 9.4), shared by `nexterm-node` and
 /// `nexterm-node-gui` so one computer has one node identity whichever program runs it:
 /// Windows `%ProgramData%\Nexterm Node` when writable, else `%LOCALAPPDATA%\Nexterm Node`;
-/// elsewhere `$XDG_DATA_HOME/nexterm-node` (or `~/.local/share/nexterm-node`).
+/// elsewhere `/var/lib/nexterm-node` for root (the system service; `sudo nexterm-node code`
+/// then finds the same node), else `$XDG_DATA_HOME/nexterm-node` (or
+/// `~/.local/share/nexterm-node`). `$NEXTERM_NODE_DIR` overrides all of them.
 pub fn default_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("NEXTERM_NODE_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     #[cfg(windows)]
     {
         if let Some(pd) = std::env::var_os("ProgramData") {
@@ -289,8 +294,24 @@ pub fn default_data_dir() -> PathBuf {
     }
     #[cfg(not(windows))]
     {
+        if is_root() {
+            return PathBuf::from("/var/lib/nexterm-node");
+        }
         dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("nexterm-node")
     }
+}
+
+/// Whether this process runs as root: /proc/self belongs to the effective user (Linux; false
+/// where there is no /proc).
+#[cfg(not(windows))]
+fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata("/proc/self").map(|m| m.uid() == 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    false
 }
 
 #[cfg(windows)]

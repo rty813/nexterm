@@ -24,7 +24,8 @@ use nexterm_core::node::control::{self, CallError, Request};
 )]
 struct Cli {
     /// 数据目录（默认：Windows 为 %ProgramData%\Nexterm Node，不可写时用 %LOCALAPPDATA%\Nexterm Node；
-    /// Linux 为 $XDG_DATA_HOME/nexterm-node 或 ~/.local/share/nexterm-node）
+    /// Linux 上 root 为 /var/lib/nexterm-node，其他用户为 $XDG_DATA_HOME/nexterm-node 或
+    /// ~/.local/share/nexterm-node；环境变量 NEXTERM_NODE_DIR 优先）
     #[arg(long, global = true, value_name = "DIR")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -331,13 +332,29 @@ async fn run(dir: &Path) -> Result<(), String> {
         let host = host.clone();
         tokio::spawn(async move { host.run().await })
     };
-    let _ = tokio::signal::ctrl_c().await;
+    stop_signal().await;
     eprintln!("[node] 正在停止…");
     host.shutdown();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), runner).await;
     ctl.abort();
     control::remove_endpoint(dir);
     Ok(())
+}
+
+/// Ctrl+C, or SIGTERM (`systemctl stop`) outside Windows.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn fmt_time(ms: u64) -> String {

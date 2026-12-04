@@ -35,13 +35,12 @@ pub fn open_request(session: &SessionConfig, cols: u16, rows: u16) -> Result<Ope
         ProtocolType::Cmd => shell("cmd"),
         ProtocolType::Wsl => shell("wsl"),
         ProtocolType::GitBash => shell("gitbash"),
-        ProtocolType::Custom => {
-            let command = session.shell_command.clone().filter(|c| !c.trim().is_empty());
-            if command.is_none() {
-                return Err("经节点运行自定义命令时必须填写命令".into());
-            }
-            pty("custom", command)
-        }
+        // Without a command: the node's usual shell (PowerShell on Windows, the login shell on
+        // Linux / macOS), which a controller cannot name without knowing the node's system.
+        ProtocolType::Custom => match session.shell_command.clone().filter(|c| !c.trim().is_empty()) {
+            Some(command) => pty("custom", Some(command)),
+            None => shell("default"),
+        },
         _ => return Err("该协议不能这样经节点连接".into()),
     })
 }
@@ -153,7 +152,9 @@ mod tests {
         s.protocol = ProtocolType::Powershell;
         assert!(matches!(open_request(&s, 100, 30), Ok(OpenRequest::Pty { ref shell, cols: 100, rows: 30, .. }) if shell == "powershell"));
         s.protocol = ProtocolType::Custom;
-        assert!(open_request(&s, 80, 24).is_err(), "a custom shell needs a command");
+        assert!(matches!(open_request(&s, 80, 24), Ok(OpenRequest::Pty { ref shell, command: None, .. }) if shell == "default"));
+        s.shell_command = Some("  ".into());
+        assert!(matches!(open_request(&s, 80, 24), Ok(OpenRequest::Pty { ref shell, .. }) if shell == "default"));
         s.shell_command = Some("bash -l".into());
         assert!(matches!(open_request(&s, 80, 24), Ok(OpenRequest::Pty { ref command, .. }) if command.as_deref() == Some("bash -l")));
         s.protocol = ProtocolType::Ssh;

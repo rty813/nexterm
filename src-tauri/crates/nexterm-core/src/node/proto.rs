@@ -250,7 +250,7 @@ pub enum OpenRequest {
     Adb,
     #[serde(rename_all = "camelCase")]
     Pty {
-        /// "powershell" | "cmd" | "wsl" | "gitbash" | "bash" | "custom"
+        /// "default" (the node's usual shell) | "powershell" | "cmd" | "wsl" | "gitbash" | "bash" | "custom"
         shell: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
@@ -278,7 +278,7 @@ fn default_rows() -> u16 {
 }
 
 /// Shells a `pty` OPEN may name.
-pub const PTY_SHELLS: &[&str] = &["powershell", "cmd", "wsl", "gitbash", "bash", "custom"];
+pub const PTY_SHELLS: &[&str] = &["default", "powershell", "cmd", "wsl", "gitbash", "bash", "custom"];
 
 impl OpenRequest {
     /// Short name of the request type ("tcp", "serial", "adb", "pty"), as in `Hello::caps`.

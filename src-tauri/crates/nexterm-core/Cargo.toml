@@ -22,7 +22,6 @@ dirs = "5"
 ring = "0.17"
 portable-pty = "0.9"
 serialport = { version = "4", default-features = false }
-tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 spake2 = { version = "0.4", default-features = false }
@@ -30,5 +29,13 @@ rand_core = { version = "0.6", default-features = false }
 curve25519-dalek = { version = "4.1", default-features = false }
 toml = "0.8"
 
+# Relay connections (wss): SChannel on Windows; rustls with ring elsewhere, so the Linux node
+# links no OpenSSL (static musl builds) and no aws-lc. With only `ring` enabled rustls picks it
+# as the default provider by itself.
 [target.'cfg(windows)'.dependencies]
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Security_Cryptography"] }
+
+[target.'cfg(not(windows))'.dependencies]
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

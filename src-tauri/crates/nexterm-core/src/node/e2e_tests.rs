@@ -460,15 +460,16 @@ async fn live_protocols() {
     eprintln!("serial.list: {}", c.mux.rpc("serial.list", json!({})).await.unwrap());
     eprintln!("shell.list: {}", c.mux.rpc("shell.list", json!({})).await.unwrap());
 
-    // ADB: the node's adb server answers host:version.
-    let (mut s, ok) = c.mux.open(OpenRequest::Adb).await.unwrap();
-    eprintln!("OPEN adb: {}", ok.info);
-    s.write_all(b"000chost:version").await.unwrap();
-    let mut b = [0u8; 12];
-    tokio::time::timeout(T, s.read_exact(&mut b)).await.unwrap().unwrap();
-    eprintln!("adb host:version -> {:?}", String::from_utf8_lossy(&b));
-    assert_eq!(&b[..4], b"OKAY");
-    drop(s);
+    // ADB: the node's adb server answers host:version (NEXTERM_NODE_NO_ADB=1: the node has none).
+    if std::env::var_os("NEXTERM_NODE_NO_ADB").is_none() {
+        let (mut s, ok) = c.mux.open(OpenRequest::Adb).await.unwrap();
+        eprintln!("OPEN adb: {}", ok.info);
+        s.write_all(b"000chost:version").await.unwrap();
+        let mut b = [0u8; 12];
+        tokio::time::timeout(T, s.read_exact(&mut b)).await.unwrap().unwrap();
+        eprintln!("adb host:version -> {:?}", String::from_utf8_lossy(&b));
+        assert_eq!(&b[..4], b"OKAY");
+    }
 
     // Serial: open and close a port of this computer.
     if let Ok(port) = std::env::var("NEXTERM_NODE_SERIAL") {
@@ -490,7 +491,7 @@ async fn live_protocols() {
     // Pseudo terminal: a command's output comes back, then EOF.
     let req = OpenRequest::Pty {
         shell: "custom".into(),
-        command: Some("cmd /c echo nexterm-live-pty".into()),
+        command: Some(if cfg!(windows) { "cmd /c echo nexterm-live-pty" } else { "sh -c \"echo nexterm-live-pty\"" }.into()),
         cwd: None,
         startup_command: None,
         env: vec![],
@@ -521,6 +522,47 @@ async fn live_protocols() {
     .await;
     eprintln!("pty output ({res:?}): {:?}", String::from_utf8_lossy(&all));
     assert!(String::from_utf8_lossy(&all).contains("nexterm-live-pty"));
+
+    // The node's default shell with the shell integration: a command's start and exit code
+    // come back as OSC 133 (on Windows: PowerShell's integration arguments).
+    const OSC_133_D: &str = "\u{1b}]133;D";
+    const DSR: &[u8] = b"\x1b[6n";
+    const DSR_REPLY: &[u8] = b"\x1b[1;1R";
+    let req = OpenRequest::Pty {
+        shell: "default".into(),
+        command: None,
+        cwd: None,
+        startup_command: Some("echo nexterm-live-default".into()),
+        env: vec![],
+        cols: 80,
+        rows: 24,
+        shell_integration: true,
+    };
+    let (mut s, ok) = c.mux.open(req).await.unwrap();
+    eprintln!("OPEN pty default: {}", ok.info);
+    let mut all = Vec::new();
+    let res = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let n = s.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            if buf[..n].windows(4).any(|w| w == DSR) {
+                s.write_all(DSR_REPLY).await?;
+            }
+            all.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&all);
+            if text.contains("nexterm-live-default") && text.contains(OSC_133_D) {
+                break;
+            }
+        }
+        std::io::Result::Ok(())
+    })
+    .await;
+    let text = String::from_utf8_lossy(&all);
+    eprintln!("default shell output ({res:?}): {text:?}");
+    assert!(text.contains("nexterm-live-default"));
+    assert!(text.contains(OSC_133_D), "no OSC 133 from the shell integration");
     c.mux.close("done");
 }
 

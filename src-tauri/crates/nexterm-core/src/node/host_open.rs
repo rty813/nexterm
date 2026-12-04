@@ -209,7 +209,9 @@ pub async fn adb_pair(data_dir: &Path, args: &Value) -> Result<Value, String> {
 
 /// The shells a `pty` OPEN may start on this machine (`shell.list`).
 pub fn list_shells() -> Value {
-    let mut shells: Vec<&str> = Vec::new();
+    // "default": the node's usual shell, whatever its system (what a controller sends for a
+    // custom pane without a command).
+    let mut shells: Vec<&str> = vec!["default"];
     if cfg!(windows) {
         shells.extend(["powershell", "cmd"]);
         if which("wsl.exe").is_some() {
@@ -235,11 +237,13 @@ pub fn pty_shell(shell: &str, command: Option<&str>) -> Result<PtyShell, OpenErr
     let unsupported = |name: &str| OpenErr::new(OpenErr::UNSUPPORTED, format!("节点（{}）不支持 {name}", std::env::consts::OS));
     Ok(match shell {
         "custom" => PtyShell::Custom(command.map(str::to_string)),
+        "default" if cfg!(windows) => PtyShell::Powershell,
+        "default" => PtyShell::Default,
         "powershell" if cfg!(windows) => PtyShell::Powershell,
         "cmd" if cfg!(windows) => PtyShell::Cmd,
         "wsl" if cfg!(windows) => PtyShell::Wsl,
         "gitbash" if cfg!(windows) => PtyShell::GitBash,
-        "bash" if !cfg!(windows) => PtyShell::Custom(Some(std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "bash".into()) + " -l")),
+        "bash" if !cfg!(windows) => PtyShell::Default,
         "bash" => PtyShell::GitBash,
         other => return Err(unsupported(other)),
     })
@@ -348,12 +352,17 @@ mod tests {
             assert_eq!(pty_shell("powershell", None).unwrap(), PtyShell::Powershell);
             assert_eq!(pty_shell("cmd", None).unwrap(), PtyShell::Cmd);
             assert_eq!(pty_shell("bash", None).unwrap(), PtyShell::GitBash);
+            assert_eq!(pty_shell("default", None).unwrap(), PtyShell::Powershell);
         } else {
             assert!(pty_shell("powershell", None).is_err());
+            assert_eq!(pty_shell("bash", None).unwrap(), PtyShell::Default);
+            assert_eq!(pty_shell("default", None).unwrap(), PtyShell::Default);
         }
         assert!(pty_shell("zsh-nope", None).is_err());
         let v = list_shells();
-        assert!(v["shells"].as_array().unwrap().iter().any(|s| s == "custom"));
+        let shells = v["shells"].as_array().unwrap();
+        assert!(shells.iter().any(|s| s == "custom"));
+        assert!(shells.iter().any(|s| s == "default"));
     }
 
     #[test]

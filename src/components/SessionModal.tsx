@@ -756,10 +756,10 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 <input
                   type="text"
                   className="text-input"
-                  placeholder="C:\Program Files\Git\bin\bash.exe --login -i"
+                  placeholder={node ? t("sessionModal.customCmdNodeHint") : "C:\\Program Files\\Git\\bin\\bash.exe --login -i"}
                   value={shellCommand}
                   onChange={(e) => setShellCommand(e.target.value)}
-                  required
+                  required={!node}
                 />
               </label>
             )}

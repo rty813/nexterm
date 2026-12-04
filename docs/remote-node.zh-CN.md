@@ -64,10 +64,36 @@ nexterm-node run
 | `nexterm-node kill <目标>` | 断开指定连接（`<连接ID>`）、单个流（`<连接ID>/<流ID>`）或整台设备 |
 | `nexterm-node pending` / `approve <编号>` / `deny <编号>` | 查看、允许或拒绝等待确认的连接请求（后台服务模式适用） |
 
-默认数据目录（可用 `--data-dir <DIR>` 覆盖）：
+默认数据目录（可用 `--data-dir <DIR>` 或环境变量 `NEXTERM_NODE_DIR` 覆盖）：
 
 - **Windows**：`%ProgramData%\Nexterm Node`（不可写时回退 `%LOCALAPPDATA%\Nexterm Node`）
-- **Linux**：`$XDG_DATA_HOME/nexterm-node` 或 `~/.local/share/nexterm-node`
+- **Linux**：root 为 `/var/lib/nexterm-node`；其他用户为 `$XDG_DATA_HOME/nexterm-node` 或 `~/.local/share/nexterm-node`
+
+### 方式三：Linux（命令行 + systemd）
+
+适合服务器、树莓派、工控机等 Linux 设备。GitHub Release 提供静态编译的 `nexterm-node-linux-x86_64.tar.gz` 和 `nexterm-node-linux-aarch64.tar.gz`（musl，不依赖系统 OpenSSL / glibc 版本），包内有 `nexterm-node` 和 systemd 服务文件 `nexterm-node.service`。
+
+```bash
+tar -xzf nexterm-node-linux-x86_64.tar.gz
+sudo install -m 755 nexterm-node /usr/local/bin/
+sudo install -m 644 nexterm-node.service /etc/systemd/system/
+
+# 登记节点（数据目录 /var/lib/nexterm-node，输出 10 位节点 ID）
+sudo nexterm-node init --relay https://relay.example.com --token <HOST_TOKEN> --name lab-server
+
+sudo systemctl enable --now nexterm-node
+journalctl -u nexterm-node -f          # 查看日志
+
+sudo nexterm-node code                 # 一次性密码
+sudo nexterm-node pending              # 等待确认的连接
+sudo nexterm-node approve <编号>
+```
+
+- 服务以 root 运行，**经节点打开的 Shell 也是 root Shell**。如果只想给控制端一个普通账号，可以在服务文件里设 `User=<用户>` 和 `Environment=NEXTERM_NODE_DIR=/var/lib/nexterm-node`，之后用该用户执行管理命令；或在 `node.toml` 里设置 `pty = false` 关闭 Shell。
+- 作为服务运行时新连接仍默认需要确认，用 `pending` / `approve` 答复；不需要时在 `node.toml` 设 `require_confirm = false`（建议同时使用永久密码 + 信任设备）。
+- 串口一般是 `/dev/ttyUSB*`、`/dev/ttyACM*`，非 root 运行时用户需要在 `dialout` 组；ADB 需要节点机上装有 `adb`（加入 PATH，或放到数据目录的 `platform-tools/` 下）。
+- 节点的身份密钥和密码校验值在 Linux 上以文件保存（权限 0600，目录 0700），没有 Windows DPAPI 那样的额外加密，请保护好数据目录。
+- 控制端连接 Linux 节点的本地 Shell 时，会话类型选 **自定义**、命令留空，即打开节点用户的登录 Shell（`$SHELL -l`，bash / zsh / fish 会自动加载 Shell 集成）；也可以填写具体命令。
 
 ## 控制端使用
 
@@ -87,7 +113,7 @@ nexterm-node run
 | **数据库（MySQL / PostgreSQL / SQL Server / ClickHouse / Redis / MongoDB）** | 由节点代为发起网络连接；**SQLite 为本地文件，不支持经节点连接** |
 | **串口（Serial）** | 列出并打开节点机上的串口设备 |
 | **Android（ADB）** | 连接节点机上的 `adb server`，支持无线配对、Shell、文件、Logcat 与 scrcpy 镜像 |
-| **本地 Shell** | 列出并在节点机上启动伪终端（PowerShell / CMD / WSL / Git Bash / Unix Shell） |
+| **本地 Shell** | 在节点机上启动伪终端（PowerShell / CMD / WSL / Git Bash；Linux 节点用「自定义」会话、命令留空打开登录 Shell） |
 
 ## 进阶：手动限制权限策略（`node.toml`）
 

@@ -28,6 +28,9 @@ pub fn preload_bundled_conpty() {
 }
 
 fn load_conpty_dll(dll: &std::path::Path) {
+    if !cfg!(windows) {
+        return;
+    }
     if !dll.is_file() {
         eprintln!("bundled ConPTY not found at {}, using the system one", dll.display());
         return;
@@ -53,9 +56,11 @@ pub enum PtyShell {
     Wsl,
     /// Git for Windows' bash (`git_bash.rs`).
     GitBash,
-    /// A command line ("double quoted" parts kept together); None or blank: powershell.exe.
+    /// A command line ("double quoted" parts kept together); None or blank: the
+    /// [`default_command`].
     Custom(Option<String>),
-    /// Any other protocol: plain powershell.exe, without the shell integration arguments.
+    /// Any other protocol: plain powershell.exe (the login shell outside Windows), without
+    /// the shell integration arguments.
     Default,
 }
 
@@ -121,11 +126,11 @@ pub fn spawn_pty(spec: PtySpec, sink: Arc<dyn OutputSink>) -> Result<PtyHandle> 
         PtyShell::Wsl => CommandBuilder::new("wsl.exe"),
         PtyShell::Custom(shell_command) => {
             let raw_cmd = shell_command
-                .as_deref()
+                .clone()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or("powershell.exe");
-            let parts = split_command_line(raw_cmd);
-            let prog = parts.first().map(String::as_str).unwrap_or("powershell.exe");
+                .unwrap_or_else(default_command);
+            let parts = split_command_line(&raw_cmd);
+            let prog = parts.first().cloned().unwrap_or_else(default_command);
             let mut c = CommandBuilder::new(prog);
             for arg in parts.iter().skip(1) {
                 c.arg(arg);
@@ -135,9 +140,15 @@ pub fn spawn_pty(spec: PtySpec, sink: Arc<dyn OutputSink>) -> Result<PtyHandle> 
             }
             c
         }
-        PtyShell::Default => CommandBuilder::new("powershell.exe"),
+        PtyShell::Default if cfg!(windows) => CommandBuilder::new("powershell.exe"),
+        PtyShell::Default => {
+            let mut c = CommandBuilder::new(login_shell());
+            c.arg("-l");
+            c
+        }
     };
 
+    let started_program = cmd.get_argv().first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     cmd.env(
         "TERM",
         if term.trim().is_empty() {
@@ -196,11 +207,21 @@ pub fn spawn_pty(spec: PtySpec, sink: Arc<dyn OutputSink>) -> Result<PtyHandle> 
                     c.args(["--exec", "sh", "-s"]);
                     c
                 }),
-                prelude: "[ -n \"${SHELL-}\" ] || SHELL=$(getent passwd \"$(id -u)\" | cut -d: -f7)",
+                prelude: "[ -n \"${SHELL-}\" ] || SHELL=$(getent passwd \"$(id -u)\" | cut -d: -f7)".into(),
             }),
             PtyShell::GitBash => git_bash.map(|bash| SideSh {
                 command: Arc::new(move || crate::git_bash::sh_command(&bash)),
-                prelude: "SHELL=/usr/bin/bash",
+                prelude: "SHELL=/usr/bin/bash".into(),
+            }),
+            // Outside Windows the pane's shell runs right here: a plain `sh -s` beside it sees
+            // the same /tmp. The upload script checks $SHELL, so it names the started program.
+            PtyShell::Custom(_) | PtyShell::Default if !cfg!(windows) => Some(SideSh {
+                command: Arc::new(|| {
+                    let mut c = Command::new("sh");
+                    c.arg("-s");
+                    c
+                }),
+                prelude: format!("SHELL={}", sh_quote(&started_program)),
             }),
             _ => None,
         }
@@ -310,7 +331,7 @@ struct SideSh {
     /// distribution and user, the same as the pane's plain `wsl.exe`.
     command: Arc<dyn Fn() -> Command + Send + Sync>,
     /// Run before the upload script (sets $SHELL, which it checks).
-    prelude: &'static str,
+    prelude: String,
 }
 
 impl SideSh {
@@ -417,6 +438,36 @@ fn drive_injection(
     });
 }
 
+/// What a custom pane without a command starts: powershell.exe on Windows, else the user's
+/// login shell as a login shell.
+fn default_command() -> String {
+    if cfg!(windows) {
+        "powershell.exe".into()
+    } else {
+        format!("{} -l", login_shell())
+    }
+}
+
+/// `$SHELL`, else bash, else /bin/sh (no spaces expected: it is split like a typed command
+/// line). A service account's nologin / false counts as none.
+pub fn login_shell() -> String {
+    pick_login_shell(std::env::var("SHELL").ok().as_deref(), std::path::Path::new("/bin/bash").is_file())
+}
+
+fn pick_login_shell(shell: Option<&str>, have_bash: bool) -> String {
+    let usable = |s: &&str| !s.is_empty() && !matches!(s.rsplit('/').next(), Some("nologin" | "false"));
+    match shell.map(str::trim).filter(usable) {
+        Some(s) => s.to_string(),
+        None if have_bash => "/bin/bash".into(),
+        None => "/bin/sh".into(),
+    }
+}
+
+/// Single-quoted for sh.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 /// Split a command line on whitespace, keeping "double quoted" segments together.
 fn split_command_line(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
@@ -449,7 +500,22 @@ fn split_command_line(input: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_command_line;
+    use super::{pick_login_shell, sh_quote, split_command_line};
+
+    #[test]
+    fn login_shell_skips_service_accounts() {
+        assert_eq!(pick_login_shell(Some("/usr/bin/zsh"), true), "/usr/bin/zsh");
+        assert_eq!(pick_login_shell(Some("/usr/sbin/nologin"), true), "/bin/bash");
+        assert_eq!(pick_login_shell(Some("/bin/false"), false), "/bin/sh");
+        assert_eq!(pick_login_shell(Some("  "), false), "/bin/sh");
+        assert_eq!(pick_login_shell(None, true), "/bin/bash");
+    }
+
+    #[test]
+    fn sh_quote_escapes_single_quotes() {
+        assert_eq!(sh_quote("/bin/bash"), "'/bin/bash'");
+        assert_eq!(sh_quote("a'b"), r"'a'\''b'");
+    }
 
     #[test]
     fn test_split_command_line_with_quotes() {
