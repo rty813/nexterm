@@ -17,8 +17,9 @@ run("npm run node-gui:release");
 run("cargo build --release --manifest-path src-tauri/Cargo.toml -p nexterm-node");
 
 const out = join(root, "src-tauri", "binaries");
+const ext = process.platform === "win32" ? ".exe" : "";
 mkdirSync(out, { recursive: true });
 for (const name of ["nexterm-node", "nexterm-node-gui"]) {
-  copyFileSync(join(target, "release", `${name}.exe`), join(out, `${name}-${triple}.exe`));
-  console.log(`sidecar: binaries/${name}-${triple}.exe`);
+  copyFileSync(join(target, "release", `${name}${ext}`), join(out, `${name}-${triple}${ext}`));
+  console.log(`sidecar: binaries/${name}-${triple}${ext}`);
 }

@@ -377,6 +377,7 @@ impl NodeStore {
         // Configs from before "all permissions" get the new defaults (and are saved), the
         // trusted devices' own policies included.
         if cfg.migrate_policies() {
+            eprintln!("[node] 已将旧版 node.toml（version < {CONFIG_VERSION}）的策略重置为默认全部放开；如需自定义限制请保留 version = {CONFIG_VERSION}");
             if let Ok(Some(json)) = read_secret(&self.path(DEVICES_FILE), PURPOSE_DEVICES) {
                 if let Ok(mut devices) = TrustedDevices::from_json(&json) {
                     if devices.reset_policies() {

@@ -256,6 +256,8 @@ pub enum OpenRequest {
         command: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        startup_command: Option<String>,
         #[serde(default)]
         env: Vec<EnvVar>,
         #[serde(default = "default_cols")]
@@ -529,6 +531,7 @@ mod tests {
                 shell: "bash".into(),
                 command: None,
                 cwd: Some("/home".into()),
+                startup_command: Some("ls".into()),
                 env: vec![EnvVar { name: "A".into(), value: "1".into() }],
                 cols: 120,
                 rows: 30,

@@ -106,6 +106,10 @@ pub struct NodeConnected {
     pub trust_error: Option<String>,
 }
 
+fn normalize_id(id: &str) -> String {
+    NodeId::parse(id).map(|n| n.as_str().to_string()).unwrap_or_else(|_| id.trim().to_string())
+}
+
 fn decode<const N: usize>(s: &str) -> Option<[u8; N]> {
     URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok()?.try_into().ok()
 }
@@ -203,26 +207,30 @@ impl NodeManager {
     }
 
     pub fn status(&self, id: &str) -> NodeStatus {
-        match self.live(id) {
+        let key = normalize_id(id);
+        match self.live(&key) {
             Some(l) => NodeStatus {
-                id: id.to_string(),
+                id: key,
                 online: true,
                 rtt_ms: l.mux.last_rtt().map(|d| d.as_millis() as u64),
                 hello: Some(l.hello.clone()),
                 error: None,
                 waiting: false,
             },
-            None => NodeStatus { id: id.to_string(), online: false, rtt_ms: None, hello: None, error: None, waiting: false },
+            None => NodeStatus { id: key, online: false, rtt_ms: None, hello: None, error: None, waiting: false },
         }
     }
 
     fn relay_for(&self, entry: Option<&NodeEntry>, explicit: Option<&str>) -> Result<String> {
-        let url = explicit
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| entry.map(|e| e.relay_url.trim().to_string()).filter(|s| !s.is_empty()))
-            .unwrap_or_else(|| (self.relay_fallback)().trim().to_string());
+        let url = match explicit {
+            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+            // Explicitly empty: caller chose the default relay instead of any saved custom one.
+            Some(_) => (self.relay_fallback)().trim().to_string(),
+            None => entry
+                .map(|e| e.relay_url.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| (self.relay_fallback)().trim().to_string()),
+        };
         if url.is_empty() {
             bail!("未设置中继地址，请在“远程访问”中配置中继");
         }
@@ -370,8 +378,17 @@ impl NodeManager {
                 Err(e) => trust_error = Some(e),
             }
         }
-        // Keep the explicitly given relay only when it differs from the fallback.
-        let store_relay = relay_url.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        // Keep the explicitly given relay only when it differs from the fallback; an explicit
+        // empty string (or matching fallback) clears a previously saved custom relay.
+        let fallback = (self.relay_fallback)();
+        let store_relay = relay_url.map(|s| {
+            let t = s.trim();
+            if t.is_empty() || t == fallback.trim() {
+                String::new()
+            } else {
+                t.to_string()
+            }
+        });
         let saved = self.update_entries(|list| {
             let i = match list.iter().position(|e| e.id == key) {
                 Some(i) => i,
@@ -399,8 +416,9 @@ impl NodeManager {
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
+        let key = normalize_id(id);
         let found = self.update_entries(|list| {
-            list.iter_mut().find(|e| e.id == id).map(|e| e.name = name.trim().to_string()).is_some()
+            list.iter_mut().find(|e| e.id == key).map(|e| e.name = name.trim().to_string()).is_some()
         })?;
         if !found {
             bail!("未找到节点 {id}");
@@ -409,11 +427,13 @@ impl NodeManager {
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
-        self.update_entries(|list| list.retain(|e| e.id != id))?;
-        let link = self.links.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        let key = normalize_id(id);
+        self.update_entries(|list| list.retain(|e| e.id != key))?;
+        self.connecting.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        let link = self.links.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         if let Some(l) = link {
             l.mux.close("节点已删除");
-            (self.emit)(&self.status(id));
+            (self.emit)(&self.status(&key));
         }
         Ok(())
     }
@@ -461,6 +481,9 @@ impl NodeManager {
     pub async fn rpc(self: &Arc<Self>, node: &str, op: &str, args: serde_json::Value) -> Result<serde_json::Value> {
         let id = NodeId::parse(node).map_err(|e| anyhow!(e))?;
         let link = self.ensure(&id).await?;
+        link.streams.fetch_add(1, Ordering::SeqCst);
+        link.generation.fetch_add(1, Ordering::SeqCst);
+        let _guard = StreamGuard { manager: self.clone(), link: link.clone() };
         link.mux.rpc(op, args).await.map_err(|e| anyhow!("节点 {}：{}", id.display(), e))
     }
 }
@@ -611,7 +634,8 @@ pub async fn node_rpc(ctx: State<'_, crate::AppContext>, id: String, op: String,
 #[tauri::command]
 pub fn node_open_host_app() -> R<()> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let gui = exe.with_file_name("nexterm-node-gui.exe");
+    let bin = if cfg!(windows) { "nexterm-node-gui.exe" } else { "nexterm-node-gui" };
+    let gui = exe.with_file_name(bin);
     if !gui.is_file() {
         return Err(format!("未找到 {}（随安装包提供，便携版需要单独下载）", gui.display()));
     }
@@ -794,6 +818,7 @@ mod tests {
         let m = NodeManager::new(dir.path().into(), Box::new(|_| {}), Box::new(|| "https://fallback".into()));
         let e = entry();
         assert_eq!(m.relay_for(Some(&e), Some(" https://given ")).unwrap(), "https://given");
+        assert_eq!(m.relay_for(Some(&e), Some("")).unwrap(), "https://fallback");
         assert_eq!(m.relay_for(Some(&e), None).unwrap(), "https://relay.example.com");
         assert_eq!(m.relay_for(None, None).unwrap(), "https://fallback");
         let none = manager(dir.path());

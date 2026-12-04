@@ -12,7 +12,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::host::{parse_device_id, NodeHost};
-use super::host_store::{write_private, CONTROL_FILE};
+use super::host_store::{read_secret, write_secret, CONTROL_FILE};
+
+const PURPOSE_CONTROL: &[u8] = b"Nexterm/node.control/v1";
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -105,7 +107,7 @@ pub async fn serve(host: NodeHost, dir: &Path) -> Result<tokio::task::JoinHandle
     let raw: [u8; 24] = crate::remote_crypto::random();
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     let ep = Endpoint { port, token: token.clone(), pid: std::process::id() };
-    write_private(&dir.join(CONTROL_FILE), &serde_json::to_vec_pretty(&ep).expect("endpoint"))
+    write_secret(&dir.join(CONTROL_FILE), PURPOSE_CONTROL, &serde_json::to_vec_pretty(&ep).expect("endpoint"))
         .map_err(|e| format!("写入 {CONTROL_FILE} 失败：{e}"))?;
     Ok(tokio::spawn(async move {
         loop {
@@ -158,9 +160,10 @@ pub enum CallError {
 
 /// Sends one request to the running node of `dir`.
 pub async fn call(dir: &Path, mut req: Request) -> Result<Value, CallError> {
-    let text = match std::fs::read(dir.join(CONTROL_FILE)) {
-        Ok(t) => t,
-        Err(_) => return Err(CallError::NotRunning),
+    let text = match read_secret(&dir.join(CONTROL_FILE), PURPOSE_CONTROL) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Err(CallError::NotRunning),
+        Err(e) => return Err(CallError::Failed(e)),
     };
     let ep: Endpoint = serde_json::from_slice(&text).map_err(|_| CallError::Failed(format!("{CONTROL_FILE} 格式无效")))?;
     let stream = match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(("127.0.0.1", ep.port))).await {

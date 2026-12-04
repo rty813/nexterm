@@ -102,19 +102,28 @@ pub async fn adb_disconnect(addr: String, via: Option<String>) -> Result<String,
 
 #[tauri::command]
 pub async fn adb_pair(addr: String, code: String, via: Option<String>) -> Result<String, String> {
-    // Through a remote node, its own adb program pairs (on the node's network).
-    if let super::route::Route::Node(node) = route_of(via.as_deref())? {
-        let (host, port) = split_host_port(addr.trim()).ok_or("请填写配对地址（IP:端口）和 6 位配对码")?;
-        let v = crate::node_manager::route(&node)
-            .map_err(err)?
-            .rpc(&node, "adb.pair", serde_json::json!({ "host": host, "port": port, "code": code.trim() }))
-            .await
-            .map_err(err)?;
-        return Ok(v.get("message").and_then(|m| m.as_str()).unwrap_or("Successfully paired").to_string());
+    match route_of(via.as_deref())? {
+        // Through a remote node, its own adb program pairs (on the node's network).
+        super::route::Route::Node(node) => {
+            let code = code.trim();
+            let (host, port) = split_host_port(addr.trim()).ok_or("请填写配对地址（IP:端口）和 6 位配对码")?;
+            if code.is_empty() {
+                return Err("请填写配对地址（IP:端口）和 6 位配对码".into());
+            }
+            let v = crate::node_manager::route(&node)
+                .map_err(err)?
+                .rpc(&node, "adb.pair", serde_json::json!({ "host": host, "port": port, "code": code }))
+                .await
+                .map_err(err)?;
+            Ok(v.get("message").and_then(|m| m.as_str()).unwrap_or("Successfully paired").to_string())
+        }
+        super::route::Route::Ssh(_) => Err("暂不支持经 SSH 窗格进行无线配对".into()),
+        super::route::Route::Local => {
+            // pair needs a running server too.
+            client::version(&super::route::Route::Local).await.map_err(err)?;
+            locate::pair(&addr, &code).await.map_err(err)
+        }
     }
-    // pair needs a running server too.
-    client::version(&super::route::Route::Local).await.map_err(err)?;
-    locate::pair(&addr, &code).await.map_err(err)
 }
 
 /// `host:port` or `[v6]:port`.

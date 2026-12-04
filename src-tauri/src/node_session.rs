@@ -22,6 +22,7 @@ pub fn open_request(session: &SessionConfig, cols: u16, rows: u16) -> Result<Ope
         shell: name.into(),
         command,
         cwd: session.working_dir.clone(),
+        startup_command: session.startup_command.clone(),
         env: session.env.clone(),
         cols,
         rows,
@@ -121,11 +122,13 @@ pub fn spawn_node_session(instance_id: String, session: SessionConfig, cols: u16
                         let _ = ctrl.resize(c, r);
                     }
                 }
-                Some(msg) = async { match ctrl_rx.as_mut() { Some(rx) => rx.recv().await, None => None } } => {
-                    if let Ctrl::Exit { code } = msg {
+                msg = async { ctrl_rx.as_mut().unwrap().recv().await }, if ctrl_rx.is_some() => match msg {
+                    Some(Ctrl::Exit { code }) => {
                         exit_code = Some(code);
                     }
-                }
+                    Some(_) => {}
+                    None => ctrl_rx = None,
+                },
                 Some(()) = close_rx.recv() => {
                     let _ = wr.shutdown().await;
                     pump.state("disconnected", Some("已断开连接".into()));

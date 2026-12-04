@@ -38,6 +38,9 @@ const CONNECT_TIMEOUT_MAX: Duration = Duration::from_secs(60);
 const MAX_DEVICE_NAME: usize = 64;
 /// How often a waiting connection is told it still waits (AUTH_PENDING).
 const PENDING_EVERY: Duration = Duration::from_secs(5);
+/// Cap on sealed frames buffered while waiting for the owner's approval.
+const MAX_EARLY_FRAMES: usize = 64;
+const MAX_EARLY_BYTES: usize = 256 * 1024;
 
 /// How a link ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +292,7 @@ async fn wait_for_owner(
     }
     let deadline = TokioInstant::now() + wait;
     let mut tick = tokio::time::interval(PENDING_EVERY);
+    let mut early_bytes: usize = 0;
     let result = loop {
         tokio::select! {
             a = &mut answer => break if a.unwrap_or(false) { Ok(()) } else { Err(RejectReason::Declined) },
@@ -300,7 +304,13 @@ async fn wait_for_owner(
             // Sealed frames (keepalives) are kept for the session; the controller gone means
             // there is nothing left to confirm.
             frame = rx.recv() => match frame {
-                Some(f) => early.push(f),
+                Some(f) => {
+                    if early.len() >= MAX_EARLY_FRAMES || early_bytes.saturating_add(f.len()) > MAX_EARLY_BYTES {
+                        break Err(RejectReason::Malformed);
+                    }
+                    early_bytes += f.len();
+                    early.push(f);
+                }
                 None => break Err(RejectReason::Declined),
             },
         }
@@ -720,11 +730,19 @@ impl OpenHandler for HostOpener {
                     Ok(()) => host_open::open_adb(inner.store.dir()).await,
                     Err(d) => Err(d.into()),
                 },
-                OpenRequest::Pty { shell, command, cwd, env, cols, rows, .. } => {
+                OpenRequest::Pty { shell, command, cwd, startup_command, env, cols, rows, .. } => {
                     let custom = shell == "custom";
                     match policy.check_pty(custom).map_err(OpenErr::from).and_then(|()| host_open::pty_shell(&shell, command.as_deref())) {
                         Ok(program) => host_open::open_pty(
-                            host_open::PtyRequest { shell: program, cwd, env, cols, rows, instance: format!("node-{sid}-{}", ctx.stream) },
+                            host_open::PtyRequest {
+                                shell: program,
+                                cwd,
+                                startup_command,
+                                env,
+                                cols,
+                                rows,
+                                instance: format!("node-{sid}-{}", ctx.stream),
+                            },
                             ctx.ctrl_rx,
                         ),
                         Err(e) => Err(e),

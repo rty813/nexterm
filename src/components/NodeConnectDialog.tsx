@@ -45,9 +45,10 @@ export const NodeConnectDialog: React.FC<Props> = ({ nodeId, reason, defaultRela
     setBusy(true);
     setError("");
     try {
-      // Only an address that differs from the remote access relay is saved with the node.
+      // Only an address that differs from the remote access relay is saved with the node;
+      // pass "" when clearing a previously saved custom relay back to the default.
       const r = relay.trim();
-      const explicit = r && r !== defaultRelay.trim() ? r : undefined;
+      const explicit = r && r !== defaultRelay.trim() ? r : nodeRelay ? "" : undefined;
       const res = await backend.nodeConnect(id, password, trust, explicit);
       nodeStore.upsert(res.node, res.status);
       setConnected(res);

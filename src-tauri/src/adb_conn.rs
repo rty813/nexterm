@@ -27,7 +27,15 @@ pub async fn resolve_device(session: &SessionConfig) -> Result<AdbDevice> {
             bail!("请填写设备的 IP 地址");
         }
         let port = if session.port == 0 || session.port == 22 { 5555 } else { session.port };
-        let addr = if host.contains(':') && !host.starts_with('[') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+        let addr = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{host}]:{port}")
+        } else if host.starts_with('[') && host.ends_with(']') {
+            format!("{host}:{port}")
+        } else if host.contains(':') {
+            host.to_string()
+        } else {
+            format!("{host}:{port}")
+        };
         // Already listed (connected earlier, or by Android Studio): no reconnect needed.
         let listed = crate::adb::client::devices(&route).await?;
         if !listed.iter().any(|d| d.serial == addr && d.state == "device") {

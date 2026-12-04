@@ -239,7 +239,7 @@ async fn real_node_and_real_controller_over_relay() {
         other => panic!("{:?}", other.map(|_| ())),
     }
     // The strict policy has no remote shell.
-    match c.mux.open(OpenRequest::Pty { shell: "cmd".into(), command: None, cwd: None, env: vec![], cols: 80, rows: 24, shell_integration: false }).await {
+    match c.mux.open(OpenRequest::Pty { shell: "cmd".into(), command: None, cwd: None, startup_command: None, env: vec![], cols: 80, rows: 24, shell_integration: false }).await {
         Err(MuxError::Open(e)) => assert_eq!(e.code, OpenErr::DENIED, "{e:?}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
@@ -492,6 +492,7 @@ async fn live_protocols() {
         shell: "custom".into(),
         command: Some("cmd /c echo nexterm-live-pty".into()),
         cwd: None,
+        startup_command: None,
         env: vec![],
         cols: 80,
         rows: 24,

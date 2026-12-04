@@ -209,3 +209,33 @@ test("node joins are limited per source IP", async () => {
   assert.equal(await upgradeStatus(url, { "x-forwarded-for": "203.0.113.2" }), 404);
   p.r.server.close();
 });
+
+test("node registration is rate-limited per source IP and capped by maxNodes", async () => {
+  const s = await startRelay({ dataDir: "", regLimit: 2, maxNodes: 2 });
+  const a = identity();
+  const b = identity();
+  const c = identity();
+  const ra = await register(s.base, a);
+  assert.equal(ra.reply.t, "ready");
+  ra.ws.close();
+  const rb = await register(s.base, b);
+  assert.equal(rb.reply.t, "ready");
+  rb.ws.close();
+  // 3rd registration from the same IP hits 429.
+  assert.equal(await upgradeStatus(`${s.base}?role=node&pub=${c.pub}&token=tok`), 429);
+  s.r.server.close();
+
+  // Registry cap rejects new keys with 4001 while allowing existing keys to re-register.
+  const cap = await startRelay({ dataDir: "", regLimit: 10, maxNodes: 1 });
+  const k1 = identity();
+  const k2 = identity();
+  const r1 = await register(cap.base, k1);
+  assert.equal(r1.reply.t, "ready");
+  r1.ws.close();
+  const r1Again = await register(cap.base, k1);
+  assert.deepEqual(r1Again.reply, { t: "ready", id: r1.reply.id });
+  r1Again.ws.close();
+  const r2 = await register(cap.base, k2);
+  assert.deepEqual(r2.reply, { closed: 4001 });
+  cap.r.server.close();
+});

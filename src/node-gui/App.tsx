@@ -184,9 +184,18 @@ const ConfirmHost: React.FC = () => {
  *  this window hosts the node or watches `nexterm-node run`); declined when the time runs out. */
 const ApprovalHost: React.FC<{ snap: Snapshot }> = ({ snap }) => {
   const { t } = useTranslation();
-  const [answered, setAnswered] = useState<number[]>([]);
+  const [answered, setAnswered] = useState<string[]>([]);
   const [, setTick] = useState(0);
-  const pending = (snap.status?.pending ?? []).filter((r) => !answered.includes(r.id) && r.expiresAt > Date.now());
+  const keyOf = (r: { id: number; expiresAt: number }) => `${r.id}:${r.expiresAt}`;
+  const rawPending = snap.status?.pending ?? [];
+  useEffect(() => {
+    const active = new Set(rawPending.map(keyOf));
+    setAnswered((list) => {
+      const next = list.filter((k) => active.has(k));
+      return next.length === list.length ? list : next;
+    });
+  }, [rawPending]);
+  const pending = rawPending.filter((r) => !answered.includes(keyOf(r)) && r.expiresAt > Date.now());
   const a = pending[0];
   useEffect(() => {
     if (!a) return;
@@ -195,8 +204,11 @@ const ApprovalHost: React.FC<{ snap: Snapshot }> = ({ snap }) => {
   }, [a]);
   if (!a) return null;
   const answer = (allow: boolean) => {
-    setAnswered((list) => [...list, a.id]);
-    void api.answerApproval(a.id, allow).catch(() => undefined);
+    const k = keyOf(a);
+    setAnswered((list) => (list.includes(k) ? list : [...list, k]));
+    void api.answerApproval(a.id, allow).catch(() => {
+      setAnswered((list) => list.filter((x) => x !== k));
+    });
   };
   const who = a.deviceName || a.peer;
   const secs = Math.max(0, Math.ceil((a.expiresAt - Date.now()) / 1000));

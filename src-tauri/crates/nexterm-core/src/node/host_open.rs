@@ -248,7 +248,6 @@ pub fn pty_shell(shell: &str, command: Option<&str>) -> Result<PtyShell, OpenErr
 /// Pty output -> the stream; the end of the program ends the stream.
 struct PipeSink {
     out: mpsc::Sender<Vec<u8>>,
-    done: Arc<AtomicBool>,
 }
 
 impl OutputSink for PipeSink {
@@ -263,9 +262,12 @@ impl OutputSink for PipeSink {
 
     fn emit_state(&self, _instance_id: &str, status: &str, _message: Option<String>) {
         if status == "disconnected" || status == "error" {
-            self.done.store(true, Ordering::Release);
             // An empty chunk tells the pump the program ended.
-            let _ = self.out.try_send(Vec::new());
+            if tokio::runtime::Handle::try_current().is_ok() {
+                let _ = self.out.try_send(Vec::new());
+            } else {
+                let _ = self.out.blocking_send(Vec::new());
+            }
         }
     }
 }
@@ -273,6 +275,7 @@ impl OutputSink for PipeSink {
 pub struct PtyRequest {
     pub shell: PtyShell,
     pub cwd: Option<String>,
+    pub startup_command: Option<String>,
     pub env: Vec<EnvVar>,
     pub cols: u16,
     pub rows: u16,
@@ -281,10 +284,9 @@ pub struct PtyRequest {
 
 /// Starts the program in a pseudo terminal on this machine. CTRL resize from the controller
 /// resizes it; the controller closing the stream closes the terminal.
-pub fn open_pty(req: PtyRequest, mut ctrl_rx: mpsc::UnboundedReceiver<Ctrl>) -> Result<(BoxedStream, Value), OpenErr> {
+pub fn open_pty(req: PtyRequest, ctrl_rx: mpsc::UnboundedReceiver<Ctrl>) -> Result<(BoxedStream, Value), OpenErr> {
     let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
-    let done = Arc::new(AtomicBool::new(false));
-    let sink = Arc::new(PipeSink { out: out_tx, done: done.clone() });
+    let sink = Arc::new(PipeSink { out: out_tx });
     let spec = PtySpec {
         instance_id: req.instance,
         shell: req.shell,
@@ -293,7 +295,7 @@ pub fn open_pty(req: PtyRequest, mut ctrl_rx: mpsc::UnboundedReceiver<Ctrl>) -> 
         term: String::new(),
         // Blank keeps the node's current folder; None starts in the home folder.
         working_dir: req.cwd.filter(|c| !c.trim().is_empty()),
-        startup_command: None,
+        startup_command: req.startup_command.filter(|s| !s.trim().is_empty()),
         env: Vec::new(),
         session_env: req.env,
     };
@@ -310,6 +312,7 @@ pub fn open_pty(req: PtyRequest, mut ctrl_rx: mpsc::UnboundedReceiver<Ctrl>) -> 
     });
     tokio::spawn(async move {
         let mut buf = vec![0u8; 16 * 1024];
+        let mut ctrl_rx = Some(ctrl_rx);
         loop {
             tokio::select! {
                 r = rd.read(&mut buf) => match r {
@@ -320,18 +323,17 @@ pub fn open_pty(req: PtyRequest, mut ctrl_rx: mpsc::UnboundedReceiver<Ctrl>) -> 
                         }
                     }
                 },
-                c = ctrl_rx.recv() => match c {
+                c = async { ctrl_rx.as_mut().unwrap().recv().await }, if ctrl_rx.is_some() => match c {
                     Some(Ctrl::Resize { cols, rows }) => {
                         let _ = handle.send(ControlMsg::Resize(cols, rows));
                     }
                     Some(_) => {}
-                    None => {}
+                    None => ctrl_rx = None,
                 },
             }
         }
         let _ = handle.send(ControlMsg::Close);
     });
-    let _ = done;
     Ok((Box::new(mine), json!({ "os": std::env::consts::OS })))
 }
 
@@ -382,6 +384,7 @@ mod tests {
         let req = PtyRequest {
             shell: PtyShell::Custom(Some(cmd.into())),
             cwd: Some(String::new()),
+            startup_command: None,
             env: Vec::new(),
             cols: 80,
             rows: 24,

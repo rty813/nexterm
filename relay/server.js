@@ -51,7 +51,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_FRAME = 4 * 1024 * 1024;
 /** A browser that cannot keep up is dropped (it reconnects and gets a fresh screen). */
 const CLIENT_BUFFER_LIMIT = 8 * 1024 * 1024;
+/** A client flooding a stalled host is dropped before the relay's memory grows without bound. */
+const HOST_BUFFER_LIMIT = 16 * 1024 * 1024;
 const MAX_CLIENTS_PER_ROOM = 16;
+const DEFAULT_MAX_NODES = 10_000;
+const SEEN_SAVE_INTERVAL_MS = 60_000;
 const ROOM_RE = /^[0-9a-f]{32}$/;
 const NODE_ID_RE = /^[1-9][0-9]{9}$/;
 const PUB_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -79,8 +83,9 @@ function verifyNodeSig(pub, nonce, sig) {
 }
 
 /** id -> {id, pub, createdAt, lastSeen}, kept in <dataDir>/nodes.json (memory only without dataDir). */
-function nodeRegistry(dataDir, log) {
+function nodeRegistry(dataDir, log, maxNodes = DEFAULT_MAX_NODES) {
   const nodes = new Map();
+  const lastSavedSeen = new Map();
   const file = dataDir ? path.join(dataDir, "nodes.json") : "";
   if (file) {
     try {
@@ -110,33 +115,42 @@ function nodeRegistry(dataDir, log) {
   return {
     nodes,
     get: (id) => nodes.get(id),
-    /** Binds pub to an id (wanted when free or already ours); returns the id, or null when taken. */
+    /** Binds pub to an id (wanted when free or already ours); returns the id, or null when taken/full. */
     register(pub, wanted) {
       const now = new Date().toISOString();
       if (wanted) {
         const cur = nodes.get(wanted);
         if (cur && cur.pub !== pub) return null;
+        if (!cur && nodes.size >= maxNodes) return null;
         nodes.set(wanted, { id: wanted, pub, createdAt: cur?.createdAt ?? now, lastSeen: now });
+        lastSavedSeen.set(wanted, Date.now());
         save();
         return wanted;
       }
       for (const n of nodes.values()) {
         if (n.pub === pub) {
           n.lastSeen = now;
+          lastSavedSeen.set(n.id, Date.now());
           save();
           return n.id;
         }
       }
+      if (nodes.size >= maxNodes) return null;
       const id = freshId();
       nodes.set(id, { id, pub, createdAt: now, lastSeen: now });
+      lastSavedSeen.set(id, Date.now());
       save();
       return id;
     },
     seen(id) {
       const n = nodes.get(id);
       if (!n) return;
-      n.lastSeen = new Date().toISOString();
-      save();
+      const nowMs = Date.now();
+      n.lastSeen = new Date(nowMs).toISOString();
+      if (nowMs - (lastSavedSeen.get(id) ?? 0) >= SEEN_SAVE_INTERVAL_MS) {
+        lastSavedSeen.set(id, nowMs);
+        save();
+      }
     },
   };
 }
@@ -240,6 +254,9 @@ export function createRelay({
   trustProxy = false,
   joinLimit = 30,
   joinWindowMs = 60_000,
+  regLimit = 20,
+  regWindowMs = 60_000,
+  maxNodes = DEFAULT_MAX_NODES,
   authTimeoutMs = 10_000,
   log = () => {},
   pingMs = 25_000,
@@ -248,8 +265,9 @@ export function createRelay({
   const rooms = new Map();
   let nextId = 1;
   const files = staticFiles();
-  const registry = nodeRegistry(dataDir, log);
+  const registry = nodeRegistry(dataDir, log, maxNodes);
   const joins = rateLimiter(joinLimit, joinWindowMs);
+  const regs = rateLimiter(regLimit, regWindowMs);
   const nodeRoom = (id) => `node:${id}`;
 
   const room = (id) => {
@@ -332,6 +350,7 @@ export function createRelay({
       if (id !== null && !NODE_ID_RE.test(id)) return reject(400, "Bad Request");
       if (pub !== null ? !ed25519Key(pub) : id === null) return reject(400, "Bad Request");
       if (hostToken && q.get("token") !== hostToken) return reject(401, "Unauthorized");
+      if (pub !== null && !regs.allow(clientIp(req, trustProxy))) return reject(429, "Too Many Requests");
       if (pub === null && !registry.get(id)) return reject(404, "Not Found");
       return accept((ws) => onNode(ws, pub, id));
     }
@@ -441,8 +460,12 @@ export function createRelay({
     if (r.host) r.host.send(header(JOIN, cid));
     else ws.send(JSON.stringify({ t: "host-down" }));
     ws.on("message", (data, isBinary) => {
-      if (!isBinary) return;
-      r.host?.send(header(DATA, cid, data));
+      if (!isBinary || !r.host || r.host.readyState !== r.host.OPEN) return;
+      if (r.host.bufferedAmount > HOST_BUFFER_LIMIT) {
+        ws.terminate();
+        return;
+      }
+      r.host.send(header(DATA, cid, data));
     });
     ws.on("close", () => {
       r.clients.delete(cid);
@@ -468,6 +491,7 @@ export function createRelay({
       ws.ping();
     }
     joins.sweep();
+    regs.sweep();
   }, pingMs);
   server.on("close", () => clearInterval(timer));
 

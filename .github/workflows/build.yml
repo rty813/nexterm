@@ -59,7 +59,7 @@ jobs:
         run: npm run build
 
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --lib
 
       # Database drivers use SChannel (native-tls) or rustls + ring: a feature that pulls in
       # aws-lc-rs or a vendored OpenSSL would need NASM / Perl to build (see CLAUDE.md, db/).

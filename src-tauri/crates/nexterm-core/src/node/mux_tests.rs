@@ -498,6 +498,7 @@ async fn ctrl_resize_and_exit() {
         shell: "bash".into(),
         command: None,
         cwd: None,
+        startup_command: None,
         env: vec![],
         cols: 80,
         rows: 24,

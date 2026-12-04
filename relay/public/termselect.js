@@ -15,8 +15,15 @@ const MOVE_TOLERANCE = 10;
  */
 export function installTouchSelect({ term, wrap, body, labels }) {
   let timer = 0;
+  let closeTimer = 0;
   let start = null;
   let overlay = null;
+  let lastSelected = "";
+
+  const onSelectionChange = () => {
+    const text = selectedText();
+    if (text) lastSelected = text;
+  };
 
   // No callout / context menu of the browser on the terminal itself.
   wrap.style.webkitTouchCallout = "none";
@@ -105,16 +112,18 @@ export function installTouchSelect({ term, wrap, body, labels }) {
       bar.append(b);
       return b;
     };
-    const copyBtn = button(labels.copy, "chip on", () => void copy(selectedText(), copyBtn));
+    const copyBtn = button(labels.copy, "chip on", () => void copy(selectedText() || lastSelected, copyBtn));
     const allBtn = button(labels.copyAll, "chip", () => void copy(allText(), allBtn));
     button(labels.done, "chip", close);
 
     overlay.append(scroller, bar);
     body.append(overlay);
+    document.addEventListener("selectionchange", onSelectionChange);
     // Same rows and columns in view as the terminal had.
     scroller.scrollTop = buf.viewportY * cell.height + wrap.scrollTop;
     scroller.scrollLeft = wrap.scrollLeft;
     selectWordAt(x, y, content);
+    lastSelected = selectedText();
   }
 
   function selectedText() {
@@ -142,10 +151,17 @@ export function installTouchSelect({ term, wrap, body, labels }) {
     if (!text) return;
     const ok = await writeClipboard(text);
     btn.textContent = ok ? labels.copied : labels.failed;
-    if (ok) setTimeout(close, 600);
+    if (ok) {
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(close, 600);
+    }
   }
 
   function close() {
+    clearTimeout(closeTimer);
+    closeTimer = 0;
+    lastSelected = "";
+    document.removeEventListener("selectionchange", onSelectionChange);
     if (!overlay) return;
     const sel = window.getSelection();
     if (sel && overlay.contains(sel.anchorNode)) sel.removeAllRanges();
