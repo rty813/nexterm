@@ -101,6 +101,16 @@ export interface HostKeyPromptPayload {
   kind?: "ssh" | "rdp";
 }
 
+/** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */
+export interface McpDesktopPointer {
+  instanceId: string;
+  x: number;
+  y: number;
+  /** A click just happened ("left" | "right" | "middle" | "double"), the button is held
+   *  ("down"), or the mouse is dragging ("drag"). */
+  click: "left" | "right" | "middle" | "double" | "down" | "drag" | null;
+}
+
 /** Input for an RDP / VNC pane (Rust `desktop::InputEvent`); coordinates in remote pixels. */
 export type DesktopInput =
   | { type: "key"; code: string; key: string; down: boolean }
@@ -709,6 +719,12 @@ export const backend = {
   async onDesktopClipboard(handler: (p: { instanceId: string; text: string }) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<{ instanceId: string; text: string }>("desktop-clipboard", (e) => handler(e.payload));
+  },
+
+  /** Where an MCP agent put the mouse on a remote desktop (remote pixels), for its pointer. */
+  async onMcpDesktopPointer(handler: (p: McpDesktopPointer) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<McpDesktopPointer>("mcp-desktop-pointer", (e) => handler(e.payload));
   },
 
   async disconnectTerminal(instanceId: string): Promise<void> {

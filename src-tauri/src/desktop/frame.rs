@@ -240,6 +240,27 @@ struct OutState {
     sent: u32,
     acked: u32,
     last_send: Instant,
+    /// Pixel writes so far (MCP: did a new picture arrive?).
+    version: u64,
+    /// Desktop size changes so far (MCP: are screenshot coordinates still valid?).
+    generation: u32,
+    last_change: Instant,
+}
+
+impl OutState {
+    fn changed(&mut self, written: Rect) {
+        if !written.is_empty() {
+            self.version += 1;
+            self.last_change = Instant::now();
+        }
+    }
+}
+
+/// A copy of the framebuffer (or part of it) for an MCP screenshot.
+pub struct Snapshot {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// The framebuffer shared by a session's protocol task (writes) and the pane's
@@ -258,6 +279,9 @@ impl FrameOut {
                 sent: 0,
                 acked: 0,
                 last_send: Instant::now(),
+                version: 0,
+                generation: 0,
+                last_change: Instant::now(),
             }),
             sink,
         }
@@ -277,6 +301,8 @@ impl FrameOut {
         let mut st = self.lock();
         st.fb = Framebuffer::new(width, height);
         st.dirty.clear();
+        st.generation = st.generation.wrapping_add(1);
+        st.last_change = Instant::now();
         let (w, h) = (st.fb.width, st.fb.height);
         self.sink.send(encode_resize(w, h));
         // The resize message clears the canvas. A full black pixel batch would only
@@ -288,6 +314,7 @@ impl FrameOut {
         let mut st = self.lock();
         let written = st.fb.put(rect, src, src_stride, src_x, src_y);
         st.dirty.add(written);
+        st.changed(written);
     }
 
     /// Publish the latest decoded RDP pixels for one paint interval as a single batch.
@@ -296,6 +323,7 @@ impl FrameOut {
         for rect in rects {
             let written = st.fb.put(rect, image, stride, 0, 0);
             st.dirty.add(written);
+            st.changed(written);
         }
         self.flush_locked(&mut st);
     }
@@ -304,6 +332,7 @@ impl FrameOut {
         let mut st = self.lock();
         let written = st.fb.copy_within(src, dst_x, dst_y);
         st.dirty.add(written);
+        st.changed(written);
     }
 
     /// Send the dirty region now unless the pane is behind.
@@ -320,6 +349,35 @@ impl FrameOut {
             st.acked = seq;
         }
         self.flush_locked(&mut st);
+    }
+
+    /// Pixel writes so far; grows with every change of the picture.
+    pub fn version(&self) -> u64 {
+        self.lock().version
+    }
+
+    /// Desktop size changes so far (a reconnect starts with a resize too).
+    pub fn generation(&self) -> u32 {
+        self.lock().generation
+    }
+
+    /// How long the picture has not changed.
+    pub fn quiet_for(&self) -> Duration {
+        self.lock().last_change.elapsed()
+    }
+
+    /// The latest pixels of `rect` (clipped; `None` = the whole desktop), whether or not
+    /// the pane has drawn them. `None` before the desktop has a size.
+    pub fn snapshot(&self, rect: Option<Rect>) -> Option<Snapshot> {
+        let st = self.lock();
+        let (w, h) = (st.fb.width, st.fb.height);
+        let rect = rect.unwrap_or(Rect::new(0, 0, w, h)).clip(w, h);
+        if rect.is_empty() {
+            return None;
+        }
+        let mut rgba = Vec::with_capacity(rect.area() as usize * 4);
+        st.fb.extract(rect, &mut rgba);
+        Some(Snapshot { width: rect.w, height: rect.h, rgba })
     }
 
     /// Batches sent and not yet drawn.
@@ -499,5 +557,36 @@ mod tests {
         out.ack(1);
         out.ack(99);
         assert_eq!(out.in_flight(), 2);
+    }
+
+    #[test]
+    fn snapshot_has_latest_pixels_even_when_the_pane_is_behind() {
+        let sink = Collect::default();
+        let out = FrameOut::new(Box::new(sink.clone()));
+        assert!(out.snapshot(None).is_none());
+        out.resize(4, 2);
+        assert_eq!(out.generation(), 1);
+        assert_eq!(out.version(), 0);
+        for _ in 0..WINDOW {
+            out.put(Rect::new(0, 0, 1, 1), &[1, 2, 3, 0], 4, 0, 0);
+            out.flush();
+        }
+        // The pane acknowledges nothing: further pixels are held back, but still land.
+        out.put(Rect::new(3, 1, 1, 1), &[9, 8, 7, 0], 4, 3, 1);
+        out.flush();
+        assert_eq!(out.in_flight(), WINDOW);
+        assert_eq!(out.version(), u64::from(WINDOW) + 1);
+        let all = out.snapshot(None).unwrap();
+        assert_eq!((all.width, all.height), (4, 2));
+        assert_eq!(&all.rgba[..4], &[1, 2, 3, 0xFF]);
+        assert_eq!(&all.rgba[28..32], &[9, 8, 7, 0xFF]);
+        let part = out.snapshot(Some(Rect::new(3, 1, 10, 10))).unwrap();
+        assert_eq!((part.width, part.height), (1, 1));
+        assert_eq!(part.rgba, vec![9, 8, 7, 0xFF]);
+        // Empty writes are not changes; a new size is a new generation.
+        out.put(Rect::new(10, 10, 1, 1), &[0; 4], 4, 10, 10);
+        assert_eq!(out.version(), u64::from(WINDOW) + 1);
+        out.resize(8, 8);
+        assert_eq!(out.generation(), 2);
     }
 }

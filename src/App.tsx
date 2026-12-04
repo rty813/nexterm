@@ -31,7 +31,8 @@ import {
 } from "./utils/layout";
 import { canReuseSsh, duplicateReusesSsh } from "./utils/duplicate";
 import { dropZoneAt, type DropHint } from "./utils/dropZones";
-import { isLogcatSession, isTerminalSession, type LogcatPrefs } from "./types/domain";
+import { isDesktopProtocol, isLogcatSession, isTerminalSession, type LogcatPrefs } from "./types/domain";
+import { missingDesktopCredentials } from "./utils/desktopView";
 import { dbPaneDirty } from "./services/dbPanes";
 import { adbDeviceLabel, adbSerialOf, adbSessionFor, logcatSessionOf } from "./utils/adbSession";
 import { AdbScreenPanel } from "./components/AdbScreenPanel";
@@ -2176,9 +2177,11 @@ export const App: React.FC = () => {
       return;
     }
     const pane = openSessionInNewTab(session);
-    // Same rule as the pane's own login prompt: no connection until the user types these.
+    // Same rule as the pane's own login prompt: no connection until the user types these
+    // (an RDP pane with NLA asks for its credentials before connecting, too).
     const needsLogin =
-      session.protocol === "ssh" && (!session.username.trim() || (session.authType === "password" && !hasSavedLogin(session)));
+      (session.protocol === "ssh" && (!session.username.trim() || (session.authType === "password" && !hasSavedLogin(session)))) ||
+      missingDesktopCredentials(session) !== null;
     void backend.mcpOpenRespond(req.requestId, { accept: true, pane, needsLogin, title: session.label });
   };
 
@@ -3551,14 +3554,22 @@ export const App: React.FC = () => {
           const leaf = findLeaf(ws.root, req.instanceId);
           const name = leaf ? tabTitle(leaf) : req.title;
           const isDb = leaf?.session.protocol === "database";
+          const isDesktop = leaf ? isDesktopProtocol(leaf.session.protocol) : false;
+          const vars = { client: req.client, name };
           return (
             <AiRequestDialog
               key={req.requestId}
               requestKey={req.requestId}
-              title={isDb ? t("ai.requestDbTitle", { client: req.client }) : req.resume ? t("ai.requestResumeTitle", { client: req.client }) : t("ai.requestTitle", { client: req.client })}
-              message={isDb ? t("ai.requestDbMessage", { client: req.client, name }) : t("ai.requestMessage", { client: req.client, name })}
+              title={
+                isDb
+                  ? t("ai.requestDbTitle", vars)
+                  : isDesktop
+                    ? t(req.resume ? "ai.requestDesktopResumeTitle" : "ai.requestDesktopTitle", vars)
+                    : t(req.resume ? "ai.requestResumeTitle" : "ai.requestTitle", vars)
+              }
+              message={t(isDb ? "ai.requestDbMessage" : isDesktop ? "ai.requestDesktopMessage" : "ai.requestMessage", vars)}
               reason={req.reason}
-              note={isDb ? t("ai.requestDbNote") : t("ai.requestNote")}
+              note={t(isDb ? "ai.requestDbNote" : isDesktop ? "ai.requestDesktopNote" : "ai.requestNote")}
               allowLabel={t("ai.requestAllow")}
               more={myAiRequests.length - 1 + aiOpenRequests.length}
               onAnswer={(accept) => answerAiRequest(req, accept)}
@@ -3576,13 +3587,12 @@ export const App: React.FC = () => {
               : t("ai.openTargetMessage", { client: aiOpenRequests[0].client, target: aiOpenRequests[0].label })
           }
           reason={aiOpenRequests[0].reason}
-          note={
-            (aiOpenRequests[0].sessionId
-              ? sessions.find((s) => s.id === aiOpenRequests[0].sessionId)?.protocol === "database"
-              : parseQuickConnectInput(aiOpenRequests[0].label)?.protocol === "database")
-              ? t("ai.openDbNote")
-              : t("ai.openNote")
-          }
+          note={(() => {
+            const protocol = aiOpenRequests[0].sessionId
+              ? sessions.find((s) => s.id === aiOpenRequests[0].sessionId)?.protocol
+              : parseQuickConnectInput(aiOpenRequests[0].label)?.protocol;
+            return protocol === "database" ? t("ai.openDbNote") : isDesktopProtocol(protocol) ? t("ai.openDesktopNote") : t("ai.openNote");
+          })()}
           allowLabel={t("ai.openAllow")}
           more={aiOpenRequests.length - 1}
           onAnswer={(accept) => answerAiOpen(aiOpenRequests[0], accept)}

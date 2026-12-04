@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::mcp_desktop::ToolOutput;
 use crate::term_capture::{clip, is_terminal_reply, plain_text, CaptureMode, SharedCapture};
 
 const SERVER_NAME: &str = "nexterm";
@@ -39,12 +40,15 @@ const SCREEN_TIMEOUT: Duration = Duration::from_secs(3);
 const OUT_HEAD: usize = 4_000;
 const OUT_TAIL: usize = 26_000;
 
-const INSTRUCTIONS: &str = "Nexterm 终端控制。先用 list_panes 查看窗格；操作某个窗格前用 request_control 申请，\
+const INSTRUCTIONS: &str = "Nexterm 支持终端、数据库和 RDP / VNC 远程桌面窗格。先用 list_panes 查看窗格；操作某个窗格前用 request_control 申请，\
 用户在 Nexterm 中确认后才能读屏和输入（control 为 active 的窗格可以直接操作）。\
 普通 shell 命令用 run_command（有 Shell 集成时返回输出和退出码）；vim、top、REPL、密码提示等交互程序用 send_keys + read_screen；\
 长时间运行的命令用 wait_for 继续等待；更早的输出（已滚出屏幕和回滚区）用 search_history 搜索、read_history 读取。SSH 窗格可以用 list_files 浏览服务器目录，用 upload_file / download_file 在本机和服务器之间传输文件或文件夹（SFTP，不支持时用 SCP），不要用 cat、base64 或 heredoc 经终端传文件。完成后用 release_control 把窗格还给用户。\
 数据库窗格（protocol 为 database）不能读屏或输入：同样先 request_control，再用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行 SQL（MongoDB 是 runCommand 文档，Redis 是一行命令）。\
-需要连接新的机器、数据库或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（用户确认后新窗格直接归你控制）；\
+远程桌面窗格（protocol 为 rdp / vnc）同样先 request_control，再用 desktop_screenshot 查看画面、desktop_action 点击、输入和按键：\
+坐标一律使用最近一次全屏截图的坐标（region 截图只用来看清细节，不改变坐标）；desktop_action 默认在动作后附带新截图，不需要每步再单独截图；\
+能用快捷键（如 super+r、ctrl+l、alt+F4）就不要靠找按钮点击；登录界面、UAC 提示、Ctrl+Alt+Del 安全桌面等交给用户处理。\
+需要连接新的机器、数据库、远程桌面或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（用户确认后新窗格直接归你控制）；\
 自己打开的窗格用完可以用 close_pane 关闭。\
 用户可以随时暂停或收回控制，此时工具会返回错误，请停止操作并等待用户。用户拒绝申请后不要反复申请。\
 不要执行破坏性命令（删除数据、重启、格式化等），除非用户明确要求。";
@@ -207,8 +211,9 @@ pub fn respond_request(request_id: &str, accept: bool, title: &str) {
 
 /// Hand a pane to the agent (Active), pause it, or take it back (None).
 pub fn set_control(id: &str, mode: Option<ControlMode>, title: &str) {
-    let (view, interrupt, settled) = {
+    let (view, interrupt, settled, was_active) = {
         let mut r = lock(registry());
+        let was_active = r.controls.get(id).is_some_and(|c| c.mode == ControlMode::Active);
         // The pane is the agent's now (accepted, or handed over by hand): no request left.
         let settled = if mode == Some(ControlMode::Active) {
             r.pending.remove(id).filter(|p| p.rejected_at.is_none()).map(|p| p.request_id)
@@ -234,10 +239,22 @@ pub fn set_control(id: &str, mode: Option<ControlMode>, title: &str) {
                 (None, had && r.busy.contains(id))
             }
         };
-        (view, interrupt, settled)
+        (view, interrupt, settled, was_active)
     };
     if let Some(request_id) = settled {
         emit_request_done(&request_id);
+    }
+    // A remote desktop changing hands: nothing either side held stays pressed.
+    let is_active = mode == Some(ControlMode::Active);
+    if was_active != is_active {
+        if let Some(ctx) = APP.get().and_then(|a| a.try_state::<crate::AppContext>()) {
+            if is_active {
+                ctx.desktops.agent_took(id);
+            } else {
+                ctx.desktops.agent_left(id);
+                crate::mcp_desktop::released(id);
+            }
+        }
     }
     // Stopping the agent mid-command interrupts what it started.
     if interrupt {
@@ -302,6 +319,7 @@ pub fn forget(id: &str) {
         r.opened.remove(id);
         (r.controls.remove(id).is_some(), r.pending.remove(id))
     };
+    crate::mcp_desktop::forget(id);
     if had {
         emit_control(id, None);
     }
@@ -317,6 +335,12 @@ pub fn user_write_allowed(id: &str, data: &[u8]) -> bool {
         Some(c) if c.mode == ControlMode::Active => is_terminal_reply(data),
         _ => true,
     }
+}
+
+/// The user's keyboard, mouse, Windows key hook and pane resizes reach a remote desktop
+/// the agent holds? (The agent's own input goes to `DesktopManager` directly.)
+pub fn user_desktop_allowed(id: &str) -> bool {
+    !lock(registry()).controls.get(id).is_some_and(|c| c.mode == ControlMode::Active)
 }
 
 fn set_activity(id: &str, activity: Option<String>) {
@@ -428,13 +452,13 @@ fn tool_defs() -> Value {
     let mut tools = json!([
         {
             "name": "list_panes",
-            "description": "列出 Nexterm 中打开的终端窗格和数据库窗格：id、标题、协议、目标主机、连接状态、control（none 未授权 / active 你在控制 / paused 用户暂停）、是否有待确认的申请；终端窗格还有是否有 Shell 集成、是否有命令正在运行，数据库窗格还有引擎（engine）和是否只读（readOnly）。",
+            "description": "列出 Nexterm 中打开的终端、数据库和远程桌面窗格：id、标题、协议、目标主机、连接状态、control（none 未授权 / active 你在控制 / paused 用户暂停）、是否有待确认的申请；终端窗格还有 Shell 集成和命令运行状态，数据库窗格还有引擎（engine）和是否只读（readOnly），RDP / VNC 窗格还有分辨率（width、height）和是否仅查看（viewOnly）。",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         },
         {
             "name": "request_control",
-            "description": "申请控制一个窗格：Nexterm 弹窗请用户确认，同意后你可以读屏和输入（数据库窗格：查看结构和执行查询），终端窗格的用户键盘在此期间被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
+            "description": "申请控制一个窗格：Nexterm 弹窗请用户确认。获批后，终端窗格可以读屏和输入，数据库窗格可以查看结构和执行查询，RDP / VNC 窗格可以用 desktop_screenshot 截图，并在允许输入时用 desktop_action 操作键鼠。控制期间，终端或远程桌面窗格的本地输入被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -456,7 +480,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "open_session",
-            "description": "请用户确认后，在 Nexterm 新开一个标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端或数据库会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。主机密钥确认和密码由用户在 Nexterm 中完成。返回新窗格 id。",
+            "description": "请用户确认后，在 Nexterm 新开一个标签页连接会话，新窗格直接归你控制（不用再 request_control）。session 是已保存会话的名称或 id（见 list_sessions，终端、数据库或远程桌面会话），target 是快速连接地址（如 \"ssh root@10.0.0.5:22\"、\"wsl\"、\"powershell\"、\"cmd\"、\"mysql://root@10.0.0.5/shop\"），二选一。主机密钥 / 证书确认和密码由用户在 Nexterm 中完成。返回新窗格 id。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -570,6 +594,7 @@ fn tool_defs() -> Value {
     if let Some(list) = tools.as_array_mut() {
         list.extend(crate::mcp_files::tool_defs(&pane));
         list.extend(crate::mcp_db::tool_defs(&pane));
+        list.extend(crate::mcp_desktop::tool_defs(&pane));
     }
     tools
 }
@@ -640,8 +665,14 @@ fn handle_message(app: &AppHandle, msg: &Value, caller: &Caller) -> Option<Value
     let id = msg.get("id").cloned().unwrap_or(Value::Null);
     let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
     let args = msg.pointer("/params/arguments").cloned().unwrap_or_else(|| json!({}));
-    let result = match call_tool(app, name, &args, caller) {
-        Ok(text) => tool_text(text, false),
+    let result = if crate::mcp_desktop::TOOL_NAMES.contains(&name) {
+        call_desktop_tool(app, name, &args, caller)
+    } else {
+        call_tool(app, name, &args, caller).map(ToolOutput::Text)
+    };
+    let result = match result {
+        Ok(ToolOutput::Text(text)) => tool_text(text, false),
+        Ok(ToolOutput::Content(content)) => json!({ "content": content, "isError": false }),
         Err(text) => tool_text(text, true),
     };
     Some(rpc_result(&id, result))
@@ -754,6 +785,30 @@ fn search_history(pane: &str, args: &Value) -> Result<String, String> {
     Ok(out)
 }
 
+/// Remote desktop tools (`mcp_desktop.rs`): same rules as the other pane tools, but they
+/// answer with images.
+fn call_desktop_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Result<ToolOutput, String> {
+    let ctx = app.try_state::<crate::AppContext>().ok_or("Nexterm 尚未初始化")?;
+    let pane = arg_str(args, "pane").ok_or("缺少参数 pane")?.to_string();
+    if Some(pane.as_str()) == caller.pane.as_deref() {
+        return Err("不能操作 agent 自己所在的窗格".into());
+    }
+    if ctx.desktops.status(&pane).is_none() {
+        if ctx.databases.status(&pane).is_some() {
+            return Err("这是数据库窗格，不是远程桌面；用 db_list_objects / db_describe / db_query。".into());
+        }
+        if ctx.connections.pane_runtime(&pane).is_some() {
+            return Err("这是终端窗格，不是远程桌面；用 run_command / send_keys / read_screen。".into());
+        }
+        return Err("该窗格没有活动的远程桌面连接（用 list_panes 查看可用窗格）".into());
+    }
+    if let Some(e) = control_error(&pane) {
+        return Err(e);
+    }
+    let _busy = Busy::take(&pane, Some(crate::mcp_desktop::activity(name, args)))?;
+    crate::mcp_desktop::call(app, name, &pane, args)
+}
+
 fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Result<String, String> {
     let ctx = app.try_state::<crate::AppContext>().ok_or("Nexterm 尚未初始化")?;
     let conns = &ctx.connections;
@@ -810,9 +865,33 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             }
             panes.push(v);
         }
+        for (id, s) in ctx.desktops.statuses() {
+            if Some(id.as_str()) == own {
+                continue;
+            }
+            let control = controls.get(&id);
+            let title = control.map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.label.clone());
+            let mode = control.map(|c| serde_json::to_value(c.mode).unwrap_or_default()).unwrap_or_else(|| json!("none"));
+            let mut v = json!({
+                "pane": id,
+                "title": title,
+                "control": mode,
+                "requestPending": pending.contains(&id),
+                "protocol": s.protocol,
+                "target": s.target,
+                "status": s.status,
+                "width": s.width,
+                "height": s.height,
+                "viewOnly": s.view_only,
+            });
+            if let Some(e) = s.error {
+                v["error"] = json!(e);
+            }
+            panes.push(v);
+        }
         panes.sort_by_key(|p| p["title"].as_str().unwrap_or("").to_string());
         if panes.is_empty() {
-            return Ok("Nexterm 里没有打开的终端或数据库窗格。".into());
+            return Ok("Nexterm 里没有打开的终端、数据库或远程桌面窗格。".into());
         }
         return Ok(serde_json::to_string_pretty(&panes).unwrap_or_default());
     }
@@ -873,6 +952,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             if ctx.databases.status(&pane).is_some() {
                 return Ok("已把数据库窗格还给用户。".into());
             }
+            if ctx.desktops.status(&pane).is_some() {
+                return Ok("已把远程桌面还给用户，本地键盘鼠标已恢复。".into());
+            }
             return Ok("已把窗格还给用户，键盘已解锁。".into());
         }
         "close_pane" => return close_pane(app, &ctx, &pane),
@@ -891,6 +973,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     }
     if is_db {
         return Err("这是数据库窗格，不能读屏、输入或传文件。用 db_list_objects 浏览库表、db_describe 查看表结构、db_query 执行查询。".into());
+    }
+    if ctx.desktops.status(&pane).is_some() {
+        return Err("这是远程桌面窗格（RDP / VNC），不能用终端工具。用 desktop_screenshot 查看画面。".into());
     }
     match name {
         "read_history" => return read_history(&pane, args),
@@ -1057,10 +1142,11 @@ fn request_control(
     };
     if let Some(request) = announce {
         let _ = app.emit("mcp-control-request", &request);
+        let what = if ctx.desktops.status(pane).is_some() { "远程桌面" } else { "终端" };
         let title = if request.resume {
-            format!("{} 申请继续控制终端", request.client)
+            format!("{} 申请继续控制{what}", request.client)
         } else {
-            format!("{} 申请控制终端", request.client)
+            format!("{} 申请控制{what}", request.client)
         };
         let body = [request.title.as_str(), request.reason.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
         alert_user(app, title, body, request.instance_id.clone());
@@ -1093,7 +1179,11 @@ fn request_control(
 
 /// Session name of an open pane (terminal or database).
 fn pane_label(ctx: &crate::AppContext, pane: &str) -> Option<String> {
-    ctx.connections.pane_runtime(pane).map(|rt| rt.label).or_else(|| ctx.databases.status(pane).map(|s| s.label))
+    ctx.connections
+        .pane_runtime(pane)
+        .map(|rt| rt.label)
+        .or_else(|| ctx.databases.status(pane).map(|s| s.label))
+        .or_else(|| ctx.desktops.status(pane).map(|s| s.label))
 }
 
 fn saved_sessions(ctx: &crate::AppContext) -> Result<Vec<crate::models::SessionConfig>, String> {
@@ -1169,8 +1259,8 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         (Some(key), None) => {
             let sessions = saved_sessions(ctx)?;
             let s = find_session(&sessions, key)?;
-            if s.protocol.is_desktop() || s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
-                return Err(format!("「{}」是远程桌面或 Logcat 会话，MCP 不能操作，请让用户在 Nexterm 里打开。", s.label));
+            if s.adb.as_ref().is_some_and(|a| a.view == "logcat") {
+                return Err(format!("「{}」是 Logcat 会话，MCP 不能操作，请让用户在 Nexterm 里打开。", s.label));
             }
             request.session_id = Some(s.id.clone());
             request.label = s.label.clone();
@@ -1233,7 +1323,41 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
     let start = Instant::now();
     let mut connected_at: Option<Instant> = None;
     loop {
-        if let Some(s) = ctx.databases.status(&pane) {
+        if let Some(s) = ctx.desktops.status(&pane) {
+            match s.status.as_str() {
+                "connected" => {
+                    let at = *connected_at.get_or_insert_with(Instant::now);
+                    // Wait for the first picture, so the agent's first screenshot is not black.
+                    let drawn = ctx.desktops.frames(&pane).is_some_and(|f| f.version() > 0);
+                    if drawn || at.elapsed() >= Duration::from_secs(3) {
+                        let s = ctx.desktops.status(&pane).unwrap_or(s);
+                        return Ok(format!(
+                            "已打开并连接远程桌面「{}」，你已控制它。先用 desktop_screenshot 查看画面，再用 desktop_action 操作。{}\n{}",
+                            request.label,
+                            if drawn { "" } else { "（还没有收到画面，稍等再截图。）" },
+                            serde_json::to_string_pretty(&json!({
+                                "pane": pane,
+                                "protocol": s.protocol,
+                                "target": s.target,
+                                "status": s.status,
+                                "width": s.width,
+                                "height": s.height,
+                                "viewOnly": s.view_only,
+                            }))
+                            .unwrap_or_default()
+                        ));
+                    }
+                }
+                "error" | "disconnected" => {
+                    return Err(format!(
+                        "新标签页「{}」连接远程桌面失败，窗格 id: {pane}：{}",
+                        request.label,
+                        s.error.unwrap_or_else(|| s.status.clone())
+                    ));
+                }
+                _ => {}
+            }
+        } else if let Some(s) = ctx.databases.status(&pane) {
             match s.status {
                 "connected" => {
                     return Ok(format!(
@@ -1857,7 +1981,12 @@ mod tests {
         let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}});
         assert_eq!(local_response(&init).unwrap().unwrap()["result"]["protocolVersion"], DEFAULT_PROTOCOL);
         let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
-        assert_eq!(local_response(&list).unwrap().unwrap()["result"]["tools"].as_array().unwrap().len(), 19);
+        let response = local_response(&list).unwrap().unwrap();
+        let tools = response["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 21);
+        for name in ["desktop_screenshot", "desktop_action"] {
+            assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+        }
         assert!(local_response(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap().is_none());
         assert!(local_response(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call"})).is_none());
         assert_eq!(local_response(&json!({"jsonrpc":"2.0","id":4,"method":"x"})).unwrap().unwrap()["error"]["code"], -32601);
@@ -1873,5 +2002,16 @@ mod tests {
         assert!(control_error("t-pane").is_some());
         set_control("t-pane", None, "");
         assert!(user_write_allowed("t-pane", b"ls\r"));
+    }
+
+    #[test]
+    fn user_desktop_input_gated_while_active() {
+        assert!(user_desktop_allowed("d-pane"));
+        set_control("d-pane", Some(ControlMode::Active), "d");
+        assert!(!user_desktop_allowed("d-pane"));
+        set_control("d-pane", Some(ControlMode::Paused), "");
+        assert!(user_desktop_allowed("d-pane"));
+        set_control("d-pane", None, "");
+        assert!(user_desktop_allowed("d-pane"));
     }
 }

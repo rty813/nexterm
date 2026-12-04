@@ -4574,6 +4574,7 @@ dependencies = [
  "native-tls",
  "nexterm-core",
  "pbkdf2",
+ "png",
  "postgres-native-tls",
  "regex",
  "reqwest",

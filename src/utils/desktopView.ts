@@ -1,4 +1,4 @@
-import { DEFAULT_DESKTOP, type SessionConfig } from "../types/domain";
+import { DEFAULT_DESKTOP, type AiControlMode, type SessionConfig } from "../types/domain";
 
 /**
  * Remote desktop pane logic without the DOM: frame messages from the backend
@@ -148,4 +148,19 @@ export function missingDesktopCredentials(
   // A plugin hands its password over at connect time (`credentialHandoff`); a saved credential has one.
   const password = !session.password && !session.credentialHandoff && !session.credentialId;
   return user || password ? { user, password } : null;
+}
+
+/**
+ * Whether the user's keyboard and mouse go to the remote desktop: not in a view-only VNC
+ * session, and not while an MCP agent holds the pane (`"active"`; a paused agent gives the
+ * input back). The backend drops them as well (`mcp::user_desktop_allowed`).
+ */
+export function localInputAllowed(aiMode: AiControlMode | undefined, viewOnly: boolean): boolean {
+  return !viewOnly && aiMode !== "active";
+}
+
+/** A remote pixel's position in the pane (CSS pixels), for the AI agent's pointer. null before the desktop has a size. */
+export function fromRemote(x: number, y: number, box: Box, remoteW: number, remoteH: number): { left: number; top: number } | null {
+  if (box.w <= 0 || box.h <= 0 || remoteW <= 0 || remoteH <= 0) return null;
+  return { left: box.x + ((x + 0.5) * box.w) / remoteW, top: box.y + ((y + 0.5) * box.h) / remoteH };
 }

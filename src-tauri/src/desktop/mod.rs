@@ -8,6 +8,8 @@
 mod certs;
 pub mod frame;
 mod keyhook;
+pub mod mcp_keys;
+pub mod mcp_view;
 pub mod keymap;
 mod rdp;
 mod vnc;
@@ -68,7 +70,34 @@ pub(crate) enum Control {
     Input(Vec<InputEvent>),
     /// Pane size in device pixels and its scale (100 = 96 DPI).
     Resize { width: u16, height: u16, scale: u32 },
+    /// MCP: have the server send what changed (`full`: the whole picture) even while the
+    /// pane is behind or hidden (VNC only asks for updates while the pane keeps up; RDP
+    /// pushes them anyway and ignores this).
+    Refresh { full: bool },
     Close,
+}
+
+/// Connection state of a desktop pane, as last reported by its session.
+#[derive(Debug, Clone, Default)]
+struct LiveState {
+    status: String,
+    error: Option<String>,
+}
+
+/// A desktop pane for MCP (`list_panes`, `request_control`).
+#[derive(Debug, Clone)]
+pub struct DesktopStatus {
+    pub label: String,
+    /// "rdp" | "vnc"
+    pub protocol: &'static str,
+    pub target: String,
+    /// "connecting" | "connected" | "error" | "disconnected"
+    pub status: String,
+    pub error: Option<String>,
+    /// VNC view-only session: input is ignored.
+    pub view_only: bool,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// What a protocol task works with.
@@ -85,11 +114,17 @@ pub(crate) struct SessionCtx {
     /// Set once the pane closed or reconnected: this session's last words would land on
     /// the new connection's status, so it stays quiet.
     pub superseded: Arc<AtomicBool>,
+    live: Arc<Mutex<LiveState>>,
 }
 
 impl SessionCtx {
     pub fn state(&self, status: &str, message: Option<String>) {
         if !self.superseded.load(Ordering::SeqCst) {
+            {
+                let mut live = lock(&self.live);
+                live.status = status.to_string();
+                live.error = if status == "error" { message.clone() } else { None };
+            }
             self.sink.emit_state(&self.instance_id, status, message);
         }
     }
@@ -108,6 +143,31 @@ struct Entry {
     frames: Arc<FrameOut>,
     superseded: Arc<AtomicBool>,
     task: tauri::async_runtime::JoinHandle<()>,
+    label: String,
+    protocol: &'static str,
+    target: String,
+    view_only: bool,
+    live: Arc<Mutex<LiveState>>,
+    /// The pane's last size request while an MCP agent held it (the remote desktop keeps
+    /// its size meanwhile, so screenshot coordinates stay valid); applied on hand-back.
+    held_resize: Option<(u16, u16, u32)>,
+}
+
+impl Entry {
+    fn status(&self) -> DesktopStatus {
+        let live = lock(&self.live).clone();
+        let (width, height) = self.frames.size();
+        DesktopStatus {
+            label: self.label.clone(),
+            protocol: self.protocol,
+            target: self.target.clone(),
+            status: live.status,
+            error: live.error,
+            view_only: self.view_only,
+            width,
+            height,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -155,6 +215,11 @@ impl DesktopManager {
         let (tx, rx) = mpsc::unbounded_channel();
         let protocol = session.protocol.clone();
         let superseded = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(Mutex::new(LiveState { status: "connecting".into(), error: None }));
+        let is_rdp = protocol == ProtocolType::Rdp;
+        let label = session.label.clone();
+        let target = format!("{}:{}", session.host.trim(), session.port);
+        let view_only = !is_rdp && desktop.view_only;
         let ctx = SessionCtx {
             instance_id: instance_id.clone(),
             session,
@@ -165,6 +230,7 @@ impl DesktopManager {
             height,
             scale: scale.clamp(100, 500),
             superseded: Arc::clone(&superseded),
+            live: Arc::clone(&live),
         };
         keyhook::retarget(&instance_id, &tx);
         let task = tauri::async_runtime::spawn(async move {
@@ -179,7 +245,19 @@ impl DesktopManager {
                 Err(err) => ctx.state("error", Some(format!("{err:#}"))),
             }
         });
-        lock(&self.sessions).insert(instance_id, Entry { tx, frames, superseded, task });
+        let entry = Entry {
+            tx,
+            frames,
+            superseded,
+            task,
+            label,
+            protocol: if is_rdp { "rdp" } else { "vnc" },
+            target,
+            view_only,
+            live,
+            held_resize: None,
+        };
+        lock(&self.sessions).insert(instance_id, entry);
         Ok(())
     }
 
@@ -189,11 +267,57 @@ impl DesktopManager {
         }
     }
 
-    pub fn resize(&self, instance_id: &str, width: u32, height: u32, scale: u32) {
+    /// The pane changed size. `hold`: an MCP agent holds the pane, so only remember it.
+    pub fn resize(&self, instance_id: &str, width: u32, height: u32, scale: u32, hold: bool) {
         let (width, height) = clamp_size(width, height);
-        if let Some(e) = lock(&self.sessions).get(instance_id) {
-            let _ = e.tx.send(Control::Resize { width, height, scale: scale.clamp(100, 500) });
+        let scale = scale.clamp(100, 500);
+        if let Some(e) = lock(&self.sessions).get_mut(instance_id) {
+            if hold {
+                e.held_resize = Some((width, height, scale));
+            } else {
+                e.held_resize = None;
+                let _ = e.tx.send(Control::Resize { width, height, scale });
+            }
         }
+    }
+
+    /// An MCP agent took the pane: stop taking the user's Windows keys for it and lift
+    /// whatever the user still held.
+    pub fn agent_took(&self, instance_id: &str) {
+        keyhook::release(instance_id);
+        self.input(instance_id, vec![InputEvent::ReleaseAll]);
+    }
+
+    /// The agent gave the pane back (or was paused): lift what it held and follow the
+    /// pane's size again.
+    pub fn agent_left(&self, instance_id: &str) {
+        let mut sessions = lock(&self.sessions);
+        let Some(e) = sessions.get_mut(instance_id) else {
+            return;
+        };
+        let _ = e.tx.send(Control::Input(vec![InputEvent::ReleaseAll]));
+        if let Some((width, height, scale)) = e.held_resize.take() {
+            let _ = e.tx.send(Control::Resize { width, height, scale });
+        }
+    }
+
+    /// Ask the server for new pixels now (see [`Control::Refresh`]).
+    pub fn refresh(&self, instance_id: &str, full: bool) {
+        if let Some(e) = lock(&self.sessions).get(instance_id) {
+            let _ = e.tx.send(Control::Refresh { full });
+        }
+    }
+
+    pub fn frames(&self, instance_id: &str) -> Option<Arc<FrameOut>> {
+        lock(&self.sessions).get(instance_id).map(|e| Arc::clone(&e.frames))
+    }
+
+    pub fn status(&self, instance_id: &str) -> Option<DesktopStatus> {
+        lock(&self.sessions).get(instance_id).map(Entry::status)
+    }
+
+    pub fn statuses(&self) -> Vec<(String, DesktopStatus)> {
+        lock(&self.sessions).iter().map(|(id, e)| (id.clone(), e.status())).collect()
     }
 
     /// Windows key combinations (Win+X, Alt+Tab, ...) go to this pane's session while `on`

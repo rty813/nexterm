@@ -29,6 +29,7 @@ pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
 pub mod mcp_db;
+pub mod mcp_desktop;
 pub mod models;
 pub mod node_manager;
 pub mod node_session;
@@ -1637,12 +1638,20 @@ fn desktop_connect(
 
 #[tauri::command]
 fn desktop_input(ctx: State<'_, AppContext>, instance_id: String, events: Vec<desktop::InputEvent>) {
+    // An MCP agent holds the pane: the user's keyboard and mouse wait (the page drops them
+    // too, but its state can lag behind).
+    if !mcp::user_desktop_allowed(&instance_id) {
+        return;
+    }
     ctx.desktops.input(&instance_id, events);
 }
 
 #[tauri::command]
 fn desktop_resize(ctx: State<'_, AppContext>, instance_id: String, width: u32, height: u32, scale: u32) {
-    ctx.desktops.resize(&instance_id, width, height, scale);
+    // While an agent holds the pane the remote desktop keeps its size (its screenshot
+    // coordinates stay valid); the latest size applies when the pane is handed back.
+    let hold = !mcp::user_desktop_allowed(&instance_id);
+    ctx.desktops.resize(&instance_id, width, height, scale, hold);
 }
 
 #[tauri::command]
@@ -1654,6 +1663,8 @@ fn desktop_capture_keys(window: tauri::WebviewWindow, ctx: State<'_, AppContext>
         let _ = window;
         0
     };
+    // The hook sends keys straight to the session: none while an agent holds the pane.
+    let on = on && mcp::user_desktop_allowed(&instance_id);
     ctx.desktops.capture_keys(&instance_id, hwnd, on);
 }
 

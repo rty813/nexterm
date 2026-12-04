@@ -178,10 +178,10 @@ pub fn keysym(code: &str, key: &str) -> Option<u32> {
     }
     let mut chars = key.chars();
     match (chars.next(), chars.next()) {
-        (Some(c), None) => Some(char_keysym(c)),
+        (Some(c), None) => char_keysym(c),
         // No character (keys the keyboard hook takes before the page sees them, such as
         // Win+E): the key's US layout character.
-        (None, _) => us_char(code).map(char_keysym),
+        (None, _) => us_char(code).and_then(char_keysym),
         _ => None,
     }
 }
@@ -200,11 +200,13 @@ fn us_char(code: &str) -> Option<char> {
 }
 
 /// Keysym of a character: Latin-1 maps to itself, anything else to the Unicode range.
-pub fn char_keysym(c: char) -> u32 {
+/// Control characters have none (Enter / Tab are keys, see `function_keysym`).
+pub fn char_keysym(c: char) -> Option<u32> {
     let cp = c as u32;
     match cp {
-        0x20..=0x7E | 0xA0..=0xFF => cp,
-        _ => 0x0100_0000 + cp,
+        0x20..=0x7E | 0xA0..=0xFF => Some(cp),
+        0..=0x1F | 0x7F..=0x9F => None,
+        _ => Some(0x0100_0000 + cp),
     }
 }
 
@@ -317,6 +319,16 @@ mod tests {
         assert_eq!(keysym("Digit3", ""), Some(0x33));
         assert_eq!(keysym("Space", ""), Some(0x20));
         assert_eq!(keysym("Minus", ""), None);
+    }
+
+    #[test]
+    fn control_characters_have_no_keysym() {
+        assert_eq!(char_keysym('\n'), None);
+        assert_eq!(char_keysym('\t'), None);
+        assert_eq!(char_keysym('\u{7f}'), None);
+        assert_eq!(char_keysym('\u{85}'), None);
+        assert_eq!(char_keysym('a'), Some(0x61));
+        assert_eq!(char_keysym('中'), Some(0x0100_4E2D));
     }
 
     #[test]

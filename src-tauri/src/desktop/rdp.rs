@@ -435,6 +435,8 @@ async fn active(
                         stage.process_fastpath_input(&mut image, &fast).map_err(friendly)?
                     }
                 }
+                // The server pushes every change; the framebuffer is always current.
+                Some(Control::Refresh { .. }) => Vec::new(),
                 Some(Control::Resize { width, height, scale }) => {
                     if follow_pane {
                         pending = Some(PendingResize { width, height, scale, at: Instant::now() + RESIZE_DEBOUNCE, attempts: 0 });

@@ -28,6 +28,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 base64 = "0.22"
+png = "0.18"
 aes = "0.9"
 blowfish = { version = "0.10", features = ["bcrypt"] }
 cbc = "0.2"

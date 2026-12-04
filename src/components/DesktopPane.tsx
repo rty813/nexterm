@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GripHorizontal, KeyRound, Keyboard, Maximize2, Minimize2, Pin, PinOff, RotateCw, Scan } from "lucide-react";
-import { backend, type DesktopInput } from "../services/backend";
+import { backend, type DesktopInput, type McpDesktopPointer } from "../services/backend";
 import { DEFAULT_DESKTOP, type TerminalLeafNode } from "../types/domain";
 import {
   clampToolbarX,
+  fromRemote,
   imageBox,
+  localInputAllowed,
   missingDesktopCredentials,
   parseFrame,
   parseToolbarX,
@@ -14,6 +16,7 @@ import {
   wheelUnits,
   type ScaleMode,
 } from "../utils/desktopView";
+import { AiControlBanner } from "./AiControlBanner";
 import type { PaneApi, PaneExtras, ReconnectCredentials } from "./TerminalPane";
 
 interface DesktopPaneProps {
@@ -59,6 +62,27 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
   const desktop = { ...DEFAULT_DESKTOP, ...(leaf.session.desktop ?? {}) };
   const viewOnly = leaf.session.protocol === "vnc" && desktop.viewOnly;
   const isVnc = leaf.session.protocol === "vnc";
+  // An MCP agent holding the pane: the user's keyboard and mouse wait until it is paused or
+  // taken back (the backend drops them too, and freezes the remote desktop size).
+  const aiControl = extras.aiControls[paneId];
+  const aiHeld = aiControl?.mode === "active";
+  const inputAllowed = localInputAllowed(aiControl?.mode, viewOnly);
+  /** The agent's mouse (remote pixels), shown while it holds the pane; `seq` restarts the click ripple. */
+  const [aiPointer, setAiPointer] = useState<(McpDesktopPointer & { seq: number }) | null>(null);
+  const hasAiControl = Boolean(aiControl);
+  useEffect(() => {
+    if (!hasAiControl) {
+      setAiPointer(null);
+      return;
+    }
+    let seq = 0;
+    const un = backend.onMcpDesktopPointer((p) => {
+      if (p.instanceId === paneId) setAiPointer({ ...p, seq: ++seq });
+    });
+    return () => void un.then((f) => f());
+  }, [paneId, hasAiControl]);
+  // A new connection or desktop size: the old position means nothing.
+  useEffect(() => setAiPointer(null), [leaf.reconnectCount]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -100,6 +124,7 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
           canvas.width = frame.width;
           canvas.height = frame.height;
           setRemote({ w: frame.width, h: frame.height });
+          setAiPointer(null);
           break;
         case "batch": {
           const ctx = canvas.getContext("2d", { alpha: false });
@@ -167,8 +192,8 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
 
   // ---- input
   const send = useCallback((events: DesktopInput[]) => {
-    if (!viewOnly) backend.desktopInput(paneId, events);
-  }, [paneId, viewOnly]);
+    if (inputAllowed) backend.desktopInput(paneId, events);
+  }, [paneId, inputAllowed]);
 
   const remotePoint = useCallback((e: { clientX: number; clientY: number }) => {
     const canvas = canvasRef.current;
@@ -210,7 +235,7 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [send, scale, remotePoint]);
 
-  const acceptsKeys = visible && isActive && !viewOnly && !authOpen && leaf.status === "connected";
+  const acceptsKeys = visible && isActive && inputAllowed && !authOpen && leaf.status === "connected";
   const onKey = (down: boolean) => (e: React.KeyboardEvent) => {
     // Toolbar buttons and credential fields keep their local keyboard semantics.
     if (!acceptsKeys || e.target !== e.currentTarget) return;
@@ -354,7 +379,7 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`desktop-pane ${scale === "actual" ? "desktop-scroll" : ""}`}
+      className={`desktop-pane ${scale === "actual" ? "desktop-scroll" : ""} ${aiHeld ? "pane-ai-held" : ""}`}
       tabIndex={0}
       data-desktop-input={acceptsKeys ? "" : undefined}
       onKeyDown={onKey(true)}
@@ -372,7 +397,7 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
           top: box.y,
           width: box.w || undefined,
           height: box.h || undefined,
-          cursor: viewOnly ? "default" : cursor,
+          cursor: !inputAllowed ? "default" : cursor,
           visibility: remote.w ? "visible" : "hidden",
         }}
         onPointerMove={onPointerMove}
@@ -431,6 +456,27 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
           <GripHorizontal size={12} />
         </button>
       </div>
+
+      {aiControl && aiPointer && (() => {
+        const at = fromRemote(aiPointer.x, aiPointer.y, box, remote.w, remote.h);
+        if (!at) return null;
+        return (
+          <div className="desktop-ai-pointer" style={{ left: at.left, top: at.top }} aria-hidden>
+            {aiPointer.click && aiPointer.click !== "drag" && (
+              <span key={aiPointer.seq} className={`desktop-ai-ripple ripple-${aiPointer.click}`} />
+            )}
+            <svg width="16" height="22" viewBox="0 0 16 22">
+              <path d="M1 1 L1 17 L5 13 L8 20 L11 19 L8 12 L14 12 Z" />
+            </svg>
+          </div>
+        );
+      })()}
+
+      {aiControl && (
+        <div className="desktop-ai-banner">
+          <AiControlBanner control={aiControl} onControl={(mode) => extras.onAiControl(leaf, mode)} />
+        </div>
+      )}
 
       {connecting && (
         <div className="desktop-status">

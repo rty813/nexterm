@@ -118,6 +118,11 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
                         });
                     }
                 }
+                Some(Control::Refresh { full }) => {
+                    // Not paced by the pane: an MCP screenshot needs the current picture
+                    // even while the pane is hidden and acknowledges nothing.
+                    input(&client, if full { X11Event::FullRefresh } else { X11Event::Refresh }).await.map_err(friendly)?;
+                }
                 Some(Control::Input(events)) => {
                     if view_only {
                         continue;
@@ -182,8 +187,7 @@ fn to_x11(events: Vec<InputEvent>, mask: &mut u8, pos: &mut (u16, u16), held: &m
                 }
             }
             InputEvent::Text { text } => {
-                for c in text.chars() {
-                    let sym = keymap::char_keysym(c);
+                for sym in text.chars().filter_map(keymap::char_keysym) {
                     out.push(key(sym, true));
                     out.push(key(sym, false));
                 }

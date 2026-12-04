@@ -7,6 +7,8 @@ import {
   MSG_RESIZE,
   clampToolbarX,
   imageBox,
+  fromRemote,
+  localInputAllowed,
   missingDesktopCredentials,
   parseToolbarX,
   parseFrame,
@@ -109,5 +111,29 @@ describe("desktop toolbar position", () => {
     expect(parseToolbarX("7")).toBe(1);
     expect(clampToolbarX(-0.3)).toBe(0);
     expect(clampToolbarX(0.75)).toBe(0.75);
+  });
+});
+
+describe("localInputAllowed", () => {
+  it("drops the user's input while an AI agent holds the pane", () => {
+    expect(localInputAllowed(undefined, false)).toBe(true);
+    expect(localInputAllowed("active", false)).toBe(false);
+    expect(localInputAllowed("paused", false)).toBe(true);
+    expect(localInputAllowed(undefined, true)).toBe(false);
+  });
+});
+
+describe("fromRemote", () => {
+  it("places a remote pixel in the drawn picture", () => {
+    const box = { x: 10, y: 20, w: 640, h: 360 };
+    expect(fromRemote(0, 0, box, 1280, 720)).toEqual({ left: 10.25, top: 20.25 });
+    expect(fromRemote(1279, 719, box, 1280, 720)).toEqual({ left: 649.75, top: 379.75 });
+    expect(fromRemote(5, 5, { x: 0, y: 0, w: 0, h: 0 }, 1280, 720)).toBeNull();
+  });
+
+  it("inverts toRemote", () => {
+    const box = { x: 0, y: 0, w: 960, h: 540 };
+    const p = fromRemote(333, 222, box, 1920, 1080)!;
+    expect(toRemote(p.left - box.x, p.top - box.y, box, 1920, 1080)).toEqual({ x: 333, y: 222 });
   });
 });
