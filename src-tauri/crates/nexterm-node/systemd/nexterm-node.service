@@ -1,0 +1,34 @@
+# Nexterm remote node as a systemd service.
+#
+#   sudo install -m 755 nexterm-node /usr/local/bin/
+#   sudo install -m 644 nexterm-node.service /etc/systemd/system/
+#   sudo nexterm-node init --relay https://relay.example.com      # once; prints the node ID
+#   sudo systemctl enable --now nexterm-node
+#
+# Runs as root, so the data directory is /var/lib/nexterm-node and `sudo nexterm-node code`,
+# `sudo nexterm-node pending` / `approve <n>` and the other commands manage the running node.
+# Shells opened through the node are root shells: to give controllers an ordinary account
+# instead, set User= (and Environment=NEXTERM_NODE_DIR=/var/lib/nexterm-node, then run the
+# commands as that user), or restrict the shell in node.toml [default_policy].
+#
+# New connections wait for `nexterm-node approve` unless node.toml [auth] require_confirm = false.
+
+[Unit]
+Description=Nexterm remote node
+Documentation=https://github.com/rty813/nexterm
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# User= also makes systemd set HOME and SHELL, which the node's default shell uses.
+User=root
+ExecStart=/usr/local/bin/nexterm-node run
+Restart=on-failure
+RestartSec=5
+# The node logs to stderr: journalctl -u nexterm-node
+StandardInput=null
+StateDirectory=nexterm-node
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

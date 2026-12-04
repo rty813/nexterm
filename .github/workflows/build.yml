@@ -138,7 +138,7 @@ jobs:
           for arch in x86_64 aarch64; do
             d="$(mktemp -d)"
             cp "src-tauri/target/$arch-unknown-linux-musl/release/nexterm-node" "$d/"
-            cp src-tauri/crates/nexterm-node/dist/nexterm-node.service "$d/"
+            cp src-tauri/crates/nexterm-node/systemd/nexterm-node.service "$d/"
             tar -czf "dist/nexterm-node-linux-$arch.tar.gz" -C "$d" nexterm-node nexterm-node.service
           done
           file src-tauri/target/*-unknown-linux-musl/release/nexterm-node
