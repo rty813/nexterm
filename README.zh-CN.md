@@ -15,8 +15,8 @@
 - **全协议与远程桌面**：在一个窗口内并排使用 SSH、本地 ConPTY、串口、ADB 与内嵌 RDP / VNC。
 - **内置数据库客户端**：SQL 编辑器、可视化筛选与表格编辑、导入导出，覆盖主流关系型数据库与 Redis / MongoDB，同样可走跳板机与代理。
 - **一体化文件工作流**：SFTP 侧边栏（无 SFTP 自动降级 SCP），支持并发传输、免下载预览与**本地编辑保存自动回传**。
-- **AI Agent 深度协同**：实时感知 **Claude Code / Codex / Antigravity CLI (agy)** 状态并推送桌面通知；内置人工审批的 **MCP 服务器**。
-- **零知识远程访问与会话分享**：手机 / 浏览器扫码即连，端到端加密；支持一次性链接分享单个终端并按需授权控制。
+- **AI Agent 深度协同**：实时感知 **Claude Code / Codex / Antigravity CLI (agy)** 状态并推送桌面通知；内置人工审批的 **MCP 服务器**（支持终端、数据库与 **RDP / VNC 远程桌面**，详见 [MCP 指南](docs/mcp.zh-CN.md)）。
+- **远程节点与零知识远程访问**：经自建中继把另一台电脑设为**远程节点**，代为访问其内网与串口 / ADB / 本地 Shell（详见 [远程节点指南](docs/remote-node.zh-CN.md)）；手机 / 浏览器扫码即连，端到端加密，支持一次性会话分享。
 - **无限回滚与插件扩展**：后端 zstd 压缩保存全部输出历史，无缝回滚与毫秒级全量搜索；支持可安装插件与插件商店。
 
 ## 功能概览
@@ -58,7 +58,7 @@
 
 - **实时状态与通知**：标签页自动显示 Claude Code / Codex / Antigravity CLI (agy) 的**工作中 / 待审批 / 已完成 / 出错**状态；后台任务完成、请求权限或报错时闪屏并弹窗通知，点击直达窗格。
 - **一键 Hooks + 读屏兜底**：本机、SSH 与 WSL 一键安装状态 Hooks，未安装时自动回退读屏识别。
-- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格上浏览目录与上传/下载文件；在数据库窗格中浏览库表、查看表结构、执行查询（使用独立连接，只读会话照样拦截写入，危险语句需显式声明）。每次接管或新建会话均需**弹窗确认**，托管期间自动锁键盘，随时可暂停或收回控制。
+- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格上浏览目录与上传/下载文件；在数据库窗格中浏览库表、查看表结构、执行查询（使用独立连接，只读会话照样拦截写入，危险语句需显式声明）；在 **RDP / VNC 远程桌面窗格** 中直接截取后端画面并执行点击、拖拽、滚轮、输入与组合键操作（托管期间锁定本地输入与分辨率，窗格实时标出 AI 光标）。每次接管或新建会话均需**弹窗确认**，随时可暂停或收回控制。详见 [MCP 服务器与 AI 协同指南](docs/mcp.zh-CN.md)。
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP 演示：Claude Code 通过 Nexterm 打开 WSL 查看磁盘占用" width="820" /></a>
@@ -66,11 +66,20 @@
   <sub>Claude Code 通过内置 MCP 打开 WSL 窗格、查看磁盘占用后自动关闭（2.5 倍速，点击查看完整视频）。</sub>
 </p>
 
-### 远程访问与会话分享
+![MCP 控制 RDP 示例：Codex 通过 Nexterm 的 desktop_action 删除远程 Windows 文件夹中的 ZIP 文件](docs/media/mcp-rdp.jpg)
 
+### 远程节点、远程访问与会话分享
+
+- **远程节点（Remote Node）**：在另一台电脑上运行随附的 **Nexterm Node**（图形界面 `nexterm-node-gui` 或命令行 `nexterm-node`）并登记 10 位节点 ID，控制端即可经自建中继由节点代为发起 SSH / Telnet / TCP / RDP / VNC / 数据库连接（直达节点内网），或直接使用节点机上的串口、ADB 设备与本地 Shell。协议与凭据全程留在控制端，SPAKE2 / X25519 + AES-256-GCM 端到端加密，支持一次性/永久密码、新连接确认、信任设备、快速连接 `@节点` 后缀与审计日志。详见 [远程节点使用指南](docs/remote-node.zh-CN.md)。
 - **自建中继 + 端到端加密**：配套轻量自建中继（[relay/README.md](relay/README.md)，含 Docker），扫码或打开链接即可从手机 / 浏览器操控电脑终端；密钥仅存于 URL `#` 后，中继只转发 AES-256-GCM 密文。
 - **移动友好与完整能力**：支持 PWA 添加到主屏幕、触控快捷栏与**「接管尺寸」**自适应屏幕；支持远程登录/确认主机密钥、会话管理、最大 1 GB 文件传输及只读模式（最多 8 台设备）。
 - **一次性会话分享**：右键标签/窗格生成独立临时链接与二维码（内存密钥，关闭/到期即失效）；访客免安装默认只读，申请控制并经批准后可单人输入与接管尺寸。
+
+<p align="center">
+  <img src="docs/media/remote-node.jpg" alt="Nexterm Node 图形界面：显示 10 位节点 ID、一次性密码、永久密码状态与当前连接" width="640" />
+  <br />
+  <sub>Nexterm Node 图形界面：在线显示 10 位节点 ID、一次性密码与连接状态。</sub>
+</p>
 
 <p align="center">
   <a href="docs/media/phone-remote.mp4"><img src="docs/media/phone-remote.gif" alt="手机远程演示：在手机上操控电脑的 SSH 会话" width="820" /></a>
@@ -175,7 +184,8 @@ cd relay; npm test                                       # 中继与加密协议
 | 路径 | 说明 |
 | --- | --- |
 | `src/` | 前端（React + TypeScript），`utils/` 存放与 UI 解耦的纯逻辑与单元测试 |
-| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、数据库、SFTP / SCP、ADB / scrcpy、完整历史、MCP、远程访问与分享等 |
+| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、数据库、SFTP / SCP、ADB / scrcpy、完整历史、MCP、远程访问与分享等；`crates/` 包含 `nexterm-core`、`nexterm-node` 与 `nexterm-node-gui` |
+| `docs/` | 子文档：[MCP 指南](docs/mcp.zh-CN.md)、[远程节点指南](docs/remote-node.zh-CN.md)、[插件开发与商店](docs/plugin-sdk.zh-CN.md) |
 | `relay/` | 远程访问自建中继、PWA 与会话分享页（Node.js） |
 | `plugins/` | Hello 示例插件与 SDK 类型定义 |
 | `bench/` | 吞吐与内存基准测试脚本 |

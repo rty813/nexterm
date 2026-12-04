@@ -15,8 +15,8 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **All-in-One Protocols & Remote Desktop**: Run SSH, local ConPTY, Serial, ADB, and embedded RDP / VNC side by side in one workspace.
 - **Built-in Database Client**: SQL editor, visual filters, grid editing, and import/export for the major relational databases plus Redis and MongoDB, through the same jump hosts and proxies.
 - **Integrated File Workflow**: Side-by-side SFTP browser (automatic SCP fallback) with parallel transfers, instant previews, and **local edit with auto-upload on save**.
-- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Antigravity CLI (agy)**, plus a built-in human-in-the-loop **MCP server**.
-- **Zero-Knowledge Remote Access & Sharing**: Control desktop terminals from any phone or browser via QR code with E2EE, or share a single terminal via a one-off link with on-request control.
+- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Antigravity CLI (agy)**, plus a built-in human-in-the-loop **MCP server** covering terminals, databases, and **RDP / VNC remote desktops** ([MCP guide (Chinese)](docs/mcp.zh-CN.md)).
+- **Remote Nodes & Zero-Knowledge Access**: Turn another computer into a **Remote Node** over your self-hosted relay to reach its LAN and local serial / ADB / shells ([Remote Node guide (Chinese)](docs/remote-node.zh-CN.md)); control desktop terminals from any phone or browser via QR code with E2EE, or share a single terminal via a one-off link.
 - **Full Scrollback & Plugins**: Compressed backend scrollback for every line ever printed with fast whole-history search, plus an installable plugin platform and store.
 
 ## Features
@@ -58,7 +58,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 - **Live Status & Notifications**: Tabs show whether Claude Code, Codex, or Antigravity CLI (agy) is **Working**, **Waiting for Approval**, **Finished**, or in **Error**; taskbar flash + system notification lets you jump straight to the pane.
 - **One-Click Hooks + Screen Fallback**: Install status hooks in one click for local Windows, SSH, and WSL, with automatic screen-detection fallback.
-- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP; on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly). Every takeover or new session requires **dialog approval**, locks pane keyboard input during delegation, and can be paused or reclaimed anytime.
+- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP; on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly); on **RDP / VNC remote desktop panes**, capture backend framebuffer screenshots and perform mouse/keyboard actions (clicks, drags, scroll, typing, hotkeys) while locking local input and freezing resolution, with an on-screen AI pointer overlay. Every takeover or new session requires **dialog approval**, and can be paused or reclaimed anytime. See the [MCP guide (Chinese)](docs/mcp.zh-CN.md).
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP demo: Claude Code asks Nexterm to open WSL and check disk usage" width="820" /></a>
@@ -66,11 +66,20 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
   <sub>Claude Code opens a WSL pane via Nexterm's MCP server, checks disk usage, and closes it (2.5× speed; click for full video).</sub>
 </p>
 
-### Remote Access & Session Sharing
+![MCP controlling an RDP session: Codex deletes ZIP files in a remote Windows folder via Nexterm's desktop_action](docs/media/mcp-rdp.jpg)
 
+### Remote Nodes, Remote Access & Session Sharing
+
+- **Remote Nodes**: Run the bundled **Nexterm Node** (`nexterm-node-gui` GUI or `nexterm-node` CLI) on another machine to register a 10-digit node ID on your self-hosted relay. Connect SSH / Telnet / TCP / RDP / VNC / databases out from that machine to reach its LAN, or use its local serial ports, ADB devices, and local shells directly. Protocols and credentials stay on the controller; traffic is E2EE (SPAKE2 / X25519 + AES-256-GCM) with one-time/permanent passwords, approval prompts, trusted devices, `@node` Quick-Connect suffix, and audit logs. See the [Remote Node guide (Chinese)](docs/remote-node.zh-CN.md).
 - **Self-Hosted Zero-Knowledge E2EE**: Lightweight self-hosted relay ([relay/README.md](relay/README.md), Docker included). Pair by QR code or link from a phone or desktop browser; keys stay in the URL `#` fragment and the relay sees only AES-256-GCM ciphertext.
 - **Mobile-Ready & Full Control**: Installable PWA with touch bar (`Esc`, `Tab`, `Ctrl`, `Alt`, arrows) and **"Take over size"** adaptive dimensions; supports remote SSH login / host-key confirmation, session management, file transfers up to 1 GB, and read-only mode (up to 8 devices).
 - **One-Off Session Sharing**: Generate a temporary link and QR code for a single pane (in-memory key, invalidated on stop / close / expiry). Viewers need no install and are read-only by default; grant single-viewer input and resize control on request.
+
+<p align="center">
+  <img src="docs/media/remote-node.jpg" alt="Nexterm Node GUI showing the 10-digit node ID, one-time password, permanent password status, and active connections" width="640" />
+  <br />
+  <sub>Nexterm Node GUI: 10-digit node ID, one-time password, and live connection status.</sub>
+</p>
 
 <p align="center">
   <a href="docs/media/phone-remote.mp4"><img src="docs/media/phone-remote.gif" alt="Phone access demo: controlling a desktop SSH session from a phone" width="820" /></a>
@@ -175,7 +184,8 @@ cd relay; npm test                                       # relay & E2EE protocol
 | Path | Contents |
 | --- | --- |
 | `src/` | Front end (React + TypeScript); `utils/` holds UI-independent logic and unit tests |
-| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, databases, SFTP / SCP, ADB / scrcpy, full scrollback, MCP, remote access & sharing |
+| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, databases, SFTP / SCP, ADB / scrcpy, full scrollback, MCP, remote access & sharing; `crates/` contains `nexterm-core`, `nexterm-node`, and `nexterm-node-gui` |
+| `docs/` | Guides (Chinese): [MCP server](docs/mcp.zh-CN.md), [Remote Nodes](docs/remote-node.zh-CN.md), [Plugin SDK & store](docs/plugin-sdk.zh-CN.md) |
 | `relay/` | Self-hosted relay server, remote access PWA, and session share page (Node.js) |
 | `plugins/` | Hello starter plugin and SDK type definitions |
 | `bench/` | Throughput and memory benchmark scripts |

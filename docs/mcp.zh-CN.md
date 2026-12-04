@@ -1,0 +1,57 @@
+# MCP 服务器与 AI 协同
+
+Nexterm 内置人工审批的 MCP 服务器，允许 **Claude Code**、**Codex**、**Antigravity CLI (`agy`)** 等支持 MCP 的 AI Agent 在你的授权下操作已打开的**终端**、**数据库**以及 **RDP / VNC 远程桌面**窗格，或按需打开已保存的会话。
+
+## 接入方式
+
+在 Nexterm 中打开 **设置 → 常规**（或窗格右键菜单 → **AI 控制**），一键复制对应 Agent 的接入命令并在终端运行：
+
+- **Claude Code**：复制 Claude Code 接入命令
+- **Codex**：复制 Codex 接入命令
+- **Antigravity CLI (`agy`)**：复制 Antigravity CLI 接入命令
+
+底层使用 `nexterm.exe mcp` 作为 stdio 桥，转发到正在运行的 Nexterm 本地 HTTP 端点（`127.0.0.1` + Bearer Token，记录在数据目录的 `mcp-endpoint.json` 中），因此端口变化无需重新配置客户端。
+
+## 安全与控制机制
+
+- **先申请、后操作**：Agent 可用 `list_panes` 查看窗格列表，但读写、输入、查库、截图或键鼠操作前必须先通过 `request_control`（或 `open_session`）获得你的弹窗确认；你也可以在窗格右键菜单主动选择 **AI 控制** 交出窗格。
+- **托管期间锁输入**：Agent 持有窗格期间，该窗格的本地键盘（以及远程桌面窗格的本地鼠标、系统快捷键钩子和窗口自适应分辨率）会被锁定，防止人机冲突。
+- **随时暂停或收回**：窗格顶部横幅实时显示 Agent 当前动作，随时可点击 **暂停** 临时接管，或点击 **收回控制** 立即结束托管（终端中正在执行的命令会发送 `Ctrl+C`，数据库会取消执行中的查询，远程桌面会释放所有按键与鼠标并恢复窗口尺寸）。
+- **免确认选项**：可在 **设置 → 常规** 中开启「MCP 控制无需确认」，仅建议在完全信任的本地环境中使用；用户手动暂停的窗格仍会弹窗询问。
+
+## 远程桌面控制（RDP / VNC）
+
+AI Agent 可以通过视觉截图与键鼠操作直接操控 Nexterm 中打开的 RDP 或 VNC 远程桌面，无需在远端机器安装任何额外代理。
+
+![MCP 控制 RDP 示例：Codex 通过 Nexterm 的 desktop_action 删除远程 Windows 文件夹中的 ZIP 文件](media/mcp-rdp.jpg)
+
+### 工具说明
+
+| 工具 | 说明 |
+| --- | --- |
+| `desktop_screenshot` | 直接从后端帧缓冲截取远端画面（不依赖 WebView 渲染，窗口最小化也能截图），返回 PNG 图片。全屏截图默认长边缩至 `1280` 像素（可通过 `max_side` 调整）；也支持传 `region`（`x, y, w, h`）按远端原始像素局部放大，用于看清小字。 |
+| `desktop_action` | 在远端桌面执行鼠标和键盘动作，默认动作后等待画面静止（`settle_ms`，默认 400 ms）并自动附带一张最新全屏截图（设 `screenshot: false` 可关闭）。 |
+
+`desktop_action` 支持的动作：
+
+- **鼠标点击与移动**：`left_click`、`right_click`、`middle_click`、`double_click`、`triple_click`（可配 `text` 按住 `ctrl` / `shift` 等修饰键）、`mouse_move`、`left_click_drag`（`start_coordinate` → `coordinate`）、`left_mouse_down` / `left_mouse_up`（按住未松开超过 30 秒会自动释放）、`scroll`（`up` / `down` / `left` / `right`）。
+- **文本与快捷键**：`type`（输入文本，换行转 Enter、制表符转 Tab；VNC 下非 Latin-1 字符依赖服务端支持 Unicode keysym）、`key`（xdotool 风格组合键，如 `Return`、`ctrl+c`、`super+r`、`alt+F4`、`ctrl+alt+Delete`，空格分隔依次按下）、`hold_key`（按住组合键 `duration` 秒后松开）。
+- **等待**：`wait`（等待 `duration` 秒）。
+
+### 坐标与画面行为
+
+- **统一坐标基准**：所有点击、拖拽坐标一律对应**最近一次全屏 `desktop_screenshot` 的图片坐标**；`region` 局部放大截图不改变坐标基准。
+- **锁定远端分辨率**：Agent 持有桌面窗格期间，窗格尺寸变化会被暂存而不会触发远端分辨率重设，避免坐标偏移；归还控制后自动恢复同步。
+- **可视化光标**：Agent 移动或点击时，截图中及 Nexterm 窗格上都会标出 AI 的鼠标位置与点击涟漪，便于实时观察。
+- **安全边界**：登录界面、UAC 提权提示、`Ctrl+Alt+Del` 安全桌面等系统隔离界面仍由人工接管处理。
+
+## 终端、文件与数据库工具
+
+除远程桌面外，Nexterm MCP 服务器还提供以下工具：
+
+| 类别 | 工具 | 说明 |
+| --- | --- | --- |
+| 窗格与会话 | `list_panes`、`request_control`、`release_control`、`list_sessions`、`open_session`、`close_pane` | 查看窗格、申请/归还控制、列出已保存会话并打开新标签（支持终端、数据库与 RDP/VNC），以及关闭自己打开的窗格。 |
+| 终端交互 | `run_command`、`send_keys`、`wait_for`、`read_screen`、`read_history`、`search_history` | 执行命令（配合 Shell 集成可拿精确输出与退出码）、操控 `vim`/`top` 等交互程序、等待长任务，以及读取/搜索完整后端历史。 |
+| SSH 文件传输 | `list_files`、`upload_file`、`download_file` | 在 SSH 窗格上直接浏览远端目录，经 SFTP（无 SFTP 时自动回退 SCP）收发文件或文件夹。 |
+| 数据库 | `db_list_objects`、`db_describe`、`db_query` | 浏览库/模式/表/集合、查看表结构与建表语句、执行 SQL / MongoDB `runCommand` / Redis 命令。使用独立的 `mcp` 连接槽位（跨调用保持事务）；只读会话拦截写入；`DROP` / `TRUNCATE` / 无 `WHERE` 修改等危险语句需显式确认。 |
