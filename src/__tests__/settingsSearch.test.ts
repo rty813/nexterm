@@ -26,6 +26,8 @@ describe("settings search", () => {
     expect(zh.find((h) => h.key === "httpProxy.section")?.label).toBe(cleanLabel(lookup("zh-CN", "httpProxy.section")!));
     const en = searchSettings(cleanLabel(lookup("zh-CN", "settingsModal.scrollback")!), enFirst, tabs);
     expect(en[0]).toMatchObject({ key: "settingsModal.scrollback", label: cleanLabel(lookup("en-US", "settingsModal.scrollback")!) });
+    const hover = searchSettings("悬停 按钮", enFirst, tabs);
+    expect(hover.some((h) => h.key === "mouse.sidebarHoverActions" && h.tab === "mouse")).toBe(true);
   });
 
   it("puts matching tabs first and requires every word", () => {

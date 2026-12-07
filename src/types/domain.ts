@@ -613,6 +613,8 @@ export interface AppSettings {
   tabMiddleClick?: TabMouseAction;
   /** Switch to a tab when the mouse rests on it (default on). */
   tabHoverSwitch?: boolean;
+  /** Show action buttons when hovering over a session in the session sidebar (default on). */
+  sidebarHoverActions?: boolean;
 
   /** Display details (text.alternatingLineColors / whiteSpaceVisibility / wrapSymbolVisible). */
   alternateRowColors?: boolean;

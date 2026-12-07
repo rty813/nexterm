@@ -601,7 +601,7 @@ textarea {
   background: var(--bg-elevated);
   box-shadow: 0 0 0 1px var(--border-subtle);
 }
-.tree-session-row:hover .session-row-actions {
+.session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-actions {
   display: flex;
 }
 

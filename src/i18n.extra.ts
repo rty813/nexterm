@@ -1060,6 +1060,8 @@ export const extraResources = {
       tabMiddleClick: "中键点击标签",
       tabHoverSwitch: "鼠标悬停在标签上时自动切换到该标签",
       tab: { close: "关闭标签", rename: "重命名", duplicate: "复制会话", reconnect: "重新连接", none: "无动作" },
+      sidebar: "会话侧边栏",
+      sidebarHoverActions: "鼠标悬停在会话上时显示操作按钮",
     },
     lg: {
       section: "会话日志",
@@ -1589,6 +1591,8 @@ export const extraResources = {
       tabMiddleClick: "Middle-click a tab",
       tabHoverSwitch: "Switch to a tab when the mouse hovers over it",
       tab: { close: "Close tab", rename: "Rename", duplicate: "Duplicate", reconnect: "Reconnect", none: "Nothing" },
+      sidebar: "Session Sidebar",
+      sidebarHoverActions: "Show action buttons when hovering over a session",
     },
     lg: {
       section: "Session Logs",

@@ -281,6 +281,13 @@ export const MouseSettingsEditor: React.FC<Props> = ({ draft, onChange }) => {
         onChange={(v) => onChange({ ...draft, tabHoverSwitch: v })}
         label={t("mouse.tabHoverSwitch")}
       />
+
+      <h4 className="section-heading">{t("mouse.sidebar")}</h4>
+      <Check
+        checked={draft.sidebarHoverActions ?? true}
+        onChange={(v) => onChange({ ...draft, sidebarHoverActions: v })}
+        label={t("mouse.sidebarHoverActions")}
+      />
     </div>
   );
 };

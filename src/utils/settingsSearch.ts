@@ -131,6 +131,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "mouse.tWheel",
     "mouse.tabbar",
     "mouse.tabHoverSwitch",
+    "mouse.sidebar",
+    "mouse.sidebarHoverActions",
   ]),
   ...entries("logs", [
     "settingsModal.logDir",

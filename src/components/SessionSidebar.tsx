@@ -77,6 +77,8 @@ interface SessionSidebarProps {
   sortMode: SessionSortMode;
   usage: SessionUsage;
   onChangeSort: (mode: SessionSortMode) => void;
+  /** Show action buttons when hovering over a session row (default true). */
+  showHoverActions?: boolean;
   /** Group menu: new session in the group. */
   onNewSessionInGroup?: (group: string) => void;
   /** Rename: move group `from` (with its subgroups) to `to`; false when it did not happen. */
@@ -118,6 +120,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   sortMode,
   usage,
   onChangeSort,
+  showHoverActions = true,
   onNewSessionInGroup,
   onRelocateGroup,
   onMoveGroup,
@@ -319,54 +322,56 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           <span className="session-row-label">{s.label}</span>
           <span className="session-row-sub">{subtext}</span>
         </div>
-        <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            className="icon-btn-xs"
-            title={open ? t("sidebar.switchToTabHint") : t("sidebar.connectTab")}
-            onClick={(e) => activate(s, e.ctrlKey || e.metaKey)}
-          >
-            <Play size={11} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-xs"
-            title={t("sidebar.openSplit")}
-            onClick={() => onOpenInSplit(s)}
-          >
-            <Columns2 size={11} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-xs"
-            title={t("sidebar.edit")}
-            onClick={() => onEditSession(s)}
-          >
-            <Edit2 size={11} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-xs"
-            title={t("sidebar.duplicate")}
-            onClick={() => onDuplicateSession(s)}
-          >
-            <Copy size={11} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn-xs danger-hover"
-            title={t("sidebar.delete")}
-            onClick={() => onDeleteSession(s)}
-          >
-            <Trash2 size={11} />
-          </button>
-        </div>
+        {showHoverActions && (
+          <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-btn-xs"
+              title={open ? t("sidebar.switchToTabHint") : t("sidebar.connectTab")}
+              onClick={(e) => activate(s, e.ctrlKey || e.metaKey)}
+            >
+              <Play size={11} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn-xs"
+              title={t("sidebar.openSplit")}
+              onClick={() => onOpenInSplit(s)}
+            >
+              <Columns2 size={11} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn-xs"
+              title={t("sidebar.edit")}
+              onClick={() => onEditSession(s)}
+            >
+              <Edit2 size={11} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn-xs"
+              title={t("sidebar.duplicate")}
+              onClick={() => onDuplicateSession(s)}
+            >
+              <Copy size={11} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn-xs danger-hover"
+              title={t("sidebar.delete")}
+              onClick={() => onDeleteSession(s)}
+            >
+              <Trash2 size={11} />
+            </button>
+          </div>
+        )}
       </div>
     );
   };
 
   return (
-    <aside className="session-sidebar">
+    <aside className={`session-sidebar${showHoverActions ? "" : " no-hover-actions"}`}>
       <div className="sidebar-header">
         <span className="sidebar-title">
           {t("sidebar.title")} ({sessions.length + plugins.sessionSources().reduce((total, source) => total + source.catalog.items.length, 0)})
@@ -456,17 +461,19 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                       <span className="session-row-label mono">{raw}</span>
                       <span className="session-row-sub">{t("sidebar.quickConnected")}</span>
                     </div>
-                    <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                      <button type="button" className="icon-btn-xs" title={t("sidebar.connectTab")} onClick={() => onQuickConnect(raw)}>
-                        <Play size={11} />
-                      </button>
-                      <button type="button" className="icon-btn-xs" title={t("sidebar.saveQuick")} onClick={() => onSaveQuickConnect(raw)}>
-                        <Save size={11} />
-                      </button>
-                      <button type="button" className="icon-btn-xs danger-hover" title={t("sidebar.forgetQuick")} onClick={() => onForgetQuickConnect(raw)}>
-                        <X size={11} />
-                      </button>
-                    </div>
+                    {showHoverActions && (
+                      <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" className="icon-btn-xs" title={t("sidebar.connectTab")} onClick={() => onQuickConnect(raw)}>
+                          <Play size={11} />
+                        </button>
+                        <button type="button" className="icon-btn-xs" title={t("sidebar.saveQuick")} onClick={() => onSaveQuickConnect(raw)}>
+                          <Save size={11} />
+                        </button>
+                        <button type="button" className="icon-btn-xs danger-hover" title={t("sidebar.forgetQuick")} onClick={() => onForgetQuickConnect(raw)}>
+                          <X size={11} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

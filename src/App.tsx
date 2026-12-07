@@ -3061,6 +3061,7 @@ export const App: React.FC = () => {
             <div style={{ width: `${sidebarWidth}px`, flexShrink: 0, display: "flex" }}>
               <SessionSidebar
                 sessions={sessions}
+                showHoverActions={settings.sidebarHoverActions ?? true}
                 sortMode={settings.sessionSort ?? "default"}
                 usage={sessionUsage}
                 onChangeSort={(mode) => saveSettings({ ...settingsRef.current, sessionSort: mode })}
