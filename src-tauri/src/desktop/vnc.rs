@@ -67,6 +67,9 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
         .add_encoding(VncEncoding::LastRectPseudo)
         .allow_shared(true)
         .set_pixel_format(PixelFormat::rgba());
+    if ctx.desktop.clipboard {
+        connector = connector.add_encoding(VncEncoding::ExtendedClipboardPseudo);
+    }
     let user = ctx.session.username.trim();
     if !user.is_empty() {
         // macOS screen sharing signs in with the account; other servers ignore it.
@@ -81,6 +84,7 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     ctx.state("connected", None);
 
     let view_only = ctx.desktop.view_only;
+    let clipboard_on = ctx.desktop.clipboard;
     let follow_pane = ctx.desktop.resize != "fixed";
     let mut refresh = tokio::time::interval(REFRESH);
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -88,13 +92,14 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     let mut pos = (0u16, 0u16);
     // Keysym sent for each held key, so its release matches even if Shift changed.
     let mut held: HashMap<String, u32> = HashMap::new();
+    let mut last_clip = String::new();
 
     loop {
         tokio::select! {
             event = recv(&client) => {
-                handle(ctx, event.map_err(friendly)?)?;
+                handle(ctx, event.map_err(friendly)?, &mut last_clip)?;
                 while let Some(event) = poll(&client).await.map_err(friendly)? {
-                    handle(ctx, event)?;
+                    handle(ctx, event, &mut last_clip)?;
                 }
                 ctx.frames.flush();
             }
@@ -127,7 +132,7 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
                     if view_only {
                         continue;
                     }
-                    for x in to_x11(events, &mut mask, &mut pos, &mut held) {
+                    for x in to_x11(events, &mut mask, &mut pos, &mut held, clipboard_on, &mut last_clip) {
                         input(&client, x).await.map_err(friendly)?;
                     }
                 }
@@ -136,7 +141,7 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     }
 }
 
-fn handle(ctx: &SessionCtx, event: VncEvent) -> Result<()> {
+fn handle(ctx: &SessionCtx, event: VncEvent, last_clip: &mut String) -> Result<()> {
     match event {
         VncEvent::SetResolution(screen) => ctx.frames.resize(u32::from(screen.width), u32::from(screen.height)),
         VncEvent::RawImage(r, data) => {
@@ -156,6 +161,7 @@ fn handle(ctx: &SessionCtx, event: VncEvent) -> Result<()> {
         }
         VncEvent::Text(text) => {
             if ctx.desktop.clipboard {
+                *last_clip = text.clone();
                 ctx.sink.emit_event(
                     "desktop-clipboard",
                     serde_json::json!({ "instanceId": ctx.instance_id, "text": text }),
@@ -170,7 +176,14 @@ fn handle(ctx: &SessionCtx, event: VncEvent) -> Result<()> {
 }
 
 /// Pane input as RFB key / pointer events.
-fn to_x11(events: Vec<InputEvent>, mask: &mut u8, pos: &mut (u16, u16), held: &mut HashMap<String, u32>) -> Vec<X11Event> {
+fn to_x11(
+    events: Vec<InputEvent>,
+    mask: &mut u8,
+    pos: &mut (u16, u16),
+    held: &mut HashMap<String, u32>,
+    clipboard_on: bool,
+    last_clip: &mut String,
+) -> Vec<X11Event> {
     let key = |keycode: u32, down: bool| X11Event::KeyEvent(ClientKeyEvent { keycode, down });
     let pointer = |x: u16, y: u16, mask: u8| X11Event::PointerEvent(ClientMouseEvent { position_x: x, position_y: y, bottons: mask });
     let mut out = Vec::new();
@@ -245,8 +258,9 @@ fn to_x11(events: Vec<InputEvent>, mask: &mut u8, pos: &mut (u16, u16), held: &m
                 }
             }
             InputEvent::Clipboard { text } => {
-                // RFB cut text is Latin-1.
-                if text.chars().all(|c| (c as u32) < 0x100) {
+                // ExtendedClipboard carries full UTF-8; legacy servers only accept Latin-1 (filtered in vnc-rs).
+                if clipboard_on && !text.is_empty() && text != *last_clip {
+                    *last_clip = text.clone();
                     out.push(X11Event::CopyText(text));
                 }
             }
@@ -271,33 +285,35 @@ mod tests {
 
     #[test]
     fn key_release_matches_the_pressed_keysym() {
-        let (mut mask, mut pos, mut held) = (0, (0, 0), HashMap::new());
-        let down = to_x11(vec![InputEvent::Key { code: "KeyA".into(), key: "A".into(), down: true }], &mut mask, &mut pos, &mut held);
+        let (mut mask, mut pos, mut held, mut clip) = (0, (0, 0), HashMap::new(), String::new());
+        let down = to_x11(vec![InputEvent::Key { code: "KeyA".into(), key: "A".into(), down: true }], &mut mask, &mut pos, &mut held, true, &mut clip);
         // Shift was released before the letter: the page now reports "a".
-        let up = to_x11(vec![InputEvent::Key { code: "KeyA".into(), key: "a".into(), down: false }], &mut mask, &mut pos, &mut held);
+        let up = to_x11(vec![InputEvent::Key { code: "KeyA".into(), key: "a".into(), down: false }], &mut mask, &mut pos, &mut held, true, &mut clip);
         assert_eq!(keys(&down), vec![(0x41, true)]);
         assert_eq!(keys(&up), vec![(0x41, false)]);
     }
 
     #[test]
     fn buttons_wheel_and_release_all() {
-        let (mut mask, mut pos, mut held) = (0, (0, 0), HashMap::new());
-        to_x11(vec![InputEvent::Button { x: 1, y: 2, button: 2, down: true }], &mut mask, &mut pos, &mut held);
+        let (mut mask, mut pos, mut held, mut clip) = (0, (0, 0), HashMap::new(), String::new());
+        to_x11(vec![InputEvent::Button { x: 1, y: 2, button: 2, down: true }], &mut mask, &mut pos, &mut held, true, &mut clip);
         assert_eq!(mask, 4);
-        let wheel = to_x11(vec![InputEvent::Wheel { x: 1, y: 2, dx: 0, dy: -240 }], &mut mask, &mut pos, &mut held);
+        let wheel = to_x11(vec![InputEvent::Wheel { x: 1, y: 2, dx: 0, dy: -240 }], &mut mask, &mut pos, &mut held, true, &mut clip);
         assert_eq!(wheel.len(), 4, "two notches down: press + release each");
         assert!(matches!(&wheel[0], X11Event::PointerEvent(p) if p.bottons == 4 | 16));
-        let released = to_x11(vec![InputEvent::ReleaseAll], &mut mask, &mut pos, &mut held);
+        let released = to_x11(vec![InputEvent::ReleaseAll], &mut mask, &mut pos, &mut held, true, &mut clip);
         assert_eq!(mask, 0);
         assert!(matches!(&released[0], X11Event::PointerEvent(p) if p.bottons == 0 && p.position_x == 1));
     }
 
     #[test]
-    fn clipboard_text_must_be_latin1() {
-        let (mut mask, mut pos, mut held) = (0, (0, 0), HashMap::new());
-        let ok = to_x11(vec![InputEvent::Clipboard { text: "café".into() }], &mut mask, &mut pos, &mut held);
-        let skipped = to_x11(vec![InputEvent::Clipboard { text: "中文".into() }], &mut mask, &mut pos, &mut held);
+    fn clipboard_forwards_utf8_and_deduplicates_echoes() {
+        let (mut mask, mut pos, mut held, mut clip) = (0, (0, 0), HashMap::new(), String::new());
+        let ok = to_x11(vec![InputEvent::Clipboard { text: "café 中文".into() }], &mut mask, &mut pos, &mut held, true, &mut clip);
+        let dup = to_x11(vec![InputEvent::Clipboard { text: "café 中文".into() }], &mut mask, &mut pos, &mut held, true, &mut clip);
+        let off = to_x11(vec![InputEvent::Clipboard { text: "other".into() }], &mut mask, &mut pos, &mut held, false, &mut clip);
         assert_eq!(ok.len(), 1);
-        assert!(skipped.is_empty());
+        assert!(dup.is_empty());
+        assert!(off.is_empty());
     }
 }

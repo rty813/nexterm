@@ -247,14 +247,27 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
     send([{ type: "key", code: e.code, key: e.key, down }]);
   };
 
-  const onFocus = (e: React.FocusEvent) => {
-    if (e.target !== e.currentTarget) return;
-    setFocused(true);
-    // VNC has no clipboard sync of its own: offer the local text when the pane is entered.
+  const offerLocalClipboard = useCallback(() => {
     if (isVnc && desktop.clipboard && !viewOnly) {
       void backend.readClipboard().then((text) => text && send([{ type: "clipboard", text }]));
     }
+  }, [isVnc, desktop.clipboard, viewOnly, send]);
+
+  const onFocus = (e: React.FocusEvent) => {
+    if (e.target !== e.currentTarget) return;
+    setFocused(true);
+    offerLocalClipboard();
   };
+
+  // Re-offer the local clipboard when switching back to the app window while this VNC pane is
+  // already active (DOM focus may already sit on containerRef, so `onFocus` would not re-fire).
+  useEffect(() => {
+    if (!isVnc || !desktop.clipboard || viewOnly || !visible || !isActive || leaf.status !== "connected") return;
+    offerLocalClipboard();
+    const onWinFocus = () => offerLocalClipboard();
+    window.addEventListener("focus", onWinFocus);
+    return () => window.removeEventListener("focus", onWinFocus);
+  }, [isVnc, desktop.clipboard, viewOnly, visible, isActive, leaf.status, offerLocalClipboard]);
 
   const releaseInput = useCallback(() => {
     send([{ type: "releaseAll" }]);
