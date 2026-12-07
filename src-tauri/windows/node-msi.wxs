@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSI counterpart of node-hooks.nsh (referenced from tauri.bundle.json): before Windows Installer
+  checks for files in use (InstallValidate), stop the remote node programs started from
+  INSTALLDIR so nexterm-node.exe / nexterm-node-gui.exe can be replaced or removed.
+
+  An in-app update has already stopped them and the new nexterm.exe starts them again
+  (src/node_upgrade.rs). The empty component group only exists so tauri links this fragment.
+  [\{] [\}] escape braces in the formatted ExeCommand; the length check keeps an empty INSTALLDIR
+  from matching every path.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <ComponentGroup Id="NextermNodePrograms" />
+
+    <CustomAction Id="NextermStopNodes"
+                  Directory="TARGETDIR"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore"
+                  ExeCommand="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command $d='[INSTALLDIR]'.ToLower(); if ($d.Length -gt 3) [\{] Get-Process nexterm-node,nexterm-node-gui -ErrorAction SilentlyContinue | Where-Object [\{] $_.Path -and $_.Path.ToLower().StartsWith($d) [\}] | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300 [\}]" />
+
+    <InstallExecuteSequence>
+      <Custom Action="NextermStopNodes" Before="InstallValidate" />
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

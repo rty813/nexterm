@@ -91,6 +91,12 @@ export const nodeStore = {
     await backend.nodeRename(id, name);
     set({ nodes: state.nodes.map((n) => (n.id === id ? { ...n, name: name.trim() } : n)) });
   },
+  /** Sets (or with an empty string clears) a saved node's direct (LAN) address. */
+  async setDirect(id: string, direct: string) {
+    await backend.nodeSetDirect(id, direct);
+    // The backend normalizes the address (`host` gains the default port); take its version.
+    set({ nodes: await backend.nodeList() });
+  },
   async remove(id: string) {
     await backend.nodeRemove(id);
     const status = { ...state.status };

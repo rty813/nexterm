@@ -26,6 +26,16 @@ fn config_validation() {
     assert!(validate_config(&cfg).is_ok());
     cfg.relay = "relay.example".into();
     assert!(validate_config(&cfg).is_err());
+    // A LAN-only node needs no relay, but its port must be usable.
+    cfg.relay = String::new();
+    cfg.direct.enabled = true;
+    cfg.direct.port = 7590;
+    assert!(validate_config(&cfg).is_ok());
+    cfg.direct.port = 0;
+    assert!(validate_config(&cfg).is_err());
+    cfg.direct.port = 7590;
+    cfg.direct.bind = "not an address".into();
+    assert!(validate_config(&cfg).is_err());
 }
 
 #[test]
@@ -89,15 +99,36 @@ async fn modes_follow_the_data_directory() {
 async fn setup_rejects_bad_relay_and_second_setup() {
     let dir = temp_dir("setup");
     let ctl = Controller::new(&dir);
-    assert!(ctl.setup("relay.example", "", "").await.is_err());
+    assert!(ctl.setup("relay.example", "", "", None).await.is_err());
+    assert!(!NodeStore::new(&dir).config_exists());
+    // Without either a relay or a LAN port there is nothing to serve.
+    assert!(ctl.setup("", "", "", None).await.is_err());
     assert!(!NodeStore::new(&dir).config_exists());
     // Unreachable relay: settings are saved and the host keeps trying; the wizard gets the error.
-    let e = ctl.setup("http://127.0.0.1:9", "tok", " lab ").await.unwrap_err();
+    let e = ctl.setup("http://127.0.0.1:9", "tok", " lab ", None).await.unwrap_err();
     assert!(e.contains("设置已保存"), "{e}");
     let cfg = NodeStore::new(&dir).load_config().unwrap();
     assert_eq!((cfg.token.as_str(), cfg.name.as_str()), ("tok", "lab"));
     assert_eq!(ctl.snapshot().await.mode, "host");
-    assert!(ctl.setup("http://127.0.0.1:9", "", "").await.is_err());
+    assert!(ctl.setup("http://127.0.0.1:9", "", "", None).await.is_err());
+    ctl.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A node used only on the LAN: no relay, an address-derived ID, and the listener up.
+#[tokio::test]
+async fn setup_lan_only_without_relay() {
+    use nexterm_core::node::host::DirectState;
+    let dir = temp_dir("lan");
+    let ctl = Controller::new(&dir);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    let id = ctl.setup("", "", "lan", Some(port)).await.unwrap();
+    assert_eq!(id.replace(' ', "").len(), 10);
+    let snap = ctl.snapshot().await;
+    assert_eq!(snap.mode, "host");
+    assert!(matches!(snap.status.unwrap().direct, DirectState::Listening { .. }));
     ctl.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -120,7 +151,7 @@ async fn live_gui_host() {
     let ctl = Controller::new(&dir);
     ctl.start().await.unwrap();
     let id = match ctl.snapshot().await.mode {
-        "setup" => ctl.setup(&relay, "", "live-gui").await.unwrap(),
+        "setup" => ctl.setup(&relay, "", "live-gui", None).await.unwrap(),
         _ => loop {
             if let Some(id) = ctl.snapshot().await.status.and_then(|s| s.node_id) {
                 break id;

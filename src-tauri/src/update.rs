@@ -534,12 +534,24 @@ pub fn apply() -> Result<(), String> {
     let file = p.file.as_ref().ok_or("更新还没有下载")?;
     verify_file(&p.asset, file)?;
     let path = file.to_string_lossy().to_string();
-    match p.kind {
+    // The node programs next to nexterm.exe would keep their files in use; they are stopped
+    // here and started again by the new version (`node_upgrade`). The portable exe does not
+    // replace them.
+    let installer = matches!(p.kind, InstallKind::Nsis | InstallKind::Msi);
+    if installer {
+        crate::node_upgrade::stop_for_update();
+    }
+    let res = match p.kind {
         // /P: passive (progress only), /R: start the app when done, /UPDATE: an update, not a new install.
         InstallKind::Nsis => shell_execute(&path, "/P /R /UPDATE"),
         InstallKind::Msi => shell_execute("msiexec.exe", &format!("/i \"{path}\" /passive AUTOLAUNCHAPP=True")),
         InstallKind::Portable => replace_exe(file),
+    };
+    if res.is_err() && installer {
+        // The installer did not start (UAC declined, ...): this version keeps running.
+        crate::node_upgrade::relaunch_after_update();
     }
+    res
 }
 
 /// Runs a program the way Explorer does, so a setup that needs elevation gets the UAC prompt.

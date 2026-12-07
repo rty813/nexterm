@@ -36,6 +36,9 @@ use crate::models::{ProtocolType, ProxyConfig, SessionConfig};
 pub const AUTH_REQUIRED: &str = "node_auth_required";
 /// A link without streams is closed after this long.
 pub const IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
+/// How long a direct attempt may take when a relay is there to fall back to (a stale LAN
+/// address must not delay every reconnect by the full connect timeout).
+const DIRECT_FALLBACK: Duration = Duration::from_secs(4);
 const NODES_FILE: &str = "nodes.json";
 
 /// One saved node. Keys are base64url without padding.
@@ -49,6 +52,10 @@ pub struct NodeEntry {
     /// Relay base address; empty: the remote access relay (`settings.remote.relayUrl`).
     #[serde(default)]
     pub relay_url: String,
+    /// Direct (LAN) address, `host:port` or `host` (default port); empty: relay only. Tried
+    /// before the relay.
+    #[serde(default)]
+    pub direct: String,
     /// The node's identity key, pinned after the first password login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_pub: Option<String>,
@@ -75,6 +82,8 @@ pub struct NodeSummary {
     pub id: String,
     pub name: String,
     pub relay_url: String,
+    /// `host:port` of the LAN listener, empty when there is none.
+    pub direct: String,
     pub identity_pub: Option<String>,
     pub trusted: bool,
     pub online: bool,
@@ -196,6 +205,7 @@ impl NodeManager {
             id: e.id.clone(),
             name: e.name.clone(),
             relay_url: e.relay_url.clone(),
+            direct: e.direct.clone(),
             identity_pub: e.identity_pub.clone(),
             trusted: e.device().is_some(),
             online: self.live(&e.id).is_some(),
@@ -318,13 +328,12 @@ impl NodeManager {
         let Some(entry) = entry else {
             bail!("{AUTH_REQUIRED}: 连接节点 {} 需要密码", id.display());
         };
-        let (Some((dev_id, dev_key)), Some(pinned)) = (entry.device(), entry.identity()) else {
+        let (Some((dev_id, dev_key)), Some(_pinned)) = (entry.device(), entry.identity()) else {
             bail!("{AUTH_REQUIRED}: 连接节点 {} 需要密码", id.display());
         };
-        let relay = self.relay_for(Some(&entry), None)?;
-        let res = NodeClient::connect(&relay, "", id, Auth::Device { id: dev_id, key: dev_key }, Some(pinned), self.client_for(key)).await;
+        let res = self.open_link(id, Some(&entry), Auth::Device { id: dev_id, key: dev_key }, None, None, self.client_for(key)).await;
         match res {
-            Ok(c) => Ok(self.install(key, c)),
+            Ok((c, _)) => Ok(self.install(key, c)),
             Err(ClientError::Auth(AuthError::UnknownDevice))
             | Err(ClientError::Auth(AuthError::Rejected { reason: nexterm_core::node::auth::RejectReason::UnknownDevice, .. })) => {
                 // Revoked on the node: forget the device so the next attempt asks for the password.
@@ -343,31 +352,117 @@ impl NodeManager {
         }
     }
 
-    /// Log in with a password (from the UI), pin the identity and, with `trust`, store a
-    /// device key for later silent reconnects.
+    /// Opens a link to `id`: the direct address first (explicit `direct`, else the saved one;
+    /// `Some("")` skips direct), then the relay when one is configured. The second value says
+    /// whether the link is direct.
+    async fn open_link(
+        &self,
+        id: &NodeId,
+        entry: Option<&NodeEntry>,
+        auth: Auth,
+        direct: Option<&str>,
+        relay_override: Option<&str>,
+        cfg: ClientConfig,
+    ) -> Result<(client::Connected, bool), ClientError> {
+        let address = match direct {
+            Some(s) => s.trim().to_string(),
+            None => entry.map(|e| e.direct.trim().to_string()).unwrap_or_default(),
+        };
+        let pinned = entry.and_then(NodeEntry::identity);
+        let relay = self.relay_for(entry, relay_override).ok();
+        let mut direct_cfg = cfg.clone();
+        if relay.is_some() {
+            direct_cfg.connect_timeout = direct_cfg.connect_timeout.min(DIRECT_FALLBACK);
+        }
+        let mut direct_err = None;
+        if !address.is_empty() {
+            match NodeClient::connect_direct(&address, auth.clone(), pinned, direct_cfg).await {
+                // The address must lead to the saved node, not just any node: its ID is what
+                // the streams and settings are keyed by.
+                Ok((probe, c)) if probe.node_id == *id => return Ok((c, true)),
+                Ok((probe, _)) => {
+                    direct_err = Some(ClientError::Direct(format!(
+                        "{} 上不是节点 {}（对方报出 {}）",
+                        address,
+                        id.display(),
+                        probe.node_id.display()
+                    )));
+                }
+                Err(e) => direct_err = Some(e),
+            }
+        }
+        let Some(relay) = relay else {
+            return Err(direct_err.unwrap_or_else(|| ClientError::Relay("未设置中继地址，也没有直连地址".into())));
+        };
+        match NodeClient::connect(&relay, "", id, auth, pinned, cfg).await {
+            Ok(c) => Ok((c, false)),
+            // A rejection or a timeout from the node is the real reason; transport failures
+            // are reported together with what direct said.
+            Err(e @ (ClientError::Auth(_) | ClientError::Timeout)) => Err(e),
+            Err(other) => Err(match direct_err {
+                Some(d) => ClientError::Direct(format!("直连失败：{d}；中继失败：{other}")),
+                None => other,
+            }),
+        }
+    }
+
+    /// Log in with a password (from the UI) to a saved node (by ID) or straight to a LAN
+    /// address; pin the identity and, with `trust`, store a device key for silent reconnects.
     pub async fn connect_password(
         self: &Arc<Self>,
-        id: &str,
+        target: &str,
         password: &str,
         trust: bool,
         relay_url: Option<&str>,
+        direct: Option<&str>,
     ) -> Result<NodeConnected> {
-        let node_id = NodeId::parse(id).map_err(|e| anyhow!(e))?;
+        let target = target.trim();
+        // A LAN address instead of an ID: the node announces its ID in the PROBE.
+        let Some(node_id) = NodeId::parse(target).ok() else {
+            let address = direct.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(target).to_string();
+            if address.is_empty() {
+                return Err(anyhow!("请输入节点 ID 或局域网地址"));
+            }
+            let link = NodeClient::dial_direct(&address, self.client.connect_timeout).await.map_err(|e| anyhow!(e.to_string()))?;
+            let node_id = link.probe.node_id;
+            let key = node_id.as_str().to_string();
+            let pinned = self.entry(&key)?.as_ref().and_then(NodeEntry::identity);
+            let c = match link.login(Auth::Password(password.to_string()), pinned, self.client_for(&key)).await {
+                Ok(c) => c,
+                Err(e) => {
+                    (self.emit)(&NodeStatus { error: Some(e.to_string()), ..self.status(&key) });
+                    return Err(anyhow!(e.to_string()));
+                }
+            };
+            return self.finish_login(node_id, c, trust, relay_url, Some(address.as_str())).await;
+        };
         let key = node_id.as_str().to_string();
         let lock = self.connect_lock(&key);
         let _g = lock.lock().await;
         let entry = self.entry(&key)?;
-        let relay = self.relay_for(entry.as_ref(), relay_url)?;
-        let pinned = entry.as_ref().and_then(NodeEntry::identity);
-        let res = NodeClient::connect(&relay, "", &node_id, Auth::Password(password.to_string()), pinned, self.client_for(&key)).await;
+        let res = self.open_link(&node_id, entry.as_ref(), Auth::Password(password.to_string()), direct, relay_url, self.client_for(&key)).await;
         let c = match res {
-            Ok(c) => c,
+            Ok((c, _)) => c,
             Err(e) => {
                 // Clears a "waiting for confirmation" shown while the node's owner decided.
                 (self.emit)(&NodeStatus { error: Some(e.to_string()), ..self.status(&key) });
                 return Err(anyhow!(e.to_string()));
             }
         };
+        self.finish_login(node_id, c, trust, relay_url, direct).await
+    }
+
+    /// After a successful login: trust the device if asked, save the node and install the link.
+    /// `direct` is the address this login used (`Some("")` clears a saved one, `None` keeps it).
+    async fn finish_login(
+        self: &Arc<Self>,
+        node_id: NodeId,
+        c: client::Connected,
+        trust: bool,
+        relay_url: Option<&str>,
+        direct: Option<&str>,
+    ) -> Result<NodeConnected> {
+        let key = node_id.as_str().to_string();
         let identity = encode(&c.identity_pub);
         let hostname = c.hello.hostname.clone();
         let mut trust_error = None;
@@ -389,6 +484,7 @@ impl NodeManager {
                 t.to_string()
             }
         });
+        let store_direct = direct.map(|s| s.trim().to_string());
         let saved = self.update_entries(|list| {
             let i = match list.iter().position(|e| e.id == key) {
                 Some(i) => i,
@@ -404,6 +500,9 @@ impl NodeManager {
             if let Some(r) = &store_relay {
                 e.relay_url = r.clone();
             }
+            if let Some(d) = &store_direct {
+                e.direct = d.clone();
+            }
             e.identity_pub = Some(identity.clone());
             if let Some((d, k)) = &device {
                 e.device_id = Some(d.clone());
@@ -413,6 +512,28 @@ impl NodeManager {
         })?;
         self.install(&key, c);
         Ok(NodeConnected { node: self.summary(&saved), status: self.status(&key), trust_error })
+    }
+
+    /// Sets (or with an empty address clears) the direct address of a saved node.
+    pub fn set_direct(&self, id: &str, direct: &str) -> Result<()> {
+        let key = normalize_id(id);
+        let address = direct.trim();
+        let address = if address.is_empty() {
+            String::new()
+        } else {
+            let (host, port) = nexterm_core::node::direct::parse_address(address).map_err(|e| anyhow!(e))?;
+            nexterm_core::node::direct::format_address(&host, port)
+        };
+        let found = self.update_entries(|list| {
+            let Some(e) = list.iter_mut().find(|e| e.id == key) else { return false };
+            e.direct = address.clone();
+            true
+        })?;
+        if !found {
+            bail!("未找到节点 {key}");
+        }
+        (self.emit)(&self.status(&key));
+        Ok(())
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
@@ -660,9 +781,16 @@ pub async fn node_connect(
     password: String,
     trust: bool,
     relay_url: Option<String>,
+    direct: Option<String>,
 ) -> R<NodeConnected> {
     let nodes = ctx.nodes.clone();
-    nodes.connect_password(&id, &password, trust, relay_url.as_deref()).await.map_err(err)
+    nodes.connect_password(&id, &password, trust, relay_url.as_deref(), direct.as_deref()).await.map_err(err)
+}
+
+/// Sets (or with an empty string clears) the direct (LAN) address of a saved node.
+#[tauri::command]
+pub fn node_set_direct(ctx: State<'_, crate::AppContext>, id: String, direct: String) -> R<()> {
+    ctx.nodes.set_direct(&id, &direct).map_err(err)
 }
 
 #[tauri::command]
@@ -693,6 +821,7 @@ mod tests {
             id: "1234567890".into(),
             name: "lab".into(),
             relay_url: "https://relay.example.com".into(),
+            direct: "192.168.1.20:7590".into(),
             identity_pub: Some(encode(&[7; 32])),
             device_id: Some(encode(&[1; 16])),
             device_key: Some(encode(&[2; 32])),
@@ -703,6 +832,7 @@ mod tests {
     fn entry_json_shape() {
         let v = serde_json::to_value(entry()).unwrap();
         assert_eq!(v["relayUrl"], "https://relay.example.com");
+        assert_eq!(v["direct"], "192.168.1.20:7590");
         assert!(v.get("deviceKey").is_some());
         let back: NodeEntry = serde_json::from_value(v).unwrap();
         assert_eq!(back, entry());
@@ -710,6 +840,7 @@ mod tests {
         assert_eq!(back.identity(), Some([7; 32]));
         let bare: NodeEntry = serde_json::from_value(serde_json::json!({"id": "1234567890"})).unwrap();
         assert!(bare.device().is_none() && bare.identity().is_none());
+        assert!(bare.direct.is_empty());
     }
 
     #[test]
@@ -810,6 +941,21 @@ mod tests {
         assert!(e.to_string().starts_with(AUTH_REQUIRED), "{e}");
         let e = dial_tcp(None, &s, "10.0.0.1", 23, Duration::from_secs(5)).await.err().unwrap();
         assert!(e.to_string().contains("未初始化"));
+    }
+
+    #[test]
+    fn direct_address_normalized_and_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        save_entries(dir.path(), &[entry()]).unwrap();
+        let m = manager(dir.path());
+        m.set_direct("1234567890", " my-pc ").unwrap();
+        assert_eq!(m.list().unwrap()[0].direct, "my-pc:7590");
+        m.set_direct("1234567890", "[fe80::1]:7000").unwrap();
+        assert_eq!(m.list().unwrap()[0].direct, "[fe80::1]:7000");
+        assert!(m.set_direct("1234567890", "host:99999").is_err());
+        assert!(m.set_direct("1111111111", "10.0.0.1").is_err());
+        m.set_direct("1234567890", "  ").unwrap();
+        assert!(m.list().unwrap()[0].direct.is_empty());
     }
 
     #[test]

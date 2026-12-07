@@ -242,10 +242,17 @@ async fn get_state(app: AppHandle) -> Snapshot {
     push(&app).await
 }
 
-/// First run: returns the node ID (3-3-4) once registered.
+/// First run: returns the node ID (3-3-4) once registered. `direct` is the LAN port, `None`: off.
 #[tauri::command]
-async fn setup_node(app: AppHandle, state: State<'_, AppState>, relay: String, token: String, name: String) -> R<String> {
-    let res = state.ctl.setup(&relay, &token, &name).await;
+async fn setup_node(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    relay: String,
+    token: String,
+    name: String,
+    direct: Option<u16>,
+) -> R<String> {
+    let res = state.ctl.setup(&relay, &token, &name, direct).await;
     push(&app).await;
     res
 }
@@ -501,7 +508,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexterm_core::node::host::{AuthKind, SessionStatus};
+    use nexterm_core::node::host::{AuthKind, DirectState, SessionStatus};
 
     fn status(sessions: Vec<SessionStatus>, relay: RelayState) -> HostStatus {
         HostStatus {
@@ -509,6 +516,7 @@ mod tests {
             name: "n".into(),
             relay: "https://r".into(),
             relay_state: relay,
+            direct: DirectState::Disabled,
             one_time_enabled: true,
             permanent_set: false,
             trusted_devices: 0,

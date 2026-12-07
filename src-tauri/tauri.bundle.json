@@ -5,6 +5,10 @@
     "windows": {
       "nsis": {
         "installerHooks": "windows/node-hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["windows/node-msi.wxs"],
+        "componentGroupRefs": ["NextermNodePrograms"]
       }
     }
   }

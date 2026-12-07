@@ -5,6 +5,7 @@ import { api, errorText, type DeviceSummary, type PrefsView, type Snapshot } fro
 import { confirmAsk, useNow } from "./store";
 import { rememberLanguage } from "./i18n";
 import { authKey, formatAgo, parseAuditLine, shortTime } from "../utils/nodeHost";
+import { DEFAULT_DIRECT_PORT } from "../utils/nodes";
 
 type PageProps = { snap: Snapshot; onError: (e: string) => void; onNotice: (m: string) => void };
 
@@ -112,6 +113,8 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
   const [relay, setRelay] = useState(cfg?.relay ?? "");
   const [token, setToken] = useState(cfg?.token ?? "");
   const [name, setName] = useState(cfg?.name ?? "");
+  const [lan, setLan] = useState(cfg?.direct.enabled ?? false);
+  const [lanPort, setLanPort] = useState(String(cfg?.direct.port ?? DEFAULT_DIRECT_PORT));
   const [trustOneTime, setTrustOneTime] = useState(cfg?.auth.trust_with_one_time ?? true);
   const [requireConfirm, setRequireConfirm] = useState(cfg?.auth.require_confirm ?? true);
   const [confirmTrusted, setConfirmTrusted] = useState(cfg?.auth.confirm_trusted ?? false);
@@ -134,6 +137,7 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
         relay: relay.trim(),
         token: token.trim(),
         name: name.trim(),
+        direct: { ...cfg.direct, enabled: lan, port: Number(lanPort) || 0 },
         auth: { ...cfg.auth, trust_with_one_time: trustOneTime, require_confirm: requireConfirm, confirm_trusted: confirmTrusted },
       });
       const { autostart, ...rest } = prefs;
@@ -179,6 +183,16 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
           <label>{t("settings.name")}</label>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("settings.namePlaceholder")} />
         </div>
+        <label className="ng-check">
+          <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} /> {t("settings.lan")}
+        </label>
+        {lan && (
+          <div className="ng-form-row ng-indent">
+            <label>{t("settings.port")}</label>
+            <input value={lanPort} onChange={(e) => setLanPort(e.target.value)} inputMode="numeric" />
+          </div>
+        )}
+        <div className="ng-muted ng-small ng-indent">{t("settings.lanHint")}</div>
         <label className="ng-check">
           <input type="checkbox" checked={trustOneTime} onChange={(e) => setTrustOneTime(e.target.checked)} /> {t("settings.trustOneTime")}
         </label>

@@ -20,6 +20,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Domain separation of the relay challenge signature; must equal `NODE_AUTH_CONTEXT` in relay/server.js.
 pub const RELAY_AUTH_CONTEXT: &[u8] = b"nexterm relay node v1";
+/// Domain separation of [`NodeId::from_public_key`].
+const DERIVED_ID_CONTEXT: &[u8] = b"nexterm node id v1";
 pub const PUBLIC_KEY_LEN: usize = 32;
 pub const SIGNATURE_LEN: usize = 64;
 
@@ -49,6 +51,19 @@ impl NodeId {
     pub fn display(&self) -> String {
         let s = self.as_str();
         format!("{} {} {}", &s[..3], &s[3..6], &s[6..])
+    }
+
+    /// The ID a node uses before a relay has assigned one (a node served only on the LAN):
+    /// derived from its identity key, so it is stable across restarts and does not depend on
+    /// who connects. The relay takes it as `?id=` when it is free, so the ID then stays.
+    pub fn from_public_key(public_key: &[u8; PUBLIC_KEY_LEN]) -> NodeId {
+        let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+        ctx.update(DERIVED_ID_CONTEXT);
+        ctx.update(public_key);
+        let digest = ctx.finish();
+        let n = u64::from_be_bytes(digest.as_ref()[..8].try_into().expect("8 bytes")) % 9_000_000_000;
+        let digits = format!("{:010}", 1_000_000_000 + n);
+        NodeId(digits.into_bytes().try_into().expect("10 ASCII digits"))
     }
 }
 
@@ -217,6 +232,21 @@ mod tests {
         let sig = URL_SAFE_NO_PAD.decode(id.relay_signature_b64url(&b64).unwrap()).unwrap();
         assert!(verify(&id.public_key(), &relay_auth_message(&nonce), &sig));
         assert_eq!(relay_auth_message(&[1, 2]), b"nexterm relay node v1\x01\x02");
+    }
+
+    #[test]
+    fn derived_id_is_stable_and_valid() {
+        let a = NodeId::from_public_key(&[7; PUBLIC_KEY_LEN]);
+        let b = NodeId::from_public_key(&[7; PUBLIC_KEY_LEN]);
+        assert_eq!(a, b);
+        assert_ne!(a, NodeId::from_public_key(&[8; PUBLIC_KEY_LEN]));
+        assert_eq!(a.as_str().len(), 10);
+        assert_eq!(NodeId::parse(a.as_str()).unwrap(), a);
+        assert_ne!(a.as_str().as_bytes()[0], b'0');
+        // Spread over the range: 32 fixed keys mostly give different IDs.
+        let ids: std::collections::HashSet<NodeId> =
+            (0u8..32).map(|seed| NodeId::from_public_key(&Identity::from_seed(&[seed; 32]).unwrap().public_key())).collect();
+        assert_eq!(ids.len(), 32);
     }
 
     const RELAY_VECTOR_PUB: &str = "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw";

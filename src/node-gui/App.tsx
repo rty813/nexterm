@@ -6,6 +6,7 @@ import { refreshState, useConfirm, useSnapshot } from "./store";
 import { Overview } from "./Overview";
 import { DevicesPage, LogsPage, SettingsPage } from "./Pages";
 import { authKey, summarizeStatus } from "../utils/nodeHost";
+import { DEFAULT_DIRECT_PORT } from "../utils/nodes";
 import appIcon from "../../app-icon.svg";
 
 type Tab = "overview" | "devices" | "settings" | "logs";
@@ -105,13 +106,16 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
   const [relay, setRelay] = useState("");
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
+  const [lan, setLan] = useState(false);
+  const [port, setPort] = useState(String(DEFAULT_DIRECT_PORT));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const portOk = !lan || (/^\d+$/.test(port.trim()) && Number(port) > 0 && Number(port) <= 65535);
   const submit = async () => {
     setBusy(true);
     setError("");
     try {
-      await api.setupNode(relay.trim(), token.trim(), name.trim());
+      await api.setupNode(relay.trim(), token.trim(), name.trim(), lan && portOk ? Number(port) : null);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -134,8 +138,18 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
         </div>
         <p className="ng-hint">{t("wizard.intro")}</p>
         <label>{t("wizard.relay")}</label>
-        <input autoFocus required value={relay} onChange={(e) => setRelay(e.target.value)} placeholder="https://relay.example.com" spellCheck={false} />
+        <input autoFocus value={relay} onChange={(e) => setRelay(e.target.value)} placeholder="https://relay.example.com" spellCheck={false} />
         <div className="ng-muted ng-small">{t("wizard.relayHint")}</div>
+        <label className="ng-check">
+          <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} /> {t("wizard.lan")}
+        </label>
+        {lan && (
+          <div className="ng-form-row">
+            <label>{t("wizard.port")}</label>
+            <input value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" />
+          </div>
+        )}
+        <div className="ng-muted ng-small">{lan ? t("wizard.lanHint") : t("wizard.lanOffHint")}</div>
         <div className="ng-two">
           <div>
             <label>{t("wizard.token")}</label>
@@ -148,7 +162,7 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
           </div>
         </div>
         {error && <div className="ng-banner error">{error}</div>}
-        <button type="submit" className="ng-btn primary wide" disabled={busy || !relay.trim()}>
+        <button type="submit" className="ng-btn primary wide" disabled={busy || (!relay.trim() && !lan) || !portOk}>
           {busy ? t("wizard.working") : t("wizard.submit")}
         </button>
         <div className="ng-muted ng-small ng-ellipsis" title={snap.dataDir}>

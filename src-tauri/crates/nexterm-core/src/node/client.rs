@@ -1,9 +1,10 @@
-//! Controller side of a node link over the relay (design 4.4 / 7): connect to
-//! `WS /ws?role=client&node=<id>`, run the password or trusted-device handshake of
-//! [`super::auth`] in the clear, then carry `remote_crypto::Session` sealed `proto` frames
-//! between the relay and a [`Mux::controller`].
+//! Controller side of a node link (design 4.4 / 7): over the relay (`WS
+//! /ws?role=client&node=<id>`) or directly on the LAN ([`NodeClient::dial_direct`], wire format
+//! in [`super::direct`]). Either way it runs the password or trusted-device handshake of
+//! [`super::auth`] in the clear, then carries `remote_crypto::Session` sealed `proto` frames
+//! between the transport and a [`Mux::controller`].
 //!
-//! The WebSocket is only a byte pipe: [`handshake`] works over a pair of channels
+//! The transport is only a byte pipe: [`handshake`] works over a pair of channels
 //! ([`RelayEvent`] in, payloads out), so tests run it against an in-process node.
 
 use std::fmt;
@@ -14,11 +15,14 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::auth::{self, AuthError, DevController, PwController, RejectReason, SystemRng};
 use super::devices::{DeviceId, DeviceKey};
+use super::direct::{self as frame, Probe};
 use super::id::{NodeId, PUBLIC_KEY_LEN};
 use super::mux::{ControlEvent, ControlEvents, FrameRx, FrameTx, Mux, MuxConfig};
 use super::proto::Hello;
@@ -91,6 +95,8 @@ pub enum RelayEvent {
 pub enum ClientError {
     /// The relay could not be reached or refused us; the message is for the user.
     Relay(String),
+    /// A direct (LAN) connection failed; the message is for the user.
+    Direct(String),
     /// The node is not connected to the relay (its 3-3-4 display ID).
     Offline(String),
     /// The handshake failed (wrong password, unknown device, identity changed, ...).
@@ -104,7 +110,7 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ClientError::Relay(m) | ClientError::Link(m) => f.write_str(m),
+            ClientError::Relay(m) | ClientError::Direct(m) | ClientError::Link(m) => f.write_str(m),
             ClientError::Offline(id) => write!(f, "节点 {id} 不在线"),
             ClientError::Auth(e) => f.write_str(&auth_message(e)),
             ClientError::Timeout => f.write_str("节点握手超时"),
@@ -190,6 +196,111 @@ impl NodeClient {
         tokio::spawn(ws_bridge(ws, out_rx, ev_tx));
         handshake(out_tx, ev_rx, node_id, auth, pinned, cfg).await
     }
+
+    /// Opens a direct (LAN) connection to `address` (`host[:port]`) and reads the node's PROBE,
+    /// without authenticating. Finish with [`DirectLink::login`].
+    pub async fn dial_direct(address: &str, timeout: Duration) -> Result<DirectLink, ClientError> {
+        let (host, port) = frame::parse_address(address).map_err(ClientError::Direct)?;
+        let target = frame::format_address(&host, port);
+        let step = async {
+            let mut tcp = TcpStream::connect((host.as_str(), port))
+                .await
+                .map_err(|e| ClientError::Direct(describe_dial_error(&target, &e)))?;
+            let _ = tcp.set_nodelay(true);
+            tcp.write_all(frame::MAGIC).await.map_err(|e| ClientError::Direct(format!("连接 {target} 失败：{e}")))?;
+            let probe = match frame::read_frame(&mut tcp).await {
+                Ok(Some(p)) => Probe::decode(&p).map_err(|e| ClientError::Direct(format!("{target}：{e}")))?,
+                Ok(None) | Err(_) => return Err(ClientError::Direct(format!("{target} 不是 Nexterm 节点，或节点没有开启局域网直连"))),
+            };
+            Ok(DirectLink { tcp, probe, target: target.clone() })
+        };
+        tokio::time::timeout(timeout, step)
+            .await
+            .unwrap_or_else(|_| Err(ClientError::Direct(format!("连接 {target} 超时"))))
+    }
+
+    /// [`NodeClient::dial_direct`] and [`DirectLink::login`] in one step.
+    pub async fn connect_direct(
+        address: &str,
+        auth: Auth,
+        pinned: Option<[u8; PUBLIC_KEY_LEN]>,
+        cfg: ClientConfig,
+    ) -> Result<(Probe, Connected), ClientError> {
+        let link = Self::dial_direct(address, cfg.connect_timeout).await?;
+        let probe = link.probe;
+        Ok((probe, link.login(auth, pinned, cfg).await?))
+    }
+}
+
+/// A direct connection to a node that announced itself and waits for the handshake.
+pub struct DirectLink {
+    tcp: TcpStream,
+    /// What the node said about itself (unauthenticated; the handshake proves it).
+    pub probe: Probe,
+    target: String,
+}
+
+impl DirectLink {
+    /// `host:port` as dialed.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// Authenticates over the connection with the ID the node announced. With `pinned`, a node
+    /// that announced a different identity is refused before the handshake (a device login would
+    /// fail its signature check anyway; a password login must not even start).
+    pub async fn login(self, auth: Auth, pinned: Option<[u8; PUBLIC_KEY_LEN]>, cfg: ClientConfig) -> Result<Connected, ClientError> {
+        if pinned.is_some_and(|p| p != self.probe.identity_pub) {
+            return Err(ClientError::Auth(AuthError::IdentityChanged { got: self.probe.identity_pub }));
+        }
+        let (out_tx, out_rx) = mpsc::channel(256);
+        let (ev_tx, ev_rx) = mpsc::channel(256);
+        tokio::spawn(tcp_bridge(self.tcp, out_rx, ev_tx));
+        handshake(out_tx, ev_rx, &self.probe.node_id, auth, pinned, cfg).await
+    }
+}
+
+fn describe_dial_error(target: &str, e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::ConnectionRefused => format!("{target} 拒绝了连接（节点没有开启局域网直连，或端口不对）"),
+        ErrorKind::TimedOut => format!("连接 {target} 超时"),
+        _ => format!("无法连接 {target}：{e}"),
+    }
+}
+
+/// Moves payloads between a direct TCP connection and the channels until either side ends.
+async fn tcp_bridge(tcp: TcpStream, mut out_rx: mpsc::Receiver<Vec<u8>>, ev_tx: mpsc::Sender<RelayEvent>) {
+    let (mut read, write) = tcp.into_split();
+    let writer = async move {
+        let mut w = tokio::io::BufWriter::new(write);
+        while let Some(f) = out_rx.recv().await {
+            if frame::write_frame(&mut w, &f).await.is_err() {
+                return;
+            }
+            while let Ok(more) = out_rx.try_recv() {
+                if frame::write_frame(&mut w, &more).await.is_err() {
+                    return;
+                }
+            }
+            if w.flush().await.is_err() {
+                return;
+            }
+        }
+        let _ = w.shutdown().await;
+    };
+    let reader = async move {
+        while let Ok(Some(f)) = frame::read_frame(&mut read).await {
+            if ev_tx.send(RelayEvent::Data(f)).await.is_err() {
+                return;
+            }
+        }
+    };
+    // Either direction ending ends the link (the mux notices the closed channels).
+    tokio::select! {
+        _ = writer => {}
+        _ = reader => {}
+    }
 }
 
 fn describe_ws_error(e: &tokio_tungstenite::tungstenite::Error) -> String {
@@ -249,7 +360,7 @@ async fn next_payload(rx: &mut mpsc::Receiver<RelayEvent>, node_id: &NodeId) -> 
             Some(RelayEvent::Data(d)) => return Ok(d),
             Some(RelayEvent::HostDown) => return Err(ClientError::Offline(node_id.display())),
             Some(RelayEvent::HostUp) => {}
-            None => return Err(ClientError::Link("中继连接已断开".into())),
+            None => return Err(ClientError::Link("与节点的连接已断开".into())),
         }
     }
 }
@@ -276,7 +387,7 @@ pub async fn handshake(
         Auth::Device { .. } => None,
     };
     let deadline = tokio::time::Instant::now() + cfg.handshake_timeout;
-    let link_gone = || ClientError::Link("中继连接已断开".into());
+    let link_gone = || ClientError::Link("与节点的连接已断开".into());
     let auth_step = async {
         match (auth, pw) {
             (Auth::Password(_), Some((ctl, hello))) => {
@@ -379,7 +490,7 @@ async fn pump(
             out = mux_out_rx.recv() => match out {
                 Some(plain) => {
                     if tx.send(session.seal(&plain)).await.is_err() {
-                        mux.close("中继连接已断开");
+                        mux.close("与节点的连接已断开");
                         return;
                     }
                 }
@@ -413,7 +524,7 @@ async fn pump(
                 }
                 Some(RelayEvent::HostUp) => {}
                 None => {
-                    mux.close("中继连接已断开");
+                    mux.close("与节点的连接已断开");
                     return;
                 }
             },

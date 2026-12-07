@@ -119,6 +119,8 @@ export interface NodeSummary {
   name: string;
   /** Empty: the remote access relay. */
   relayUrl: string;
+  /** Direct (LAN) address (`host:port`); empty: relay only. Tried before the relay. */
+  direct: string;
   identityPub?: string | null;
   /** This computer is a trusted device of the node (reconnects need no password). */
   trusted: boolean;

@@ -18,6 +18,8 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
   const [dialog, setDialog] = useState<{ id?: string; relay?: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
+  const [directEdit, setDirectEdit] = useState<string | null>(null);
+  const [draftDirect, setDraftDirect] = useState("");
   const [error, setError] = useState("");
   const defaultRelay = remoteOf(saved).relayUrl.trim();
 
@@ -29,6 +31,15 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
     setEditing(null);
     try {
       await nodeStore.rename(id, draftName);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const commitDirect = async (id: string) => {
+    setDirectEdit(null);
+    try {
+      await nodeStore.setDirect(id, draftDirect);
     } catch (e) {
       setError(String(e));
     }
@@ -170,6 +181,44 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
                   </dd>
                   <dt>{t("nodes.relay")}</dt>
                   <dd className="mono">{n.relayUrl || <span className="muted">{t("nodes.relayDefault")}</span>}</dd>
+                  <dt>{t("nodes.direct")}</dt>
+                  <dd className="mono">
+                    {directEdit === n.id ? (
+                      <input
+                        className="text-input node-rename"
+                        autoFocus
+                        placeholder={t("nodes.dialog.directPh")}
+                        value={draftDirect}
+                        onChange={(e) => setDraftDirect(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitDirect(n.id);
+                          }
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDirectEdit(null);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <>
+                        {n.direct || <span className="muted">{t("nodes.directNone")}</span>}
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={t("nodes.directEdit")}
+                          onClick={() => {
+                            setDraftDirect(n.direct);
+                            setDirectEdit(n.id);
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                      </>
+                    )}
+                  </dd>
                   {!n.trusted && (
                     <>
                       <dt />

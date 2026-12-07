@@ -59,6 +59,7 @@ pub mod telnet_conn;
 pub mod term_capture;
 pub mod transfer;
 pub mod update;
+pub mod node_upgrade;
 pub mod window_at;
 pub mod window_opacity;
 pub mod http_proxy;
@@ -2028,6 +2029,8 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(crate::transfer::staging_root());
             // What an update left behind: the replaced exe, the downloaded setup.
             crate::update::cleanup();
+            // Node programs stopped for that update come back (in the tray / hidden).
+            crate::node_upgrade::relaunch_after_update();
 
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Nexterm", true, None::<&str>)?;
@@ -2149,6 +2152,7 @@ pub fn run() {
             credentials::autofill_credential,
             node_manager::node_list,
             node_manager::node_connect,
+            node_manager::node_set_direct,
             node_manager::node_rename,
             node_manager::node_remove,
             node_manager::node_status,

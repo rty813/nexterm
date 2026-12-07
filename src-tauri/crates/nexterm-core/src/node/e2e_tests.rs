@@ -290,6 +290,72 @@ async fn real_node_and_real_controller_over_relay() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A node that never sees a relay: it listens on the LAN (`[direct]`), tells every controller
+/// its ID and identity in the PROBE, and serves the same streams (password and device logins).
+#[tokio::test]
+async fn real_node_and_controller_direct_on_lan() {
+    use super::host::DirectState;
+    let dir = std::env::temp_dir().join(format!("nexterm-e2e-{}", hex(&crate::remote_crypto::random::<8>())));
+    let store = NodeStore::new(&dir);
+    store.ensure_dir().unwrap();
+    let cfg = NodeConfig {
+        direct: super::host_store::DirectConfig { enabled: true, port: 0, bind: "127.0.0.1".into() },
+        ..Default::default()
+    };
+    let mut cfg = cfg;
+    cfg.auth.require_confirm = false;
+    let host = NodeHost::from_parts(store, cfg, Identity::generate().unwrap(), None).unwrap();
+    let run = tokio::spawn({
+        let h = host.clone();
+        async move { h.run().await }
+    });
+    wait_until(|| matches!(host.status().direct, DirectState::Listening { .. })).await;
+    let DirectState::Listening { addr, reach } = host.status().direct else { unreachable!() };
+    assert_eq!(reach, vec![addr.clone()]);
+    // No relay ever assigned an ID: it comes from the identity key.
+    let expected = NodeId::from_public_key(&host.identity_public_key());
+    wait_until(|| host.node_id() == Some(expected)).await;
+    host.set_permanent_password("correct horse", false).unwrap();
+
+    // The controller knows only the address; the PROBE supplies the ID for the handshake.
+    let (probe, c) = NodeClient::connect_direct(&addr, Auth::Password("correct horse".into()), None, ClientConfig::default()).await.unwrap();
+    assert_eq!(probe.node_id, expected);
+    assert_eq!(probe.identity_pub, host.identity_public_key());
+    let echo = echo_server().await;
+    round_trip(&c.mux, echo, b"direct").await;
+    let (dev_id, dev_key) = client::request_trust(&c.mux, "lan-pc", "windows").await.unwrap();
+    let pinned = c.identity_pub;
+    c.mux.close("done");
+    wait_until(|| host.status().sessions.is_empty()).await;
+
+    // A pinned identity is checked before the handshake; a trusted device needs no password.
+    let e = NodeClient::connect_direct(&addr, Auth::Password("correct horse".into()), Some([7; 32]), ClientConfig::default())
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(e, ClientError::Auth(AuthError::IdentityChanged { .. })), "{e:?}");
+    let (_, d) = NodeClient::connect_direct(&addr, Auth::Device { id: dev_id, key: dev_key }, Some(pinned), ClientConfig::default())
+        .await
+        .unwrap();
+    round_trip(&d.mux, echo, b"device").await;
+    d.mux.close("done");
+
+    // Something that is not a node (a bare listener that closes): a clear error, not a hang.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let plain = l.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            drop(s);
+        }
+    });
+    let e = NodeClient::dial_direct(&plain, Duration::from_secs(5)).await.err().unwrap();
+    assert!(e.to_string().contains("不是 Nexterm 节点"), "{e}");
+
+    host.shutdown();
+    tokio::time::timeout(T, run).await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// "新连接需要确认" (on by default): a password login waits (the controller hears AUTH_PENDING)
 /// until the owner answers through the hook / control endpoint; denied and unanswered ones are
 /// refused with their own reasons and never become sessions. Trusted devices skip the question

@@ -543,9 +543,24 @@ export const backend = {
     return invoke<NodeSummary[]>("node_list");
   },
 
-  /** Log in to a node with its password; `trust` stores a device key for later reconnects. */
-  async nodeConnect(id: string, password: string, trust: boolean, relayUrl?: string): Promise<NodeConnected> {
-    return invoke<NodeConnected>("node_connect", { id, password, trust, relayUrl: relayUrl ?? null });
+  /**
+   * Log in to a node with its password; `trust` stores a device key for later reconnects.
+   * `id` may also be a LAN address (`host[:port]`), in which case `direct` is ignored. `direct`
+   * overrides the saved address (`""` clears it).
+   */
+  async nodeConnect(
+    id: string,
+    password: string,
+    trust: boolean,
+    relayUrl?: string,
+    direct?: string,
+  ): Promise<NodeConnected> {
+    return invoke<NodeConnected>("node_connect", { id, password, trust, relayUrl: relayUrl ?? null, direct: direct ?? null });
+  },
+
+  /** Sets (or with an empty string clears) the direct address of a saved node. */
+  async nodeSetDirect(id: string, direct: string): Promise<void> {
+    return invoke<void>("node_set_direct", { id, direct });
   },
 
   async nodeRename(id: string, name: string): Promise<void> {

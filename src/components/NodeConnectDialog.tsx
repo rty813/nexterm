@@ -5,7 +5,7 @@ import { ChevronRight, Waypoints, X } from "lucide-react";
 import { backend } from "../services/backend";
 import { isWaitingForOwner, nodeStore, useNodeStore } from "../services/nodes";
 import type { NodeConnected } from "../types/domain";
-import { formatNodeId, groupNodeIdInput, parseNodeId, passwordKind, stripNodeErrorCode } from "../utils/nodes";
+import { formatNodeId, parseNodeAddress, parseNodeId, passwordKind, stripNodeErrorCode } from "../utils/nodes";
 
 interface Props {
   /** Prefilled (and fixed) node ID: a pane or a saved node asks for this node's password. */
@@ -21,7 +21,10 @@ interface Props {
   onClose: (connected: NodeConnected | null) => void;
 }
 
-/** Log in to a remote node with its password; the node is saved on success and can be renamed. */
+/**
+ * Log in to a remote node with its password; the node is saved on success and can be renamed.
+ * Instead of the 10-digit ID a LAN address (`192.168.1.20`, `my-pc:7590`) can be entered.
+ */
 export const NodeConnectDialog: React.FC<Props> = ({ nodeId, reason, defaultRelay, nodeRelay, retryPanes, onClose }) => {
   const { t } = useTranslation();
   const [idInput, setIdInput] = useState(nodeId ? formatNodeId(nodeId) : "");
@@ -35,13 +38,18 @@ export const NodeConnectDialog: React.FC<Props> = ({ nodeId, reason, defaultRela
   const [name, setName] = useState("");
 
   const id = parseNodeId(idInput);
+  const address = id ? null : parseNodeAddress(idInput);
+  const invalidTarget = idInput.trim().length > 0 && !id && !address;
   const kind = password ? passwordKind(password) : null;
   const { status } = useNodeStore();
-  const waiting = busy && Boolean(id) && isWaitingForOwner(status[id ?? ""]);
-  const canSubmit = Boolean(id && kind && !busy);
+  // Without an ID in the field (an address) the reply's ID is unknown here: any waiting node counts.
+  const waiting =
+    busy &&
+    (id ? isWaitingForOwner(status[id]) : Object.values(status).some((s) => isWaitingForOwner(s)));
+  const canSubmit = Boolean((id || address) && kind && !busy);
 
   const submit = async () => {
-    if (!id || !kind || busy) return;
+    if ((!id && !address) || !kind || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -49,7 +57,9 @@ export const NodeConnectDialog: React.FC<Props> = ({ nodeId, reason, defaultRela
       // pass "" when clearing a previously saved custom relay back to the default.
       const r = relay.trim();
       const explicit = r && r !== defaultRelay.trim() ? r : nodeRelay ? "" : undefined;
-      const res = await backend.nodeConnect(id, password, trust, explicit);
+      // An address in the ID field is the target itself; the backend saves it with the node.
+      // A node ID uses the saved LAN address (edited on the node card), then the relay.
+      const res = await backend.nodeConnect(id ?? address!, password, trust, explicit);
       nodeStore.upsert(res.node, res.status);
       setConnected(res);
       setName(res.node.name);
@@ -144,19 +154,17 @@ export const NodeConnectDialog: React.FC<Props> = ({ nodeId, reason, defaultRela
               <span>{t("nodes.dialog.id")}</span>
               <input
                 className="text-input mono node-id-input"
-                inputMode="numeric"
-                placeholder="123 456 7890"
+                placeholder={t("nodes.dialog.idOrAddress")}
                 autoFocus={!nodeId}
                 readOnly={Boolean(nodeId)}
                 value={idInput}
-                onChange={(e) => setIdInput(groupNodeIdInput(e.target.value))}
-                onPaste={(e) => {
-                  // A pasted "123-456-7890" or "123 456 7890" keeps all its digits.
-                  e.preventDefault();
-                  setIdInput(groupNodeIdInput(e.clipboardData.getData("text")));
+                onChange={(e) => setIdInput(e.target.value)}
+                onBlur={() => {
+                  const typed = parseNodeId(idInput);
+                  if (typed) setIdInput(formatNodeId(typed));
                 }}
               />
-              {idInput.replace(/\s/g, "").length === 10 && !id && <span className="lock-err">{t("nodes.viaInvalid")}</span>}
+              {invalidTarget && <span className="lock-err">{t("nodes.dialog.invalidTarget")}</span>}
             </label>
             <label className="field">
               <span>

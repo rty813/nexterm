@@ -15,6 +15,12 @@ export type RelayState =
   | { state: "online" }
   | { state: "offline"; error: string };
 
+/** Mirrors `nexterm-core` `node::host::DirectState`. */
+export type DirectState =
+  | { state: "disabled" }
+  | { state: "listening"; addr: string; reach: string[] }
+  | { state: "error"; error: string };
+
 export interface StreamStatus {
   /** `<session>/<stream>`: the `kick` target. */
   key: string;
@@ -48,6 +54,8 @@ export interface HostStatus {
   name: string;
   relay: string;
   relayState: RelayState;
+  /** The LAN listener (`[direct]`); older nodes may not send it. */
+  direct: DirectState;
   oneTimeEnabled: boolean;
   permanentSet: boolean;
   trustedDevices: number;
@@ -97,6 +105,8 @@ export interface NodeConfig {
     /** Also ask for trusted devices (off: their reconnects stay silent). */
     confirm_trusted: boolean;
   };
+  /** LAN listener: controllers connect by address, without the relay. */
+  direct: { enabled: boolean; port: number; bind: string };
   default_policy: Policy;
   password_policy?: Policy | null;
 }
@@ -136,7 +146,8 @@ export interface ApprovalRequest {
 export const api = {
   getState: () => invoke<Snapshot>("get_state"),
   /** First run; resolves with the node ID (3-3-4). */
-  setupNode: (relay: string, token: string, name: string) => invoke<string>("setup_node", { relay, token, name }),
+  setupNode: (relay: string, token: string, name: string, direct: number | null) =>
+    invoke<string>("setup_node", { relay, token, name, direct }),
   rotateCode: () => invoke<string | null>("rotate_code"),
   setPassword: (password: string, revokeDevices: boolean) => invoke<void>("set_password", { password, revokeDevices }),
   clearPassword: () => invoke<void>("clear_password"),

@@ -67,7 +67,7 @@ export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void }
         <div className="ng-hero-grid">
           <div className="ng-field">
             <label>{t("overview.id")}</label>
-            {id ? (
+            {status?.nodeId ? (
               <div className="ng-big-row">
                 <span className="ng-id mono">{id}</span>
                 <button type="button" className="ng-icon" title={t("common.copy")} onClick={() => copy("id", status!.nodeId!)}>
@@ -76,6 +76,14 @@ export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void }
               </div>
             ) : (
               <div className="ng-muted">{t("overview.idPending")}</div>
+            )}
+            {status?.direct.state === "listening" && (
+              <div className="ng-muted ng-small">
+                {t("overview.direct", { addr: status.direct.reach.join(" / ") || status.direct.addr })}
+              </div>
+            )}
+            {status?.direct.state === "error" && (
+              <div className="ng-muted ng-small">{t("overview.directError", { error: status.direct.error })}</div>
             )}
           </div>
           <div className="ng-field">

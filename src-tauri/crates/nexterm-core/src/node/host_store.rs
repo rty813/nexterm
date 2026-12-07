@@ -94,6 +94,36 @@ pub fn parse_minutes(s: &str) -> Result<u32, String> {
 /// `node.toml` version: 2 = "all permissions" (policies written before it are reset on load).
 pub const CONFIG_VERSION: u32 = 2;
 
+/// `[direct]` of `node.toml`: accept controllers on the LAN without the relay. Off by default:
+/// anyone who can reach the port may try passwords (the node's lockouts still apply).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DirectConfig {
+    pub enabled: bool,
+    pub port: u16,
+    /// Local address to listen on; empty: every IPv4 interface (`0.0.0.0`).
+    pub bind: String,
+}
+
+impl Default for DirectConfig {
+    fn default() -> Self {
+        DirectConfig { enabled: false, port: super::direct::DEFAULT_PORT, bind: String::new() }
+    }
+}
+
+impl DirectConfig {
+    /// The socket address to bind (port 0: the OS picks one; `node.toml` does not allow it).
+    pub fn listen_addr(&self) -> Result<std::net::SocketAddr, String> {
+        let bind = self.bind.trim();
+        let ip: std::net::IpAddr = if bind.is_empty() {
+            std::net::Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            bind.trim_start_matches('[').trim_end_matches(']').parse().map_err(|_| format!("direct.bind 无效：{bind}（应为本机 IP 地址）"))?
+        };
+        Ok(std::net::SocketAddr::new(ip, self.port))
+    }
+}
+
 /// `node.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeConfig {
@@ -111,6 +141,9 @@ pub struct NodeConfig {
     pub name: String,
     #[serde(default)]
     pub auth: AuthConfig,
+    /// Direct (LAN) connections without the relay.
+    #[serde(default)]
+    pub direct: DirectConfig,
     /// Policy of new trusted devices (and of password logins without `[password_policy]`).
     /// Everything is allowed by default; no UI exposes this, it can be tightened by hand in
     /// `node.toml` (`tcp`, `tcp_allow`, `tcp_deny`, `serial`, `adb`, `pty`, `pty_custom`, `max_streams`).
@@ -130,6 +163,7 @@ impl Default for NodeConfig {
             token: String::new(),
             name: String::new(),
             auth: AuthConfig::default(),
+            direct: DirectConfig::default(),
             default_policy: Policy::default(),
             password_policy: None,
         }
@@ -140,6 +174,12 @@ impl NodeConfig {
     pub fn parse(text: &str) -> Result<Self, String> {
         let cfg: NodeConfig = toml::from_str(text).map_err(|e| format!("node.toml 格式无效：{e}"))?;
         cfg.auth.rotation()?;
+        if cfg.direct.enabled {
+            if cfg.direct.port == 0 {
+                return Err("direct.port 无效：0".into());
+            }
+            cfg.direct.listen_addr()?;
+        }
         Ok(cfg)
     }
 

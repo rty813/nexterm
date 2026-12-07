@@ -7,6 +7,7 @@ import {
   nodeInitial,
   nodeLabel,
   NODE_COLORS,
+  parseNodeAddress,
   parseNodeId,
   passwordKind,
   protocolUsesNode,
@@ -55,6 +56,18 @@ describe("node IDs", () => {
     expect(nodeLabel("1234567890", nodes)).toBe("lab");
     expect(nodeLabel("5555555555", nodes)).toBe("555 555 5555");
     expect(nodeLabel("1234567890", [{ id: "1234567890", name: "  " }])).toBe("123 456 7890");
+  });
+  it("recognizes a direct LAN address but never a node ID", () => {
+    expect(parseNodeAddress("192.168.1.20")).toBe("192.168.1.20");
+    expect(parseNodeAddress(" my-pc ")).toBe("my-pc");
+    expect(parseNodeAddress("my-pc:7590")).toBe("my-pc:7590");
+    expect(parseNodeAddress("[fe80::1]")).toBe("[fe80::1]");
+    expect(parseNodeAddress("[fe80::1]:7590")).toBe("[fe80::1]:7590");
+    expect(parseNodeAddress("123 456 7890")).toBeNull();
+    expect(parseNodeAddress("1234567890")).toBeNull();
+    for (const bad of ["", "http://host", "user@host", "host:0", "host:70000", "host:", "a b", "::1", "host/x", "ho st:1"]) {
+      expect(parseNodeAddress(bad), bad).toBeNull();
+    }
   });
 });
 

@@ -87,11 +87,12 @@ async fn connect(url: &str) -> Result<Ws, RelayError> {
 }
 
 /// Connects and answers the challenge. `register`: send `pub=` (first run, or the relay lost us).
-/// Returns the socket after `ready` and the ID the relay confirmed.
-async fn authenticate(inner: &Inner, register: bool) -> Result<(Ws, NodeId), RelayError> {
+/// `ask_id`: send our ID as `id=` (the relay keeps it when free). Returns the socket after
+/// `ready` and the ID the relay confirmed.
+async fn authenticate(inner: &Inner, register: bool, ask_id: bool) -> Result<(Ws, NodeId), RelayError> {
     let (url, identity, id) = {
         let st = inner.lock();
-        (ws_url(&st.cfg.relay)?, st.identity.clone(), st.node_id)
+        (ws_url(&st.cfg.relay)?, st.identity.clone(), st.node_id.filter(|_| ask_id))
     };
     let token = inner.lock().cfg.token.clone();
     let mut q = format!("{url}?role=node");
@@ -168,12 +169,25 @@ fn adopt_id(inner: &Inner, id: NodeId) -> Result<(), String> {
     Ok(())
 }
 
-/// Online by ID, or register when there is none yet or the relay lost it.
+/// Online by ID, or register when there is none yet or the relay lost it. An ID the node derived
+/// itself (direct-only so far) is asked for at registration; when another node holds it on this
+/// relay, the relay assigns a new one.
 async fn come_online(inner: &Inner) -> Result<(Ws, NodeId), RelayError> {
-    let has_id = inner.lock().node_id.is_some();
-    let res = if has_id { authenticate(inner, false).await } else { authenticate(inner, true).await };
+    let (has_id, derived) = {
+        let st = inner.lock();
+        let derived = NodeId::from_public_key(&st.identity.public_key());
+        (st.node_id.is_some(), st.node_id == Some(derived))
+    };
+    let res = if has_id { authenticate(inner, false, true).await } else { authenticate(inner, true, true).await };
+    let res = match res {
+        Err(RelayError::UnknownId) => authenticate(inner, true, true).await,
+        other => other,
+    };
     let (ws, id) = match res {
-        Err(RelayError::UnknownId) => authenticate(inner, true).await?,
+        Err(RelayError::AuthFailed(why)) if derived => {
+            host_log(&format!("中继不接受本机生成的节点 ID（{why}），改由中继分配"));
+            authenticate(inner, true, false).await?
+        }
         other => other?,
     };
     adopt_id(inner, id).map_err(RelayError::Config)?;
@@ -288,6 +302,14 @@ pub(super) async fn run(inner: Arc<Inner>) {
             break;
         }
         reconnect.borrow_and_update();
+        // No relay (a LAN-only node): nothing to retry until the settings change.
+        if inner.lock().cfg.relay.trim().is_empty() {
+            inner.lock().relay = RelayState::Idle;
+            tokio::select! {
+                _ = shutdown.wait_for(|s| *s) => break,
+                _ = reconnect.changed() => continue,
+            }
+        }
         inner.lock().relay = RelayState::Connecting;
         let started = tokio::time::Instant::now();
         let attempt = async {

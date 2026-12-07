@@ -62,9 +62,18 @@ pub fn check_relay(relay: &str) -> Result<(), String> {
 }
 
 /// Checks settings from the window before they are written; returns the rules that do not
-/// parse (they are ignored by the node, shown as warnings).
+/// parse (they are ignored by the node, shown as warnings). The relay may be empty (a LAN-only
+/// node), but the address checks still apply.
 pub fn validate_config(cfg: &NodeConfig) -> Result<Vec<String>, String> {
-    check_relay(&cfg.relay)?;
+    if !cfg.relay.trim().is_empty() {
+        check_relay(&cfg.relay)?;
+    }
+    if cfg.direct.enabled {
+        if cfg.direct.port == 0 {
+            return Err("局域网直连端口无效：0".into());
+        }
+        cfg.direct.listen_addr()?;
+    }
     cfg.auth.rotation()?;
     let mut bad = cfg.default_policy.invalid_rules();
     if let Some(p) = &cfg.password_policy {
@@ -142,11 +151,17 @@ impl Controller {
         Ok(Hosted { host, _lock: lock, ctl, runner })
     }
 
-    /// First run: writes `node.toml`, registers at the relay and starts hosting. The settings
-    /// stay saved when the relay cannot be reached; the host keeps trying in the background
-    /// and the error is returned for the wizard.
-    pub async fn setup(&self, relay: &str, token: &str, name: &str) -> Result<String, String> {
-        check_relay(relay)?;
+    /// First run: writes `node.toml`, registers at the relay (when given) and starts hosting.
+    /// `direct` is the LAN port (`None`: off) for a node used without a relay. The settings stay
+    /// saved when the relay cannot be reached; the host keeps trying in the background and the
+    /// error is returned for the wizard.
+    pub async fn setup(&self, relay: &str, token: &str, name: &str, direct: Option<u16>) -> Result<String, String> {
+        if relay.trim().is_empty() && direct.is_none() {
+            return Err("请填写中继地址，或开启局域网直连".into());
+        }
+        if !relay.trim().is_empty() {
+            check_relay(relay)?;
+        }
         let mut mode = self.mode.lock().await;
         if self.store.config_exists() {
             return Err("节点已经设置过".into());
@@ -156,6 +171,11 @@ impl Controller {
         cfg.relay = relay.trim().to_string();
         cfg.token = token.trim().to_string();
         cfg.name = name.trim().to_string();
+        if let Some(port) = direct {
+            cfg.direct.enabled = true;
+            cfg.direct.port = port;
+        }
+        validate_config(&cfg)?;
         self.store.save_config(&cfg)?;
         let hosted = self.host_with(lock).await?;
         let host = hosted.host.clone();

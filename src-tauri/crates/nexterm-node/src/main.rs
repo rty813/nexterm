@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use nexterm_core::node::host::{ApprovalHook, ApprovalRequest, HostStatus, NodeHost, RelayState};
+use nexterm_core::node::host::{ApprovalHook, ApprovalRequest, DirectState, HostStatus, NodeHost, RelayState};
 use nexterm_core::node::host_store::{default_data_dir, NodeConfig, NodeStore};
 use nexterm_core::node::id::NodeId;
 use serde_json::Value;
@@ -36,15 +36,18 @@ struct Cli {
 enum Cmd {
     /// 写入 node.toml，生成身份密钥，向中继登记并打印节点 ID
     Init {
-        /// 中继地址，例如 https://relay.example.com
+        /// 中继地址，例如 https://relay.example.com（只在本机局域网使用时可以不给，但要加 --lan）
         #[arg(long, value_name = "URL")]
-        relay: String,
+        relay: Option<String>,
         /// 中继的 HOST_TOKEN
         #[arg(long, value_name = "T")]
         token: Option<String>,
         /// 节点名称（默认为计算机名）
         #[arg(long, value_name = "N")]
         name: Option<String>,
+        /// 开启局域网直连（端口；不给中继时用这个，另一台电脑填本机地址即可连接）
+        #[arg(long, value_name = "PORT")]
+        lan: Option<u16>,
     },
     /// 前台运行节点（日志输出到 stderr）
     Run,
@@ -144,7 +147,7 @@ async fn remote_or_offline(dir: &Path, req: Request, offline: bool) -> Result<Va
 
 async fn run_cmd(cmd: Cmd, dir: &Path) -> Result<(), String> {
     match cmd {
-        Cmd::Init { relay, token, name } => init(dir, relay, token, name).await,
+        Cmd::Init { relay, token, name, lan } => init(dir, relay, token, name, lan).await,
         Cmd::Run => run(dir).await,
         Cmd::Id { reset } => {
             if reset {
@@ -280,20 +283,31 @@ fn terminal_approval(host: NodeHost) -> ApprovalHook {
     })
 }
 
-async fn init(dir: &Path, relay: String, token: Option<String>, name: Option<String>) -> Result<(), String> {
-    if nexterm_core::relay_link::relay_urls(&relay).is_none() {
+async fn init(dir: &Path, relay: Option<String>, token: Option<String>, name: Option<String>, lan: Option<u16>) -> Result<(), String> {
+    let relay = relay.unwrap_or_default().trim().to_string();
+    if relay.is_empty() && lan.is_none() {
+        return Err("请给出 --relay <中继地址>；只在本机局域网使用时用 --lan <端口>".into());
+    }
+    if !relay.is_empty() && nexterm_core::relay_link::relay_urls(&relay).is_none() {
         return Err(format!("中继地址无效：{relay}（应以 https:// 或 http:// 开头）"));
     }
     let store = NodeStore::new(dir);
     let _lock = store.lock()?;
     let mut cfg = if store.config_exists() { store.load_config()? } else { NodeConfig::default() };
-    let relay_changed = cfg.relay.trim() != relay.trim();
-    cfg.relay = relay.trim().to_string();
+    let relay_changed = cfg.relay.trim() != relay;
+    cfg.relay = relay.clone();
     if let Some(t) = token {
         cfg.token = t;
     }
     if let Some(n) = name {
         cfg.name = n;
+    }
+    if let Some(port) = lan {
+        if port == 0 {
+            return Err("--lan 端口无效：0".into());
+        }
+        cfg.direct.enabled = true;
+        cfg.direct.port = port;
     }
     store.save_config(&cfg)?;
     if relay_changed && store.load_node_id()?.is_some() {
@@ -302,6 +316,12 @@ async fn init(dir: &Path, relay: String, token: Option<String>, name: Option<Str
     }
     let host = NodeHost::open(store.clone())?;
     eprintln!("数据目录：{}", dir.display());
+    if relay.is_empty() {
+        let id = host.ensure_node_id()?;
+        println!("节点 ID：{}（由身份密钥生成）", id.display());
+        println!("局域网直连端口：{}，运行 `nexterm-node run` 开始监听。", cfg.direct.port);
+        return Ok(());
+    }
     let id = host.register().await.map_err(|e| format!("向中继登记失败：{e}（node.toml 已保存，可以稍后运行 nexterm-node run 重试）"))?;
     println!("节点 ID：{}", id.display());
     println!("运行 `nexterm-node run` 让节点上线；`nexterm-node code` 查看一次性密码。");
@@ -327,6 +347,9 @@ async fn run(dir: &Path) -> Result<(), String> {
     match host.node_id() {
         Some(id) => eprintln!("[node] 节点 ID：{}", id.display()),
         None => eprintln!("[node] 尚未登记，连上中继后分配节点 ID"),
+    }
+    if host.config().direct.enabled {
+        eprintln!("[node] 局域网直连已开启，端口 {}", host.config().direct.port);
     }
     let runner = {
         let host = host.clone();
@@ -413,6 +436,13 @@ fn print_status(st: &HostStatus) {
         RelayState::Offline { error } => format!("离线（{error}）"),
     };
     println!("中继         {}  {}", st.relay, relay);
+    let direct = match &st.direct {
+        DirectState::Disabled => "已关闭".to_string(),
+        DirectState::Listening { reach, .. } if reach.is_empty() => "正在监听".to_string(),
+        DirectState::Listening { reach, .. } => format!("监听 {}", reach.join(" / ")),
+        DirectState::Error { error } => format!("不可用（{error}）"),
+    };
+    println!("局域网直连   {direct}");
     println!("一次性密码   {}", if st.one_time_enabled { "已启用（nexterm-node code 查看）" } else { "已关闭" });
     println!("永久密码     {}", if st.permanent_set { "已设置" } else { "未设置" });
     println!("信任设备     {} 台", st.trusted_devices);

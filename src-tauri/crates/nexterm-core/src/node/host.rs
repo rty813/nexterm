@@ -6,6 +6,7 @@
 //! - `host.rs`: [`NodeHost`], its state and the owner API (status, kick, revoke, passwords).
 //! - `host_link.rs`: one controller link (handshake, lockouts, encrypted mux, OPEN / RPC handling).
 //! - `host_relay.rs`: the relay connection (register / online, reconnect, client dispatch).
+//! - `host_direct.rs`: the LAN listener (`[direct]`), one link per TCP connection.
 //! - `host_store.rs`: files in the data directory.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -105,6 +106,25 @@ pub enum RelayState {
     Offline { error: String },
 }
 
+/// State of the direct (LAN, no relay) listener (`node.toml` `[direct]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum DirectState {
+    /// No `[direct] listen` set.
+    Disabled,
+    /// `addr` is the bound socket; `reach` what to type on another computer (LAN IP and
+    /// computer name with the port).
+    Listening { addr: String, reach: Vec<String> },
+    /// The address in `node.toml` cannot be used, or the port could not be opened.
+    Error { error: String },
+}
+
+impl Default for DirectState {
+    fn default() -> Self {
+        DirectState::Disabled
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Status (serializable: the control endpoint sends it as JSON)
 
@@ -159,6 +179,9 @@ pub struct HostStatus {
     pub name: String,
     pub relay: String,
     pub relay_state: RelayState,
+    /// The LAN listener (older nodes do not send it).
+    #[serde(default)]
+    pub direct: DirectState,
     pub one_time_enabled: bool,
     pub permanent_set: bool,
     pub trusted_devices: usize,
@@ -214,6 +237,7 @@ pub(super) struct State {
     pub identity: Arc<Identity>,
     pub node_id: Option<NodeId>,
     pub relay: RelayState,
+    pub direct: DirectState,
     pub devices: TrustedDevices,
     pub permanent: Option<[u8; VERIFIER_LEN]>,
     pub otp: OneTimePassword,
@@ -302,6 +326,8 @@ pub(super) struct Inner {
     cfg_mtime: Mutex<Option<SystemTime>>,
     /// Bumped to make the relay loop reconnect (relay settings or identity changed).
     pub reconnect: watch::Sender<u64>,
+    /// Bumped to make the direct listener re-read `[direct]` (and rebind).
+    pub direct_changed: watch::Sender<u64>,
     pub shutdown: watch::Sender<bool>,
     /// Password handshakes waiting for PW_DONE.
     pub pending_pw: AtomicUsize,
@@ -330,6 +356,27 @@ impl Inner {
 
     pub fn kick_reconnect(&self) {
         self.reconnect.send_modify(|v| *v += 1);
+    }
+
+    /// The node ID; a node without one (never registered at a relay) takes the ID derived from
+    /// its identity key ([`NodeId::from_public_key`]) and stores it. Passwords are salted with
+    /// the ID, so a direct-only node needs one too.
+    pub fn ensure_id(&self) -> Result<NodeId, String> {
+        let id = {
+            let st = self.lock();
+            if let Some(id) = st.node_id {
+                return Ok(id);
+            }
+            NodeId::from_public_key(&st.identity.public_key())
+        };
+        self.store.save_node_id(Some(&id))?;
+        let mut st = self.lock();
+        if st.node_id.is_none() {
+            st.node_id = Some(id);
+            st.otp_changed();
+            host_log(&format!("节点 ID：{}（由身份密钥生成）", id.display()));
+        }
+        Ok(st.node_id.unwrap_or(id))
     }
 
     pub fn approval(&self) -> Option<ApprovalHook> {
@@ -427,6 +474,7 @@ impl NodeHost {
             identity: Arc::new(identity),
             node_id,
             relay: RelayState::Idle,
+            direct: DirectState::Disabled,
             devices,
             permanent,
             otp: OneTimePassword::new(rotation, unix_secs()),
@@ -445,6 +493,7 @@ impl NodeHost {
                 state: Mutex::new(state),
                 cfg_mtime: Mutex::new(mtime),
                 reconnect: watch::channel(0).0,
+                direct_changed: watch::channel(0).0,
                 shutdown: watch::channel(false).0,
                 pending_pw: AtomicUsize::new(0),
                 handshake_ms: AtomicU64::new(HANDSHAKE_TIMEOUT.as_millis() as u64),
@@ -461,6 +510,12 @@ impl NodeHost {
 
     pub fn node_id(&self) -> Option<NodeId> {
         self.inner.lock().node_id
+    }
+
+    /// [`NodeHost::node_id`], generating and storing the identity-derived ID when a relay never
+    /// assigned one (a node used on the LAN only).
+    pub fn ensure_node_id(&self) -> Result<NodeId, String> {
+        self.inner.ensure_id()
     }
 
     pub fn identity_public_key(&self) -> [u8; 32] {
@@ -498,9 +553,10 @@ impl NodeHost {
     /// Applies new settings (also used by the full client, which keeps them elsewhere).
     pub fn apply_config(&self, cfg: NodeConfig) {
         warn_invalid_rules(&cfg);
-        let reconnect = {
+        let (reconnect, direct) = {
             let mut st = self.inner.lock();
             let reconnect = st.cfg.relay.trim() != cfg.relay.trim() || st.cfg.token != cfg.token;
+            let direct = st.cfg.direct != cfg.direct;
             if let Ok(rot) = cfg.auth.rotation() {
                 if rot != st.otp.policy {
                     let had = st.otp.code().map(str::to_string);
@@ -511,10 +567,13 @@ impl NodeHost {
                 }
             }
             st.cfg = cfg;
-            reconnect
+            (reconnect, direct)
         };
         if reconnect {
             self.inner.kick_reconnect();
+        }
+        if direct {
+            self.inner.direct_changed.send_modify(|v| *v += 1);
         }
     }
 
@@ -591,7 +650,12 @@ impl NodeHost {
     /// trusted device is revoked and disconnected as well (design 4.3).
     pub fn set_permanent_password(&self, password: &str, revoke_devices: bool) -> Result<(), String> {
         password::validate_permanent(password)?;
-        let node_id = self.node_id().ok_or("节点还没有 ID，请先连上中继完成登记")?;
+        let node_id = match self.node_id() {
+            Some(id) => id,
+            // A direct-only node never got one from a relay.
+            None if self.config().direct.enabled => self.ensure_node_id()?,
+            None => return Err("节点还没有 ID，请先连上中继完成登记".into()),
+        };
         let w = password::verifier(password, &node_id);
         self.inner.store.save_permanent(Some(&w))?;
         self.inner.lock().permanent = Some(w);
@@ -660,6 +724,7 @@ impl NodeHost {
             name: st.display_name(),
             relay: st.cfg.relay.clone(),
             relay_state: st.relay.clone(),
+            direct: st.direct.clone(),
             one_time_enabled: st.otp.code().is_some(),
             permanent_set: st.permanent.is_some(),
             trusted_devices: st.devices.devices.len(),
@@ -764,6 +829,8 @@ impl NodeHost {
             st.kill_where("节点更换了身份", |_, _| true);
         }
         self.inner.kick_reconnect();
+        // The direct listener announces the new identity (and takes its derived ID).
+        self.inner.direct_changed.send_modify(|v| *v += 1);
         Ok(())
     }
 
@@ -780,9 +847,16 @@ impl NodeHost {
         super::host_link::serve(self.inner.clone(), peer, rx, tx).await
     }
 
-    /// Runs the relay loop until [`NodeHost::shutdown`]: registers or comes online, serves
-    /// controllers, reconnects with backoff. Also ticks interval rotation and config reloads.
+    /// Runs the relay loop and the direct listener until [`NodeHost::shutdown`]: registers or
+    /// comes online, serves controllers, reconnects with backoff. Also ticks interval rotation
+    /// and config reloads.
     pub async fn run(&self) {
+        // A direct-only node needs its ID before anyone connects (or the wizard shows it).
+        if self.config().direct.enabled {
+            if let Err(e) = self.ensure_node_id() {
+                log(&format!("保存节点 ID 失败：{e}"));
+            }
+        }
         let ticker = {
             let host = self.clone();
             let mut stop = self.inner.shutdown.subscribe();
@@ -796,7 +870,9 @@ impl NodeHost {
                 }
             })
         };
+        let direct = tokio::spawn(super::host_direct::run(self.inner.clone()));
         super::host_relay::run(self.inner.clone()).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), direct).await;
         ticker.abort();
     }
 

@@ -8,6 +8,8 @@ import { NODE_AUTH_REQUIRED } from "../types/domain";
  */
 
 export const NODE_ID_LEN = 10;
+/** The port a node listens on for direct (LAN) connections unless configured otherwise. */
+export const DEFAULT_DIRECT_PORT = 7590;
 /** Exactly this many characters: a one-time password. */
 export const ONE_TIME_LEN = 6;
 /** At least this many: a permanent password. */
@@ -21,6 +23,27 @@ export function parseNodeId(input: string): string | null {
 
 export function isNodeId(input: string): boolean {
   return parseNodeId(input) !== null;
+}
+
+/**
+ * A direct (LAN) target typed where a node ID goes: `host`, `host:port`, `[v6]` or `[v6]:port`
+ * (mirrors `nexterm-core` `node::direct::parse_address`; a missing port is the default). Null
+ * when the text is a node ID or not an address.
+ */
+export function parseNodeAddress(input: string): string | null {
+  const s = input.trim();
+  if (!s || parseNodeId(s)) return null;
+  if (/[\s/@]/.test(s) || s.includes("://")) return null;
+  const portOk = (p: string | undefined) => p === undefined || (/^\d{1,5}$/.test(p) && Number(p) > 0 && Number(p) <= 65535);
+  if (s.startsWith("[")) {
+    const m = /^\[([0-9a-fA-F:.%]+)\](?::(\d{1,5}))?$/.exec(s);
+    return m && portOk(m[2]) ? s : null;
+  }
+  const parts = s.split(":");
+  if (parts.length > 2) return null;
+  const [host, port] = parts;
+  if (!/^[A-Za-z0-9._-]+$/.test(host) || !portOk(port)) return null;
+  return s;
 }
 
 /** `123 456 7890`; anything that is not a node ID is returned unchanged. */
