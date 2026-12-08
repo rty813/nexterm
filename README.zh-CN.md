@@ -4,7 +4,7 @@
 
 <img src="src-tauri/icons/128x128.png" alt="" width="64" align="right" />
 
-**Nexterm** 是一款高性能 Windows 终端客户端，基于 Rust + Tauri v2 + React + [xterm.js](https://xtermjs.org) 构建，支持 **SSH、本地 Shell（PowerShell / CMD / WSL）、Telnet、Raw TCP、串口、Android（ADB）**、内嵌 **RDP / VNC** 远程桌面，以及 **MySQL、PostgreSQL、SQLite、SQL Server、ClickHouse、Redis、MongoDB** 数据库客户端。
+**Nexterm** 是一款高性能 Windows 终端客户端，基于 Rust + Tauri v2 + React + [xterm.js](https://xtermjs.org) 构建，支持 **SSH、本地 Shell（PowerShell / CMD / WSL）、Telnet、Raw TCP、串口、Android（ADB）**、内嵌 **RDP / VNC** 远程桌面、**MySQL / PostgreSQL / SQLite / SQL Server / ClickHouse / Redis / MongoDB** 数据库客户端，以及独立的 **SFTP / SCP / FTP / FTPS / WebDAV / S3** 文件管理会话。
 
 延续 WindTerm 的高效交互（会话树、嵌套分屏、快捷命令、一键迁移），面向日常开发、运维与 AI 协同场景打造。仅支持 Windows 10 / 11，当前版本 `0.3.1`（[下载发布版](https://github.com/rty813/nexterm/releases)）。
 
@@ -14,8 +14,8 @@
 
 - **全协议与远程桌面**：在一个窗口内并排使用 SSH、本地 ConPTY、串口、ADB 与内嵌 RDP / VNC。
 - **内置数据库客户端**：SQL 编辑器、可视化筛选与表格编辑、导入导出，覆盖主流关系型数据库与 Redis / MongoDB，同样可走跳板机与代理。
-- **一体化文件工作流**：SFTP 侧边栏（无 SFTP 自动降级 SCP），支持并发传输、免下载预览与**本地编辑保存自动回传**。
-- **AI Agent 深度协同**：实时感知 **Claude Code / Codex / Antigravity CLI (agy)** 状态并推送桌面通知；内置人工审批的 **MCP 服务器**（支持终端、数据库与 **RDP / VNC 远程桌面**，详见 [MCP 指南](docs/mcp.zh-CN.md)）。
+- **一体化文件工作流**：内置独立的**文件管理会话**（SFTP / SCP / FTP / FTPS / WebDAV / S3，仿资源管理器窗格）与 SSH 侧边栏 SFTP（无 SFTP 自动降级 SCP），支持并发传输、免下载预览与**本地编辑保存自动回传**。
+- **AI Agent 深度协同**：实时感知 **Claude Code / Codex / Antigravity CLI (agy)** 状态并推送桌面通知；内置人工审批的 **MCP 服务器**（支持终端、数据库、文件会话与 **RDP / VNC 远程桌面**，详见 [MCP 指南](docs/mcp.zh-CN.md)）。
 - **远程节点与零知识远程访问**：经自建中继（同一局域网时也可按 IP 直连）把另一台电脑设为**远程节点**，代为访问其内网与串口 / ADB / 本地 Shell（详见 [远程节点指南](docs/remote-node.zh-CN.md)）；手机 / 浏览器扫码即连，端到端加密，支持一次性会话分享。
 - **无限回滚与插件扩展**：后端 zstd 压缩保存全部输出历史，无缝回滚与毫秒级全量搜索；支持可安装插件与插件商店。
 
@@ -34,17 +34,19 @@
 
 - **多种引擎**：MySQL（及 MariaDB、TiDB、OceanBase、Doris、StarRocks）、PostgreSQL（及 Redshift、openGauss、Greenplum）、SQLite、SQL Server、ClickHouse、Redis、MongoDB；支持 TLS，可走 SSH 跳板机或代理，可设为只读会话。
 - **对象树与信息面板**：浏览库、模式、表、视图与集合，选中后显示行数、大小、索引等信息；查看表结构与建表语句。
-- **SQL 编辑器**：语法高亮与库表列补全，`Ctrl+Enter` 执行光标所在语句，执行脚本或 SQL 文件、随时取消；多结果分页签，事务跟随编辑器标签页；危险语句（DROP、TRUNCATE、无 WHERE 的修改）执行前确认。
+- **SQL 编辑器**：语法高亮与库表列补全；支持 `Ctrl+Enter` 执行选中内容或光标所在语句、`Ctrl+\` 执行当前行、`Ctrl+Shift+\` 执行到光标处、`F5` 全部执行、`Ctrl+Shift+E` 解释执行计划（MySQL / PostgreSQL / ClickHouse / SQLite），提供大小写转换（`Ctrl+Shift+U` / `Ctrl+Shift+L`）、打开/保存 SQL 文件（`Ctrl+O` / `Ctrl+S`）及完整编辑器右键菜单（格式化、注释、查找替换等），执行脚本随时可取消；多结果分页签，事务跟随编辑器标签页；危险语句（DROP、TRUNCATE、无 WHERE 的修改）执行前确认。Mongo shell 共用同一套执行范围快捷键。
 - **表格浏览与编辑**：分页、可视化筛选（括号分组、快速筛选）与排序，按数据类型着色；双击修改、新增与删除，保存时一个事务提交；导出 CSV / TSV / Excel / JSON / INSERT，导入 CSV。
 - **MongoDB 与 Redis**：MongoDB 文档表格（子文档可展开）、索引视图、mongosh 风格查询编辑器、修改后保存写入、导入 JSON / CSV；Redis 键浏览（按模式与类型扫描）、各类型值编辑与命令行。
 - **连接迁移**：从 **Navicat**（含 MongoDB 副本集）和 **dbx** 导入数据库连接。
 
 ![数据库窗格：PostgreSQL 对象树与表信息面板，右侧浏览和编辑表数据](docs/media/database.jpg)
 
-### 远程文件浏览器（SFTP / SCP）
+### 文件管理会话与远程文件浏览器
 
-- **自动降级与联动**：`Ctrl+Shift+O` 打开，无 SFTP 时自动降级 SCP + Shell；支持路径补全、**跟随终端 `cd`** 与跨服务器常用目录书签（`Ctrl+D`）。
-- **预览与本地编辑**：免下载预览代码、JSON、Markdown、CSV/TSV、图片与 PDF；用本机编辑器打开远端文件，保存即自动回传。
+- **独立文件管理会话**：支持 **SFTP / SCP / FTP / FTPS / WebDAV / S3**，不依赖终端，在工作区以仿资源管理器窗格打开；FTP / FTPS 支持主动/被动模式与 GBK 等自定义文件名编码，S3 支持 SigV4 签名、分片上传、未填 Bucket 时列出全部 Bucket 以及自建服务自动路径寻址；同样可走代理、SSH 跳板机与远程节点。
+- **资源管理器交互**：前进 / 后退 / 上一级、可编辑地址栏、导航窗格（收藏、最近、按需展开目录树）、详细信息 / 图标视图、原地重命名与右侧详细信息预览窗格。
+- **SSH 侧边栏自动降级与联动**：在 SSH 窗格中按 `Ctrl+Shift+O` 打开，无 SFTP 时自动降级 SCP + Shell；支持路径补全、**跟随终端 `cd`** 与跨服务器常用目录书签（`Ctrl+D`）。
+- **预览与本地编辑**：免下载预览代码、JSON、Markdown、CSV/TSV、图片与 PDF（大文本支持仅读取开头快速预览）；用本机编辑器打开远端文件，保存即自动回传，并对 `.sh` / `.bat` / `.exe` 等可执行文件规避误执行。
 - **高吞吐并发队列**：支持拖拽上传、权限修改、暂停 / 续传 / 重试与冲突策略，统一展示 ZMODEM 进度；高延迟链路（200 ms）下 SFTP 上传约快 4 倍、下载约快 3.5 倍。
 
 ### Android 设备（ADB）
@@ -58,7 +60,7 @@
 
 - **实时状态与通知**：标签页自动显示 Claude Code / Codex / Antigravity CLI (agy) 的**工作中 / 待审批 / 已完成 / 出错**状态；后台任务完成、请求权限或报错时闪屏并弹窗通知，点击直达窗格。
 - **一键 Hooks + 读屏兜底**：本机、SSH 与 WSL 一键安装状态 Hooks，未安装时自动回退读屏识别。
-- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格上浏览目录与上传/下载文件；在数据库窗格中浏览库表、查看表结构、执行查询（使用独立连接，只读会话照样拦截写入，危险语句需显式声明）；在 **RDP / VNC 远程桌面窗格** 中直接截取后端画面并执行点击、拖拽、滚轮、输入与组合键操作（托管期间锁定本地输入与分辨率，窗格实时标出 AI 光标）。每次接管或新建会话均需**弹窗确认**，随时可暂停或收回控制。详见 [MCP 服务器与 AI 协同指南](docs/mcp.zh-CN.md)。
+- **受控 MCP 托管**：将 Nexterm 注册为 MCP 服务器，AI 可读屏、查历史、执行命令、操作 `vim` / `top` 等交互程序，并在 SSH 窗格或独立**文件管理会话**（SFTP / SCP / FTP / FTPS / WebDAV / S3）上浏览目录与上传/下载文件；在数据库窗格中浏览库表、查看表结构、执行查询（使用独立连接，只读会话照样拦截写入，危险语句需显式声明）；在 **RDP / VNC 远程桌面窗格** 中直接截取后端画面并执行点击、拖拽、滚轮、输入与组合键操作（托管期间锁定本地输入与分辨率，窗格实时标出 AI 光标）。每次接管或新建会话均需**弹窗确认**，随时可暂停或收回控制。详见 [MCP 服务器与 AI 协同指南](docs/mcp.zh-CN.md)。
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP 演示：Claude Code 通过 Nexterm 打开 WSL 查看磁盘占用" width="820" /></a>
@@ -70,7 +72,7 @@
 
 ### 远程节点、远程访问与会话分享
 
-- **远程节点（Remote Node）**：在另一台电脑上运行随附的 **Nexterm Node**（图形界面 `nexterm-node-gui` 或命令行 `nexterm-node`，命令行版也支持 Linux x86_64 / aarch64）并登记 10 位节点 ID，控制端即可经自建中继由节点代为发起 SSH / Telnet / TCP / RDP / VNC / 数据库连接（直达节点内网），或直接使用节点机上的串口、ADB 设备与本地 Shell。在同一局域网时也可以不经过中继，直接填节点的 IP 或主机名连接（局域网直连）。协议与凭据全程留在控制端，SPAKE2 / X25519 + AES-256-GCM 端到端加密，支持一次性/永久密码、新连接确认、信任设备、快速连接 `@节点` 后缀与审计日志。详见 [远程节点使用指南](docs/remote-node.zh-CN.md)。
+- **远程节点（Remote Node）**：在另一台电脑上运行随附的 **Nexterm Node**（图形界面 `nexterm-node-gui` 或命令行 `nexterm-node`，命令行版也支持 Linux x86_64 / aarch64）并登记 10 位节点 ID，控制端即可经自建中继由节点代为发起 SSH / Telnet / TCP / RDP / VNC / 数据库 / 文件传输连接（直达节点内网），或直接使用节点机上的串口、ADB 设备与本地 Shell。在同一局域网时也可以不经过中继，直接填节点的 IP 或主机名连接（局域网直连）。协议与凭据全程留在控制端，SPAKE2 / X25519 + AES-256-GCM 端到端加密，支持一次性/永久密码、新连接确认、信任设备、快速连接 `@节点` 后缀与审计日志。详见 [远程节点使用指南](docs/remote-node.zh-CN.md)。
 - **自建中继 + 端到端加密**：配套轻量自建中继（[relay/README.md](relay/README.md)，含 Docker），扫码或打开链接即可从手机 / 浏览器操控电脑终端；密钥仅存于 URL `#` 后，中继只转发 AES-256-GCM 密文。
 - **移动友好与完整能力**：支持 PWA 添加到主屏幕、触控快捷栏与**「接管尺寸」**自适应屏幕；支持远程登录/确认主机密钥、会话管理、最大 1 GB 文件传输及只读模式（最多 8 台设备）。
 - **一次性会话分享**：右键标签/窗格生成独立临时链接与二维码（内存密钥，关闭/到期即失效）；访客免安装默认只读，申请控制并经批准后可单人输入与接管尺寸。
@@ -89,7 +91,7 @@
 
 ### 工作区、触发器与二进制调试
 
-- **灵活布局与高效输入**：多级会话树、任意嵌套分屏与标签拖出独立窗口；快速连接栏（`ssh` / `rdp://` / `vnc://` / `adb` / `wsl` / `powershell`）、**广播输入**、多会话定时发送器、命令面板、多行分组快捷命令与历史/词库自动补全。
+- **灵活布局与高效输入**：多级会话树（支持拖拽排序与移入分组、新建空分组/子分组、自定义分组与会话图标，以及在设置中开关悬停操作按钮）、任意嵌套分屏与标签拖出独立窗口；快速连接栏（`ssh` / `rdp://` / `vnc://` / `adb` / `wsl` / `powershell`）、**广播输入**、多会话定时发送器、命令面板、多行分组快捷命令与历史/词库自动补全。
 - **阅读与提醒**：命令完成弹窗提醒（含耗时与退出码）、输出折叠、关键字高亮、专注模式（`F11`）、窗口置顶、锁屏与关闭到托盘。
 - **触发器**：内置超链接（含 OSC 8）、十六进制转十/八进制、Unix 时间戳转换、压缩包一键生成解压命令；支持正则、命名分组与隔离 Worker 脚本自定义触发器。
 - **串口与二进制（Hex）**：串口 / Raw TCP 支持十六进制视图、内置 **WinHex 风格数据解释器**（点选任意字节即看大/小端 8–64 位整型、浮点与二进制位，单击复制）及多格式 Hex 发包器。
@@ -106,7 +108,7 @@
 - **云同步与版本恢复**：支持同步至 **S3 兼容存储、WebDAV、GitHub Gist、本地/网络文件夹**，提供冲突合并、历史版本回滚与加密导出/导入（PBKDF2 + AES-256-GCM）；本机专属配置自动隔离。
 - **一键迁移**：支持从 **WindTerm**（含可选密码、快捷命令与配色）、`~/.ssh/config`、**Xshell**、**MobaXterm**、**SecureCRT** 与 **FinalShell** 导入会话，从 **Navicat**、**dbx** 导入数据库连接。
 - **安全与运维工具**：凭据管理器（多会话共用密钥/密码）；本机凭据与敏感配置经 Windows DPAPI 加密；Linux SSH 会话内置「服务器资源」实时监控面板。
-- **个性化与维护**：20 套内置主题 + 自定义主题 + 终端背景图；可自定义快捷键、工具栏、中英文界面与设置搜索（`Ctrl+F`）；支持 GitHub Releases 应用内自动更新（校验 SHA-256）与应用代理设置。
+- **个性化与维护**：20 套内置主题 + 自定义主题 + 终端背景图（可透过终端、数据库与文件管理窗格半透明显示）；可自定义快捷键、工具栏、中英文界面与设置搜索（`Ctrl+F`）；支持 GitHub Releases 应用内自动更新（校验 SHA-256）与应用代理设置。
 
 ### 插件（实验版）
 
@@ -184,7 +186,7 @@ cd relay; npm test                                       # 中继与加密协议
 | 路径 | 说明 |
 | --- | --- |
 | `src/` | 前端（React + TypeScript），`utils/` 存放与 UI 解耦的纯逻辑与单元测试 |
-| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、数据库、SFTP / SCP、ADB / scrcpy、完整历史、MCP、远程访问与分享等；`crates/` 包含 `nexterm-core`、`nexterm-node` 与 `nexterm-node-gui` |
+| `src-tauri/` | Rust 后端：协议与代理、RDP / VNC、数据库、文件管理（SFTP / SCP / FTP / WebDAV / S3）、ADB / scrcpy、完整历史、MCP、远程访问与分享等；`crates/` 包含 `nexterm-core`、`nexterm-node` 与 `nexterm-node-gui` |
 | `docs/` | 子文档：[MCP 指南](docs/mcp.zh-CN.md)、[远程节点指南](docs/remote-node.zh-CN.md)、[插件开发与商店](docs/plugin-sdk.zh-CN.md) |
 | `relay/` | 远程访问自建中继、PWA 与会话分享页（Node.js） |
 | `plugins/` | Hello 示例插件与 SDK 类型定义 |

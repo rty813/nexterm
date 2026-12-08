@@ -9,12 +9,12 @@
                       ┌────────────────────────────────┴───────────────────────────────┐
                       ▼                                                                ▼
         代为发起 TCP 连接（内网资源）                                   直接使用节点机本地资源
-  SSH / Telnet / Raw TCP / RDP / VNC / 数据库                          串口 / ADB 设备 / 本地 Shell
+  SSH / Telnet / Raw TCP / RDP / VNC / 数据库 / 文件传输                串口 / ADB 设备 / 本地 Shell
 ```
 
 ## 架构与安全设计
 
-- **协议与凭据留在控制端**：节点只提供底层通道（TCP 拨号、串口、ADB server、伪终端）。SSH、RDP、VNC、数据库等协议仍在控制端运行，**账号密码和私钥不会离开控制端**。
+- **协议与凭据留在控制端**：节点只提供底层通道（TCP 拨号、串口、ADB server、伪终端）。SSH、RDP、VNC、数据库、文件传输等协议仍在控制端运行，**账号密码和私钥不会离开控制端**。
 - **端到端加密，中继不可见**：控制端与节点之间使用 SPAKE2（密码）或设备密钥 + X25519 握手，并校验节点的 Ed25519 身份公钥，后续流量全程 AES-256-GCM 加密。中继仅负责 10 位节点 ID 登记、挑战防抢占与密文转发（详见 [relay/README.md](../relay/README.md#远程节点)）。
 - **多路复用与流控**：控制端对同一节点只维持一条加密连接，所有窗口与标签页共用，按需建立，全部流关闭 5 分钟后自动断开；单流 256 KB、单连接 4 MB 信用流控。
 - **连接确认与信任设备**：
@@ -116,6 +116,7 @@ sudo nexterm-node approve <编号>
 | **SSH（含跳板机第一跳）、Telnet、Raw TCP** | 由节点代为发起出站 TCP 连接（暂不支持 `ProxyCommand`） |
 | **RDP / VNC** | 由节点代为拨出桌面连接 |
 | **数据库（MySQL / PostgreSQL / SQL Server / ClickHouse / Redis / MongoDB）** | 由节点代为发起网络连接；**SQLite 为本地文件，不支持经节点连接** |
+| **文件管理（SFTP / SCP / FTP / FTPS / WebDAV / S3）** | 由节点代为发起出站连接（FTP 主动模式仅限直连，不支持经节点） |
 | **串口（Serial）** | 列出并打开节点机上的串口设备 |
 | **Android（ADB）** | 连接节点机上的 `adb server`，支持无线配对、Shell、文件、Logcat 与 scrcpy 镜像 |
 | **本地 Shell** | 在节点机上启动伪终端（PowerShell / CMD / WSL / Git Bash；Linux 节点用「自定义」会话、命令留空打开登录 Shell） |

@@ -1,6 +1,6 @@
 # MCP 服务器与 AI 协同
 
-Nexterm 内置人工审批的 MCP 服务器，允许 **Claude Code**、**Codex**、**Antigravity CLI (`agy`)** 等支持 MCP 的 AI Agent 在你的授权下操作已打开的**终端**、**数据库**以及 **RDP / VNC 远程桌面**窗格，或按需打开已保存的会话。
+Nexterm 内置人工审批的 MCP 服务器，允许 **Claude Code**、**Codex**、**Antigravity CLI (`agy`)** 等支持 MCP 的 AI Agent 在你的授权下操作已打开的**终端**、**数据库**、**文件会话**以及 **RDP / VNC 远程桌面**窗格，或按需打开已保存的会话。
 
 ## 接入方式
 
@@ -51,7 +51,7 @@ AI Agent 可以通过视觉截图与键鼠操作直接操控 Nexterm 中打开�
 
 | 类别 | 工具 | 说明 |
 | --- | --- | --- |
-| 窗格与会话 | `list_panes`、`request_control`、`release_control`、`list_sessions`、`open_session`、`close_pane` | 查看窗格、申请/归还控制、列出已保存会话并打开新标签（支持终端、数据库与 RDP/VNC），以及关闭自己打开的窗格。 |
+| 窗格与会话 | `list_panes`、`request_control`、`release_control`、`list_sessions`、`open_session`、`close_pane` | 查看窗格、申请/归还控制、列出已保存会话并打开新标签（支持终端、数据库、文件会话与 RDP/VNC），以及关闭自己打开的窗格。 |
 | 终端交互 | `run_command`、`send_keys`、`wait_for`、`read_screen`、`read_history`、`search_history` | 执行命令（配合 Shell 集成可拿精确输出与退出码）、操控 `vim`/`top` 等交互程序、等待长任务，以及读取/搜索完整后端历史。 |
-| SSH 文件传输 | `list_files`、`upload_file`、`download_file` | 在 SSH 窗格上直接浏览远端目录，经 SFTP（无 SFTP 时自动回退 SCP）收发文件或文件夹。 |
+| 文件传输 | `list_files`、`upload_file`、`download_file`、`transfer_status` | 在 SSH 窗格（SFTP，无 SFTP 时自动回退 SCP）以及独立文件管理会话（SFTP / SCP / FTP / FTPS / WebDAV / S3）上浏览远端目录、收发文件或文件夹，并查询后台传输进度。 |
 | 数据库 | `db_list_objects`、`db_describe`、`db_query` | 浏览库/模式/表/集合、查看表结构与建表语句、执行 SQL / MongoDB `runCommand` / Redis 命令。使用独立的 `mcp` 连接槽位（跨调用保持事务）；只读会话拦截写入；`DROP` / `TRUNCATE` / 无 `WHERE` 修改等危险语句需显式确认。 |

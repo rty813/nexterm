@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 <img src="src-tauri/icons/128x128.png" alt="" width="64" align="right" />
 
-**Nexterm** is a fast, modern Windows terminal client built with Rust, Tauri v2, React, and [xterm.js](https://xtermjs.org), supporting **SSH, local shells (PowerShell / CMD / WSL), Telnet, raw TCP, serial ports, Android (ADB)**, embedded **RDP / VNC** remote desktops, and a database client for **MySQL, PostgreSQL, SQLite, SQL Server, ClickHouse, Redis, and MongoDB**.
+**Nexterm** is a fast, modern Windows terminal client built with Rust, Tauri v2, React, and [xterm.js](https://xtermjs.org), supporting **SSH, local shells (PowerShell / CMD / WSL), Telnet, raw TCP, serial ports, Android (ADB)**, embedded **RDP / VNC** remote desktops, a database client for **MySQL, PostgreSQL, SQLite, SQL Server, ClickHouse, Redis, and MongoDB**, and standalone **SFTP / SCP / FTP / FTPS / WebDAV / S3** file manager sessions.
 
 It keeps WindTerm's productive workflow (session tree, nested splits, quick commands, one-click migration) and adds deep tooling for daily engineering, ops, and AI agents. Windows 10 / 11 only · v`0.3.1` ([Download Releases](https://github.com/rty813/nexterm/releases)).
 
@@ -14,8 +14,8 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 - **All-in-One Protocols & Remote Desktop**: Run SSH, local ConPTY, Serial, ADB, and embedded RDP / VNC side by side in one workspace.
 - **Built-in Database Client**: SQL editor, visual filters, grid editing, and import/export for the major relational databases plus Redis and MongoDB, through the same jump hosts and proxies.
-- **Integrated File Workflow**: Side-by-side SFTP browser (automatic SCP fallback) with parallel transfers, instant previews, and **local edit with auto-upload on save**.
-- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Antigravity CLI (agy)**, plus a built-in human-in-the-loop **MCP server** covering terminals, databases, and **RDP / VNC remote desktops** ([MCP guide (Chinese)](docs/mcp.zh-CN.md)).
+- **Integrated File Workflow**: Standalone **File Manager sessions** (SFTP / SCP / FTP / FTPS / WebDAV / S3 in an Explorer-style pane) plus a side-by-side SFTP browser (automatic SCP fallback), with parallel transfers, instant previews, and **local edit with auto-upload on save**.
+- **AI Agent Integration**: Live tab badges and desktop notifications for **Claude Code / Codex / Antigravity CLI (agy)**, plus a built-in human-in-the-loop **MCP server** covering terminals, databases, file sessions, and **RDP / VNC remote desktops** ([MCP guide (Chinese)](docs/mcp.zh-CN.md)).
 - **Remote Nodes & Zero-Knowledge Access**: Turn another computer into a **Remote Node** over your self-hosted relay (or directly by IP on the same LAN) to reach its LAN and local serial / ADB / shells ([Remote Node guide (Chinese)](docs/remote-node.zh-CN.md)); control desktop terminals from any phone or browser via QR code with E2EE, or share a single terminal via a one-off link.
 - **Full Scrollback & Plugins**: Compressed backend scrollback for every line ever printed with fast whole-history search, plus an installable plugin platform and store.
 
@@ -34,17 +34,19 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 - **Many Engines**: MySQL (and MariaDB, TiDB, OceanBase, Doris, StarRocks), PostgreSQL (and Redshift, openGauss, Greenplum), SQLite, SQL Server, ClickHouse, Redis, and MongoDB—with TLS, SSH jump hosts or proxies, and optional read-only sessions.
 - **Object Tree & Info Panel**: Browse databases, schemas, tables, views, and collections; the selection shows row counts, sizes, and indexes. View table structure and DDL.
-- **SQL Editor**: Syntax highlighting and completion of databases, tables, and columns; `Ctrl+Enter` runs the statement at the cursor, or run a whole script or SQL file and cancel anytime. Multiple result tabs, per-tab transactions, and confirmation before dangerous statements (DROP, TRUNCATE, changes without WHERE).
+- **SQL Editor**: Syntax highlighting and completion of databases, tables, and columns; run the selection or statement at cursor (`Ctrl+Enter`), current line (`Ctrl+\`), up to cursor (`Ctrl+Shift+\`), full script (`F5`), or explain plan (`Ctrl+Shift+E` for MySQL / PostgreSQL / ClickHouse / SQLite), plus upper/lower case (`Ctrl+Shift+U` / `Ctrl+Shift+L`), open/save SQL files (`Ctrl+O` / `Ctrl+S`), a full editor context menu (format, comments, find/replace), and cancel anytime. Multiple result tabs, per-tab transactions, and confirmation before dangerous statements (DROP, TRUNCATE, changes without WHERE). The MongoDB shell shares the same run-scope shortcuts.
 - **Table Browsing & Editing**: Paging, visual filters (parenthesised groups, quick filters) and sorting, cells colored by type; edit, add, and delete rows, committed in one transaction on Save. Export to CSV / TSV / Excel / JSON / INSERT, import from CSV.
 - **MongoDB & Redis**: MongoDB document grid (expandable sub-documents), index view, mongosh-style query editor, pending edits written on Save, JSON / CSV import; Redis key browser (scan by pattern and type), value editing for every type, and a command line.
 - **Connection Migration**: Import database connections from **Navicat** (including MongoDB replica sets) and **dbx**.
 
 ![Database pane: PostgreSQL object tree with the table info panel, and the table data grid on the right](docs/media/database.jpg)
 
-### Remote File Browser (SFTP / SCP)
+### File Manager Sessions & Remote File Browser
 
-- **Automatic Fallback & Sync**: Open with `Ctrl+Shift+O`; falls back to SCP + shell when SFTP is unavailable. Includes path auto-completion, **auto-follow terminal `cd`**, and per-server or shared folder bookmarks (`Ctrl+D`).
-- **Instant Previews & Live Local Edit**: Preview code, JSON, Markdown, CSV/TSV, images, and PDFs without downloading; edit remote files in your local editor with auto-upload on every save.
+- **Standalone File Manager Sessions**: Open **SFTP, SCP, FTP, FTPS, WebDAV, and S3** sessions in an Explorer-style workspace pane without a terminal. FTP / FTPS supports active/passive modes and custom encodings (such as GBK); S3 supports SigV4 signing, multipart uploads, listing all buckets when none is set, and automatic path-style addressing for self-hosted endpoints. All protocols work through proxies, SSH jump hosts, and Remote Nodes.
+- **Explorer-Style UI**: Back / Forward / Up navigation, editable address bar, navigation pane (favorites, recents, lazy folder tree), details / icon views, inline rename, and a right-hand details & preview pane.
+- **SSH Sidebar Fallback & Sync**: Open in SSH panes with `Ctrl+Shift+O`; falls back to SCP + shell when SFTP is unavailable. Includes path auto-completion, **auto-follow terminal `cd`**, and per-server or shared folder bookmarks (`Ctrl+D`).
+- **Instant Previews & Live Local Edit**: Preview code, JSON, Markdown, CSV/TSV, images, and PDFs without downloading (large text files load only the head); edit remote files in your local editor with auto-upload on every save, avoiding accidental execution of scripts/executables (`.sh`, `.bat`, `.exe`).
 - **High-Throughput Transfer Queue**: Drag-and-drop folders/files, permission editing, pause / resume / retry, conflict rules, and unified ZMODEM progress. Larger in-flight pipeline gives ~4× faster uploads and ~3.5× faster downloads over 200 ms links.
 
 ### Android Devices (ADB)
@@ -58,7 +60,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 - **Live Status & Notifications**: Tabs show whether Claude Code, Codex, or Antigravity CLI (agy) is **Working**, **Waiting for Approval**, **Finished**, or in **Error**; taskbar flash + system notification lets you jump straight to the pane.
 - **One-Click Hooks + Screen Fallback**: Install status hooks in one click for local Windows, SSH, and WSL, with automatic screen-detection fallback.
-- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and upload/download files on SSH panes via SFTP/SCP; on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly); on **RDP / VNC remote desktop panes**, capture backend framebuffer screenshots and perform mouse/keyboard actions (clicks, drags, scroll, typing, hotkeys) while locking local input and freezing resolution, with an on-screen AI pointer overlay. Every takeover or new session requires **dialog approval**, and can be paused or reclaimed anytime. See the [MCP guide (Chinese)](docs/mcp.zh-CN.md).
+- **Human-in-the-Loop MCP Server**: Expose Nexterm to AI agents to read screens/history, run commands, drive TUIs (`vim`, `top`), and browse/upload/download files on SSH panes or standalone **file manager sessions** (SFTP / SCP / FTP / FTPS / WebDAV / S3); on database panes, browse schemas, describe tables, and run queries (on a separate connection; read-only sessions still refuse writes, and dangerous statements must be declared explicitly); on **RDP / VNC remote desktop panes**, capture backend framebuffer screenshots and perform mouse/keyboard actions (clicks, drags, scroll, typing, hotkeys) while locking local input and freezing resolution, with an on-screen AI pointer overlay. Every takeover or new session requires **dialog approval**, and can be paused or reclaimed anytime. See the [MCP guide (Chinese)](docs/mcp.zh-CN.md).
 
 <p align="center">
   <a href="docs/media/mcp-demo.mp4"><img src="docs/media/mcp-demo.gif" alt="MCP demo: Claude Code asks Nexterm to open WSL and check disk usage" width="820" /></a>
@@ -70,7 +72,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 ### Remote Nodes, Remote Access & Session Sharing
 
-- **Remote Nodes**: Run the bundled **Nexterm Node** (`nexterm-node-gui` GUI or `nexterm-node` CLI; the CLI node also runs on Linux x86_64 / aarch64) on another machine to register a 10-digit node ID on your self-hosted relay. Connect SSH / Telnet / TCP / RDP / VNC / databases out from that machine to reach its LAN, or use its local serial ports, ADB devices, and local shells directly. On the same LAN you can skip the relay and connect by the node's IP or host name (direct LAN connection). Protocols and credentials stay on the controller; traffic is E2EE (SPAKE2 / X25519 + AES-256-GCM) with one-time/permanent passwords, approval prompts, trusted devices, `@node` Quick-Connect suffix, and audit logs. See the [Remote Node guide (Chinese)](docs/remote-node.zh-CN.md).
+- **Remote Nodes**: Run the bundled **Nexterm Node** (`nexterm-node-gui` GUI or `nexterm-node` CLI; the CLI node also runs on Linux x86_64 / aarch64) on another machine to register a 10-digit node ID on your self-hosted relay. Connect SSH / Telnet / TCP / RDP / VNC / databases / file sessions out from that machine to reach its LAN, or use its local serial ports, ADB devices, and local shells directly. On the same LAN you can skip the relay and connect by the node's IP or host name (direct LAN connection). Protocols and credentials stay on the controller; traffic is E2EE (SPAKE2 / X25519 + AES-256-GCM) with one-time/permanent passwords, approval prompts, trusted devices, `@node` Quick-Connect suffix, and audit logs. See the [Remote Node guide (Chinese)](docs/remote-node.zh-CN.md).
 - **Self-Hosted Zero-Knowledge E2EE**: Lightweight self-hosted relay ([relay/README.md](relay/README.md), Docker included). Pair by QR code or link from a phone or desktop browser; keys stay in the URL `#` fragment and the relay sees only AES-256-GCM ciphertext.
 - **Mobile-Ready & Full Control**: Installable PWA with touch bar (`Esc`, `Tab`, `Ctrl`, `Alt`, arrows) and **"Take over size"** adaptive dimensions; supports remote SSH login / host-key confirmation, session management, file transfers up to 1 GB, and read-only mode (up to 8 devices).
 - **One-Off Session Sharing**: Generate a temporary link and QR code for a single pane (in-memory key, invalidated on stop / close / expiry). Viewers need no install and are read-only by default; grant single-viewer input and resize control on request.
@@ -89,7 +91,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 
 ### Workspace, Triggers & Binary Debugging
 
-- **Flexible Layout & Fast Input**: Searchable nested session tree, arbitrary split panes, and tear-off windows; Quick-Connect bar (`ssh` / `rdp://` / `vnc://` / `adb` / `wsl` / `powershell`), **Broadcast Input**, timed multi-session Sender, Command Palette, multi-row grouped Quick Commands, and history/dictionary auto-complete.
+- **Flexible Layout & Fast Input**: Searchable nested session tree (with drag-and-drop reordering & grouping, empty folders & subfolders, custom folder/session icons, and a setting to toggle hover action buttons), arbitrary split panes, and tear-off windows; Quick-Connect bar (`ssh` / `rdp://` / `vnc://` / `adb` / `wsl` / `powershell`), **Broadcast Input**, timed multi-session Sender, Command Palette, multi-row grouped Quick Commands, and history/dictionary auto-complete.
 - **Alerts & Focus**: One-shot command-finish notifications (duration + exit code), output folding, highlight rules, Focus Mode (`F11`), pin-on-top, workspace lock, and close-to-tray.
 - **Triggers**: Built-in hyperlinks (including OSC 8), hex-to-dec/oct converter, Unix timestamp converter, and one-click archive extractors; create custom triggers with named-group regexes and sandboxed Worker tooltip scripts.
 - **Serial & Binary (Hex)**: Hex dump view for Serial / raw TCP, an integrated **WinHex-style Data Interpreter** (click any byte for big/little-endian 8–64-bit ints, floats, and bits; click to copy), and a multi-format Hex packet sender.
@@ -106,7 +108,7 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **Cloud Sync & Versioned Backups**: Sync sessions, commands, themes, settings, history, and plugins to **S3-compatible storage, WebDAV, GitHub Gist, or a local/network folder**, with conflict resolution, point-in-time restore, and password-encrypted export/import (PBKDF2 + AES-256-GCM). Machine-local settings stay local.
 - **Easy Migration**: One-click import from **WindTerm** (including optional credentials, quick commands, and themes), `~/.ssh/config`, **Xshell**, **MobaXterm**, **SecureCRT**, and **FinalShell**, plus database connections from **Navicat** and **dbx**.
 - **Security & Ops**: Shared **Credential Manager** across SSH / RDP / VNC sessions and jump hosts; local secrets encrypted with Windows DPAPI; built-in **Server Resources** panel (CPU, RAM, network, disk, uptime) for Linux SSH panes.
-- **Customization & Maintenance**: 20 built-in themes + custom theme editor + synced terminal background image; customizable shortcuts, toolbar, English / Simplified Chinese UI, searchable settings (`Ctrl+F`), SHA-256-verified in-app updater, and app proxy settings.
+- **Customization & Maintenance**: 20 built-in themes + custom theme editor + synced terminal background image (translucent through terminal, database, and file manager panes); customizable shortcuts, toolbar, English / Simplified Chinese UI, searchable settings (`Ctrl+F`), SHA-256-verified in-app updater, and app proxy settings.
 
 ### Plugins (Experimental)
 
@@ -184,7 +186,7 @@ cd relay; npm test                                       # relay & E2EE protocol
 | Path | Contents |
 | --- | --- |
 | `src/` | Front end (React + TypeScript); `utils/` holds UI-independent logic and unit tests |
-| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, databases, SFTP / SCP, ADB / scrcpy, full scrollback, MCP, remote access & sharing; `crates/` contains `nexterm-core`, `nexterm-node`, and `nexterm-node-gui` |
+| `src-tauri/` | Rust backend: protocols & proxies, RDP / VNC, databases, file manager (SFTP / SCP / FTP / WebDAV / S3), ADB / scrcpy, full scrollback, MCP, remote access & sharing; `crates/` contains `nexterm-core`, `nexterm-node`, and `nexterm-node-gui` |
 | `docs/` | Guides (Chinese): [MCP server](docs/mcp.zh-CN.md), [Remote Nodes](docs/remote-node.zh-CN.md), [Plugin SDK & store](docs/plugin-sdk.zh-CN.md) |
 | `relay/` | Self-hosted relay server, remote access PWA, and session share page (Node.js) |
 | `plugins/` | Hello starter plugin and SDK type definitions |
