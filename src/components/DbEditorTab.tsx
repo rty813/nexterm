@@ -5,7 +5,10 @@ import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { DbInfo, QueryEvent, ResultSet, StmtInfo } from "../types/db";
 import type { DbEngine } from "../types/domain";
-import { DbSqlEditor, textToRun, type EditorLanguage, type SqlEditorHandle } from "./DbSqlEditor";
+import { DbSqlEditor, editorCommands, textToRun, type EditorLanguage, type SqlEditorHandle } from "./DbSqlEditor";
+import type { EditorView } from "@codemirror/view";
+import { useContextMenu, type MenuItem } from "./ContextMenu";
+import { canExplain, explainSql, type RunMode } from "../utils/dbEditorRun";
 import { DbResultGrid } from "./DbResultGrid";
 import { DbCellViewer, DbExportDialog } from "./DbDialogs";
 import { completionSchema, formatterLanguage, type SchemaTable } from "../utils/dbDialect";
@@ -71,6 +74,7 @@ export const DbEditorTab: React.FC<Props> = ({
   const [summary, setSummary] = useState("");
   const handle = useRef<SqlEditorHandle>({ view: null });
   const bodyRef = useRef<HTMLDivElement>(null);
+  const openMenu = useContextMenu();
 
   useEffect(() => {
     onDirty(inTx);
@@ -104,7 +108,7 @@ export const DbEditorTab: React.FC<Props> = ({
   };
 
   const execute = useCallback(
-    async (text: string, offset: number) => {
+    async (text: string, offset: number, noMark = false) => {
       if (!text.trim() || running) return;
       let stmts: StmtInfo[] = [];
       try {
@@ -130,7 +134,7 @@ export const DbEditorTab: React.FC<Props> = ({
       const started = Date.now();
       const onEvent = (e: QueryEvent) => {
         if (e.type === "start") {
-          setMark({ from: offset + e.start, to: offset + e.end });
+          if (!noMark) setMark({ from: offset + e.start, to: offset + e.end });
         } else if (e.type === "result" || e.type === "error") {
           const s = stmts[e.index];
           const piece = s ? text.slice(s.start, s.end) : "";
@@ -139,7 +143,7 @@ export const DbEditorTab: React.FC<Props> = ({
           setResults([...collected]);
           if (e.type === "error") {
             failed = true;
-            if (s) setMark({ from: offset + s.start, to: offset + s.end, error: true });
+            if (s && !noMark) setMark({ from: offset + s.start, to: offset + s.end, error: true });
           } else if (s?.tx === "begin") setInTx(true);
           else if (s?.tx === "commit" || s?.tx === "rollback") setInTx(false);
           // Show the first result with rows.
@@ -168,17 +172,32 @@ export const DbEditorTab: React.FC<Props> = ({
     [paneId, tabId, database, running]
   );
 
-  const run = async (all: boolean) => {
+  const run = async (mode: RunMode) => {
     const view = handle.current.view;
     if (!view) return;
     let ranges: StmtInfo[] = [];
     try {
-      ranges = all ? [] : await db.splitSql(paneId, view.state.doc.toString());
+      ranges = mode === "statement" || mode === "toCursor" ? await db.splitSql(paneId, view.state.doc.toString()) : [];
     } catch {
       /* run everything */
     }
-    const { text, offset } = textToRun(view, ranges, all);
+    const { text, offset } = textToRun(view, ranges, mode);
     void execute(text, offset);
+  };
+
+  /** EXPLAIN the selection or the statement at the cursor (the plan is a result set; nothing is marked). */
+  const explain = async () => {
+    const view = handle.current.view;
+    if (!view || !canExplain(engine)) return;
+    let ranges: StmtInfo[] = [];
+    try {
+      ranges = await db.splitSql(paneId, view.state.doc.toString());
+    } catch {
+      /* the selection or everything */
+    }
+    const { text } = textToRun(view, ranges, "statement");
+    const sqlText = explainSql(engine, text);
+    if (sqlText) void execute(sqlText, 0, true);
   };
 
   const cancel = () => running && db.cancel(paneId, running);
@@ -235,6 +254,37 @@ export const DbEditorTab: React.FC<Props> = ({
 
   const tx = (action: "COMMIT" | "ROLLBACK") => void execute(action, 0);
 
+  const editorMenu = (e: MouseEvent, v: EditorView) => {
+    const busy = Boolean(running);
+    const hasSel = !v.state.selection.main.empty;
+    const items: MenuItem[] = [
+      { label: t("db.run.current"), shortcut: "Ctrl+Enter", disabled: busy, onClick: () => void run("statement") },
+      { label: t("db.run.line"), shortcut: "Ctrl+\\", disabled: busy, onClick: () => void run("line") },
+      { label: t("db.run.toCursor"), shortcut: "Ctrl+Shift+\\", disabled: busy, onClick: () => void run("toCursor") },
+      { label: t("db.run.all"), shortcut: "F5", disabled: busy, onClick: () => void run("all") },
+    ];
+    if (canExplain(engine)) items.push({ label: t("db.run.explain"), shortcut: "Ctrl+Shift+E", disabled: busy, onClick: () => void explain() });
+    items.push(
+      { label: t("db.stop"), disabled: !busy, onClick: cancel },
+      { type: "separator" },
+      { label: t("db.menu.cut"), shortcut: "Ctrl+X", disabled: !hasSel, onClick: () => void editorCommands.cut(v) },
+      { label: t("db.menu.copy"), shortcut: "Ctrl+C", disabled: !hasSel, onClick: () => void editorCommands.copy(v) },
+      { label: t("db.menu.paste"), shortcut: "Ctrl+V", onClick: () => void editorCommands.paste(v) },
+      { label: t("db.menu.selectAll"), shortcut: "Ctrl+A", onClick: () => editorCommands.selectAll(v) },
+      { type: "separator" },
+      { label: t("db.format"), shortcut: "Shift+Alt+F", onClick: () => void format() },
+      { label: t("db.menu.lineComment"), shortcut: "Ctrl+/", onClick: () => editorCommands.toggleComment(v) },
+      { label: t("db.menu.blockComment"), shortcut: "Alt+A", onClick: () => editorCommands.toggleBlockComment(v) },
+      { label: t("db.menu.upper"), shortcut: "Ctrl+Shift+U", onClick: () => editorCommands.setCase(v, "upper") },
+      { label: t("db.menu.lower"), shortcut: "Ctrl+Shift+L", onClick: () => editorCommands.setCase(v, "lower") },
+      { label: t("db.menu.find"), shortcut: "Ctrl+F", onClick: () => editorCommands.find(v) },
+      { type: "separator" },
+      { label: t("db.file.open"), shortcut: "Ctrl+O", onClick: () => void openFile() },
+      { label: t("db.file.save"), shortcut: "Ctrl+S", onClick: () => void saveFile() },
+    );
+    openMenu(e, items);
+  };
+
   // Results: every result set with rows gets a tab; one "messages" tab lists each statement.
   const sets = results.flatMap((r) => r.sets.filter((s) => s.columns.length > 0).map((s) => ({ s, r })));
   const messagesTab = sets.length;
@@ -262,10 +312,10 @@ export const DbEditorTab: React.FC<Props> = ({
   return (
     <div className="db-editor-tab" style={{ display: visible ? "flex" : "none" }}>
       <div className="db-toolbar">
-        <button type="button" className="btn-primary btn-xs" onClick={() => void run(false)} disabled={Boolean(running)} title={t("db.run.currentTip")}>
+        <button type="button" className="btn-primary btn-xs" onClick={() => void run("statement")} disabled={Boolean(running)} title={t("db.run.currentTip")}>
           <Play size={13} /> {t("db.run.current")}
         </button>
-        <button type="button" className="btn-ghost btn-xs" onClick={() => void run(true)} disabled={Boolean(running)} title={t("db.run.allTip")}>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => void run("all")} disabled={Boolean(running)} title={t("db.run.allTip")}>
           <PlayCircle size={13} /> {t("db.run.all")}
         </button>
         <button type="button" className="btn-ghost btn-xs" onClick={cancel} disabled={!running} title={t("db.stop")}>
@@ -323,8 +373,12 @@ export const DbEditorTab: React.FC<Props> = ({
               schema={completion}
               defaultSchema={schema || undefined}
               placeholder={t("db.editorPlaceholder")}
-              onRun={(all) => void run(all)}
+              onRun={(mode) => void run(mode)}
+              onExplain={canExplain(engine) ? () => void explain() : undefined}
               onFormat={() => void format()}
+              onOpenFile={() => void openFile()}
+              onSaveFile={() => void saveFile()}
+              onContextMenu={editorMenu}
               handle={handle}
               mark={mark}
               autoFocus

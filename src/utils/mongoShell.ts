@@ -1,6 +1,7 @@
 // mongosh-style statements (`db.users.find({ age: { $gt: 18 } }).sort({ name: 1 })`) read into
 // what the backend runs. Values are JavaScript literals with the shell's helpers (ObjectId("…"),
 // ISODate("…"), /regex/i, NumberLong(…)); they become Extended JSON text, keys in order.
+import { statementAtPos } from "./dbEditorRun";
 
 /** What went wrong; the editor shows `db.shell.err.<code>` with `detail`. */
 export class ShellError extends Error {
@@ -92,9 +93,7 @@ export function splitShell(text: string): StmtRange[] {
 }
 
 /** The statement at `pos` (or the one just before it), for "run current". */
-export function statementAt(ranges: StmtRange[], pos: number): StmtRange | undefined {
-  return ranges.find((r) => pos >= r.start && pos <= r.end) ?? [...ranges].reverse().find((r) => r.end <= pos) ?? ranges[0];
-}
+export const statementAt: (ranges: StmtRange[], pos: number) => StmtRange | undefined = statementAtPos;
 
 // ---- tokens ----
 

@@ -12,7 +12,8 @@ import { asCell } from "./DbMongoTab";
 import { collapseField, docColumns, getPath, isExpandable } from "../utils/dbMongo";
 import { loadMongoView, saveMongoView } from "../utils/dbRecent";
 import { clearHistory, filterHistory, loadHistory, pushHistory, saveHistory, type HistoryEntry } from "../utils/dbHistory";
-import { SHELL_FIND_LIMIT, ShellError, planStatement, splitShell, statementAt, type ShellPlan, type StmtRange } from "../utils/mongoShell";
+import { SHELL_FIND_LIMIT, ShellError, planStatement, splitShell, type ShellPlan, type StmtRange } from "../utils/mongoShell";
+import { runText, type RunMode } from "../utils/dbEditorRun";
 import { confirmAsk } from "../utils/confirm";
 
 type Doc = Record<string, unknown>;
@@ -202,15 +203,15 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
     [paneId, tabId, database, running]
   );
 
-  const run = (all: boolean) => {
+  const run = (mode: RunMode) => {
     const view = handle.current.view;
     if (!view) return;
     const doc = view.state.doc.toString();
-    if (all) return void execute(doc, 0);
     const sel = view.state.selection.main;
-    if (!sel.empty) return void execute(doc.slice(sel.from, sel.to), sel.from);
-    const hit = statementAt(splitShell(doc), sel.head);
-    if (hit) void execute(doc.slice(hit.start, hit.end), hit.start);
+    const ranges = mode === "statement" || mode === "toCursor" ? splitShell(doc) : [];
+    if (mode === "statement" && sel.empty && !ranges.length) return;
+    const { text, offset } = runText(doc, { from: sel.from, to: sel.to, head: sel.head }, ranges, mode);
+    void execute(text, offset);
   };
 
   const stop = () => {
@@ -266,10 +267,10 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
   return (
     <div className="db-editor-tab" style={{ display: visible ? "flex" : "none" }}>
       <div className="db-toolbar">
-        <button type="button" className="btn-primary btn-xs" onClick={() => run(false)} disabled={Boolean(running)} title={t("db.run.currentTip")}>
+        <button type="button" className="btn-primary btn-xs" onClick={() => run("statement")} disabled={Boolean(running)} title={t("db.run.currentTip")}>
           <Play size={13} /> {t("db.run.current")}
         </button>
-        <button type="button" className="btn-ghost btn-xs" onClick={() => run(true)} disabled={Boolean(running)} title={t("db.run.allTip")}>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => run("all")} disabled={Boolean(running)} title={t("db.run.allTip")}>
           <PlayCircle size={13} /> {t("db.run.all")}
         </button>
         <button type="button" className="btn-ghost btn-xs" onClick={stop} disabled={!running} title={t("db.stop")}>

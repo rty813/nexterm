@@ -1,15 +1,17 @@
 import React, { useEffect, useRef } from "react";
 import { EditorState, Compartment, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder as cmPlaceholder, type DecorationSet } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, selectAll, toggleBlockComment, toggleComment } from "@codemirror/commands";
 import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightStyle, HighlightStyle } from "@codemirror/language";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { COLLECTION_METHODS, CURSOR_METHODS, DB_METHODS } from "../utils/mongoShell";
-import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
 import { MSSQL, MariaSQL, MySQL, PostgreSQL, SQLite, StandardSQL, sql, type SQLDialect } from "@codemirror/lang-sql";
 import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
+import { changeCase, runText, type CaseMode, type Range, type RunMode } from "../utils/dbEditorRun";
+import { backend } from "../services/backend";
 
 export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json" | "mongo";
 
@@ -123,9 +125,16 @@ interface DbSqlEditorProps {
   schema?: Record<string, unknown>;
   defaultSchema?: string;
   placeholder?: string;
-  /** Ctrl+Enter / F5 / Ctrl+Shift+Enter. */
-  onRun?: (all: boolean) => void;
+  /** Ctrl+Enter (statement), Ctrl+\ (line), Ctrl+Shift+\ (to cursor), F5 / Ctrl+Shift+Enter (all). */
+  onRun?: (mode: RunMode) => void;
+  /** Ctrl+Shift+E. */
+  onExplain?: () => void;
   onFormat?: () => void;
+  /** Ctrl+O / Ctrl+S. */
+  onOpenFile?: () => void;
+  onSaveFile?: () => void;
+  /** Right click; the cursor moves to the click unless it is inside the selection. Without it the native menu shows. */
+  onContextMenu?: (e: MouseEvent, view: EditorView) => void;
   handle?: React.MutableRefObject<SqlEditorHandle>;
   readOnly?: boolean;
   /** UTF-16 range to mark (the statement running or failing). */
@@ -135,14 +144,14 @@ interface DbSqlEditorProps {
 
 /** A CodeMirror 6 editor for SQL or JSON. */
 export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
-  value, onChange, language, schema, defaultSchema, placeholder, onRun, onFormat, handle, readOnly, mark, autoFocus,
+  value, onChange, language, schema, defaultSchema, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu, handle, readOnly, mark, autoFocus,
 }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
-  const cb = useRef({ onChange, onRun, onFormat });
-  cb.current = { onChange, onRun, onFormat };
+  const cb = useRef({ onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
+  cb.current = { onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
 
   const langExtension = (): Extension =>
     language === "json"
@@ -153,8 +162,15 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
 
   useEffect(() => {
     if (!host.current) return;
-    const run = (all: boolean) => () => {
-      cb.current.onRun?.(all);
+    const run = (mode: RunMode) => () => {
+      if (!cb.current.onRun) return false;
+      cb.current.onRun(mode);
+      return true;
+    };
+    const call = (name: "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
+      const f = cb.current[name];
+      if (!f) return false;
+      f();
       return true;
     };
     const state = EditorState.create({
@@ -172,10 +188,18 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
         syntaxHighlighting(highlight),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([
-          { key: "Mod-Enter", run: run(false) },
-          { key: "F5", run: run(true) },
-          { key: "Shift-Mod-Enter", run: run(true) },
-          { key: "Shift-Alt-f", run: () => (cb.current.onFormat?.(), true) },
+          { key: "Mod-Enter", run: run("statement") },
+          { key: "Mod-\\", run: run("line"), preventDefault: true },
+          { key: "Shift-Mod-\\", run: run("toCursor"), preventDefault: true },
+          { key: "F5", run: run("all") },
+          { key: "Shift-Mod-Enter", run: run("all") },
+          { key: "Shift-Mod-e", run: call("onExplain"), preventDefault: true },
+          { key: "Shift-Alt-f", run: call("onFormat") },
+          { key: "Mod-o", run: call("onOpenFile"), preventDefault: true },
+          { key: "Mod-s", run: call("onSaveFile"), preventDefault: true },
+          { key: "Shift-Mod-u", run: (v) => setCase(v, "upper"), preventDefault: true },
+          // Replaces CodeMirror's select-all-matches (Ctrl+D still adds the next match).
+          { key: "Shift-Mod-l", run: (v) => setCase(v, "lower"), preventDefault: true },
           ...closeBracketsKeymap,
           ...completionKeymap,
           ...searchKeymap,
@@ -189,6 +213,19 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
         cmPlaceholder(placeholder ?? ""),
         langSlot.current.of(langExtension()),
         roSlot.current.of(EditorState.readOnly.of(Boolean(readOnly))),
+        EditorView.domEventHandlers({
+          contextmenu: (e, v) => {
+            const f = cb.current.onContextMenu;
+            if (!f) return false;
+            e.preventDefault();
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+            const sel = v.state.selection.main;
+            if (pos !== null && (sel.empty || pos < sel.from || pos > sel.to)) v.dispatch({ selection: { anchor: pos } });
+            v.focus();
+            f(e, v);
+            return true;
+          },
+        }),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) cb.current.onChange(u.state.doc.toString());
         }),
@@ -232,15 +269,62 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
   return <div ref={host} className="db-editor-cm" />;
 };
 
-/** The selected text, or the statement around the cursor (from `ranges`), or everything. */
-export function textToRun(v: EditorView | null, ranges: { start: number; end: number }[], all: boolean): { text: string; offset: number } {
+/** The text a run command executes (`utils/dbEditorRun.runText`); `ranges` are the document's statements. */
+export function textToRun(v: EditorView | null, ranges: Range[], mode: RunMode): { text: string; offset: number } {
   if (!v) return { text: "", offset: 0 };
-  const doc = v.state.doc.toString();
-  if (all) return { text: doc, offset: 0 };
   const sel = v.state.selection.main;
-  if (!sel.empty) return { text: doc.slice(sel.from, sel.to), offset: sel.from };
-  const pos = sel.head;
-  const hit = ranges.find((r) => pos >= r.start && pos <= r.end) ?? [...ranges].reverse().find((r) => r.end <= pos) ?? ranges[0];
-  if (!hit) return { text: doc, offset: 0 };
-  return { text: doc.slice(hit.start, hit.end), offset: hit.start };
+  return runText(v.state.doc.toString(), { from: sel.from, to: sel.to, head: sel.head }, ranges, mode);
 }
+
+/** Change the case of each selection, or of the word at an empty cursor. */
+function setCase(v: EditorView, mode: CaseMode): boolean {
+  if (v.state.readOnly) return false;
+  const tr = v.state.changeByRange((r) => {
+    const range = r.empty ? v.state.wordAt(r.head) ?? r : r;
+    const text = v.state.sliceDoc(range.from, range.to);
+    return { changes: { from: range.from, to: range.to, insert: changeCase(text, mode) }, range: r };
+  });
+  v.dispatch(v.state.update(tr, { scrollIntoView: true, userEvent: "input" }));
+  return true;
+}
+
+/** Editing commands for a custom context menu (the native one is replaced). */
+export const editorCommands = {
+  async cut(v: EditorView) {
+    const sel = v.state.selection.main;
+    if (sel.empty || v.state.readOnly) return;
+    await backend.writeClipboard(v.state.sliceDoc(sel.from, sel.to));
+    v.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: "delete.cut" });
+    v.focus();
+  },
+  async copy(v: EditorView) {
+    const sel = v.state.selection.main;
+    if (!sel.empty) await backend.writeClipboard(v.state.sliceDoc(sel.from, sel.to));
+    v.focus();
+  },
+  async paste(v: EditorView) {
+    if (v.state.readOnly) return;
+    const text = await backend.readClipboard();
+    if (text) v.dispatch(v.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    v.focus();
+  },
+  selectAll(v: EditorView) {
+    selectAll(v);
+    v.focus();
+  },
+  toggleComment(v: EditorView) {
+    toggleComment(v);
+    v.focus();
+  },
+  toggleBlockComment(v: EditorView) {
+    toggleBlockComment(v);
+    v.focus();
+  },
+  setCase(v: EditorView, mode: CaseMode) {
+    setCase(v, mode);
+    v.focus();
+  },
+  find(v: EditorView) {
+    openSearchPanel(v);
+  },
+};
