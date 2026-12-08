@@ -989,3 +989,33 @@
     display: none;
   }
 }
+
+/* ---- terminal background image (services/terminalBackground.ts)
+   Only with an image set (`has-term-bg` on <html>; --pane-bar / --pane-body / --pane-tab-active are
+   defined next to the image rules in app.css, the pane root `.db-pane` is transparent in db.css).
+   Bars and side panes get a translucent panel colour, the file list a light tint of the base colour.
+   Kept opaque on purpose: the sticky column header (rows scroll under it), the loading box,
+   the rename box, menus and dialogs. */
+.has-term-bg .fx {
+  background: transparent;
+}
+.has-term-bg .fx-toolbar,
+.has-term-bg .fx-commands,
+.has-term-bg .fx-navpane,
+.has-term-bg .fx-details-wrap,
+.has-term-bg .fx-queue,
+.has-term-bg .fx-status {
+  background: var(--pane-bar);
+}
+.has-term-bg .fx-content {
+  background: var(--pane-body);
+}
+.has-term-bg .fx-address,
+.has-term-bg .fx-search,
+.has-term-bg .fx-pv {
+  background: var(--pane-tab-active);
+}
+/* The badge sits on the icon: it takes the colour of the list behind it. */
+.has-term-bg .fx-link-badge {
+  background: transparent;
+}
