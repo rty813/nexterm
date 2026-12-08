@@ -78,13 +78,14 @@ const highlight = HighlightStyle.define([
 ]);
 
 const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--bg-base)", color: "var(--fg-primary)" },
+  // --db-editor-bg / --db-gutter-bg / --db-selection-bg are only set under a terminal background image (db.css).
+  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--db-editor-bg, var(--bg-base))", color: "var(--fg-primary)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--fg-strong)" },
-  ".cm-gutters": { backgroundColor: "var(--bg-panel)", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
+  ".cm-gutters": { backgroundColor: "var(--db-gutter-bg, var(--bg-panel))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
   ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--bg-hover)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--bg-selected) !important" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--db-selection-bg, var(--bg-selected)) !important" },
   ".cm-tooltip": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-strong)", color: "var(--fg-primary)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "#fff" },
   ".cm-placeholder": { color: "var(--fg-muted)" },

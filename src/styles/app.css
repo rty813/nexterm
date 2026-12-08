@@ -935,6 +935,14 @@ textarea {
   opacity: var(--term-bg-opacity, 0.3);
   filter: blur(var(--term-bg-blur, 0px));
 }
+/* Surfaces of non-terminal panes (database, file manager) over the image: sidebars and bars get a
+   translucent tint of the panel colour so the layout stays readable, content areas only a light
+   tint of the base colour. Anything sticky or floating keeps its opaque colour. */
+.has-term-bg {
+  --pane-bar: color-mix(in srgb, var(--bg-panel) 62%, transparent);
+  --pane-body: color-mix(in srgb, var(--bg-base) 42%, transparent);
+  --pane-tab-active: color-mix(in srgb, var(--bg-base) 58%, transparent);
+}
 .has-term-bg .fold-gutter {
   background: transparent;
 }

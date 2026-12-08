@@ -2265,3 +2265,39 @@
   padding: 4px 6px;
   border-top: 1px solid var(--border-subtle);
 }
+
+/* ---------- terminal background image (services/terminalBackground.ts) ----------
+   Only with an image set (`has-term-bg` on <html>; --pane-bar / --pane-body are defined next to the
+   image rules in app.css). The big surfaces become translucent tints so the image shows through
+   like it does behind terminals. Kept opaque on purpose: the sticky grid header and row numbers
+   (rows scroll under them), popovers, suggestion lists, dropdowns, the cell editor, the search
+   bar, the connection card and strip, dialogs, inputs, and the table structure view. */
+.has-term-bg .db-pane {
+  background: transparent;
+  --db-editor-bg: var(--pane-body);
+  --db-gutter-bg: var(--pane-bar);
+  --db-selection-bg: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+/* Sidebars, tab strips, bars and cards: a translucent panel colour. */
+.has-term-bg .db-side,
+.has-term-bg .db-redis-side,
+.has-term-bg .db-tabs,
+.has-term-bg .db-querybar,
+.has-term-bg .db-filter-panel,
+.has-term-bg .db-statusbar,
+.has-term-bg .db-result-tabs,
+.has-term-bg .db-history,
+.has-term-bg .db-info,
+.has-term-bg .db-console-toggle,
+.has-term-bg .db-mongo-doc,
+.has-term-bg .db-ix-card {
+  background: var(--pane-bar);
+}
+/* Content areas: a light tint of the base colour. */
+.has-term-bg .db-grid,
+.has-term-bg .db-redis-console {
+  background: var(--pane-body);
+}
+.has-term-bg .db-tab.active {
+  background: var(--pane-tab-active);
+}
