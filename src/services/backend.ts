@@ -127,8 +127,16 @@ export type { RemoteEntry };
 export interface SftpListing {
   path: string;
   entries: RemoteEntry[];
-  /** "scp": the server has no SFTP; listed with shell commands, transfers use SCP. */
-  mode: "sftp" | "scp";
+  /** "scp": the server has no SFTP (or the session is SCP); listed with shell commands, transfers use SCP.
+   *  "adb" / "ftp" / "webdav" / "s3": what else the pane is (see `utils/filesSession.ts` browserCaps). */
+  mode: "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3";
+}
+
+/** Mirrors files/mod.rs FilesInfo. */
+export interface FilesInfo {
+  backend: string;
+  /** Folder to open first ("" = the home folder). */
+  start: string;
 }
 
 /** Mirrors transfer.rs ConflictInfo. */
@@ -523,6 +531,9 @@ let appVersionPromise: Promise<string> | undefined;
 
 /** One lookup per window: installing Git while Nexterm runs needs a restart to show up. */
 let gitBashLookup: Promise<string | null> | undefined;
+
+/** File pane connect attempts, increasing across reloads: the backend installs only the newest. */
+let filesAttempt = Date.now() * 1000;
 
 export const backend = {
   async loadInitialState(): Promise<AppStateSnapshot> {
@@ -975,6 +986,16 @@ export const backend = {
 
   // ------------------------------------------------------------ SFTP file browser / transfer queue
 
+  /** Connect a file manager pane (protocol "files"); failures also arrive as `terminal-state`. */
+  async filesConnect(instanceId: string, session: SessionConfig): Promise<FilesInfo> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<FilesInfo>("files_connect", { instanceId, session, attempt: ++filesAttempt });
+  },
+
+  filesDisconnect(instanceId: string): void {
+    if (isTauriRuntime()) void invoke("files_disconnect", { instanceId }).catch(() => undefined);
+  },
+
   async sftpHome(instanceId: string): Promise<string> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     return invoke<string>("sftp_home", { instanceId });
@@ -1021,9 +1042,10 @@ export const backend = {
   },
 
   /** Raw bytes of a remote file; rejects with "TOO_LARGE:<size>" above `limit`. */
-  async sftpRead(instanceId: string, path: string, limit: number): Promise<ArrayBuffer> {
+  /** At most `limit` bytes; above it TOO_LARGE, or with `head` the first `limit` bytes. */
+  async sftpRead(instanceId: string, path: string, limit: number, head = false): Promise<ArrayBuffer> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
-    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit });
+    return invoke<ArrayBuffer>("sftp_read", { instanceId, path, limit, head });
   },
 
   /**
@@ -1113,9 +1135,10 @@ export const backend = {
     await invoke("reveal_path", { path });
   },
 
-  async openLocalPath(path: string): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await invoke("open_local_path", { path });
+  /** Opens a local file; true when it would run (script, program) and was only shown in Explorer. */
+  async openLocalPath(path: string): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("open_local_path", { path });
   },
 
   async pickDirectories(title: string, defaultPath?: string): Promise<string[]> {

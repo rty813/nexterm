@@ -192,13 +192,14 @@ impl SyncConn {
 // Whole files
 
 /// At most `limit` bytes of a file (the preview).
-pub async fn read_limited(device: &AdbDevice, path: &str, limit: u64) -> Result<Vec<u8>> {
+/// With `head`, a bigger file gives its first `limit` bytes instead of TOO_LARGE.
+pub async fn read_limited(device: &AdbDevice, path: &str, limit: u64, head: bool) -> Result<Vec<u8>> {
     let mut c = SyncConn::open(device).await?;
     let st = c.lstat(path).await?;
     if st.is_dir() || c.is_dir_following(path).await.unwrap_or(false) {
         bail!("{} 是文件夹", path);
     }
-    if st.is_file() && st.size as u64 > limit {
+    if st.is_file() && st.size as u64 > limit && !head {
         bail!("TOO_LARGE:{}", st.size);
     }
     let mut out = Vec::new();
@@ -207,6 +208,11 @@ pub async fn read_limited(device: &AdbDevice, path: &str, limit: u64) -> Result<
     while let Some(n) = c.recv_chunk(&mut buf).await.with_context(|| format!("无法读取 {}", path))? {
         out.extend_from_slice(&buf[..n]);
         if out.len() as u64 > limit {
+            if head {
+                // The rest of the transfer is abandoned with the connection.
+                out.truncate(limit as usize);
+                return Ok(out);
+            }
             bail!("TOO_LARGE:{}", out.len());
         }
     }

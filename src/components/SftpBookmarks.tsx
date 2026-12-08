@@ -69,7 +69,8 @@ export const SftpBookmarkBar: React.FC<{
   popover: BookmarkPopover;
   onPopover: (v: BookmarkPopover) => void;
   onOpen: (abs: string, alsoTerminal: boolean) => void;
-  onCdTerminal: (abs: string) => void;
+  /** Missing: the pane has no terminal (file manager pane). */
+  onCdTerminal?: (abs: string) => void;
   /** Bookmark a folder (`host` "" = all servers), before `beforeId` or at the end. */
   onAdd: (abs: string, host: string, beforeId?: string | null) => void;
   onToggleCurrent: () => void;
@@ -148,9 +149,10 @@ export const SftpBookmarkBar: React.FC<{
   const chipMenu = (e: React.MouseEvent, b: SftpBookmark) => {
     e.preventDefault();
     e.stopPropagation();
+    const cd = p.onCdTerminal;
     openMenu(e, [
       { label: t("sftp.open"), onClick: () => p.onOpen(absOf(b), false) },
-      { label: t("sftp.cdTerminal"), icon: <SquareTerminal size={13} />, onClick: () => p.onCdTerminal(absOf(b)) },
+      ...(cd ? [{ label: t("sftp.cdTerminal"), icon: <SquareTerminal size={13} />, onClick: () => cd(absOf(b)) }] : []),
       { type: "separator" },
       { label: t("sftp.bm.rename"), icon: <Pencil size={13} />, onClick: () => setRenaming({ id: b.id, where: "bar" }) },
       b.host

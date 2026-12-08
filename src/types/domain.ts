@@ -11,7 +11,8 @@ export type ProtocolType =
   | "rdp"
   | "vnc"
   | "adb"
-  | "database";
+  | "database"
+  | "files";
 
 /** RDP / VNC: graphical panes (`DesktopPane`), not terminals. */
 export function isDesktopProtocol(protocol: ProtocolType | undefined): boolean {
@@ -40,10 +41,34 @@ export interface DbConfig {
   view?: Record<string, unknown> | null;
 }
 
+/** File manager protocols (Rust `FilesConfig.backend`). */
+export type FilesBackend = "sftp" | "scp" | "ftp" | "ftps" | "webdav" | "s3";
+
+/** File manager session options (Rust `FilesConfig`). S3: the access key ID / secret are `username` / `password`. */
+export interface FilesConfig {
+  backend: FilesBackend;
+  /** Folder opened first ("" = the login folder or the root). */
+  path: string;
+  /** WebDAV / S3: https. */
+  https: boolean;
+  /** WebDAV: URL path of the root, e.g. "/dav/". */
+  basePath: string;
+  /** FTP: "active" (direct connections only), else passive. */
+  ftpMode: "" | "passive" | "active";
+  /** FTPS: "implicit" (port 990), else explicit (AUTH TLS). */
+  ftpsMode: "" | "explicit" | "implicit";
+  region: string;
+  /** S3 bucket ("" = the root lists buckets). */
+  bucket: string;
+  pathStyle: boolean;
+  /** FTPS / WebDAV / S3: accept certificates that do not verify. */
+  insecure: boolean;
+}
+
 /** Panes that are not terminals: no input, no broadcast, no screen to mirror or share. */
 export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | undefined): boolean {
   if (!s) return true;
-  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && !(s.protocol === "adb" && s.adb?.view === "logcat");
+  return !isDesktopProtocol(s.protocol) && s.protocol !== "database" && s.protocol !== "files" && !(s.protocol === "adb" && s.adb?.view === "logcat");
 }
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
@@ -247,6 +272,8 @@ export interface SessionConfig {
   adb?: AdbConfig | null;
   /** Database engine and options (protocol "database"). */
   db?: DbConfig | null;
+  /** File manager protocol and options (protocol "files"). */
+  files?: FilesConfig | null;
   /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
   node?: string | null;
   term: string;

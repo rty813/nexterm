@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { downloadDir as systemDownloadDir } from "@tauri-apps/api/path";
 import {
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
@@ -46,6 +47,7 @@ import { SftpBookmarkBar, type BookmarkPopover } from "./SftpBookmarks";
 import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { paneCwd } from "../utils/paneCwd";
+import { browserCaps } from "../utils/filesSession";
 import {
   baseName,
   crumbs,
@@ -91,19 +93,23 @@ export interface SftpTarget {
   connected: boolean;
   /** `user@host:port`: whose bookmarks and recent folders to show. */
   hostKey: string;
+  /** A file manager pane: no terminal to follow or cd in. */
+  noTerminal?: boolean;
+  /** Folder to open first instead of the home folder (a file session's start folder). */
+  start?: string;
 }
 
 /** Drag of rows inside the browser (move into a folder). */
-const ROW_DRAG = "application/x-nexterm-sftp";
+export const ROW_DRAG = "application/x-nexterm-sftp";
 
-const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+export const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
 /** A remote name made safe as a Windows file name. */
-const localName = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "") || "file";
+export const localName = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "") || "file";
 
-const joinLocal = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, "")}\\${name}`;
+export const joinLocal = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, "")}\\${name}`;
 
-interface DropItem {
+export interface DropItem {
   name: string;
   /** Files and empty folders below it ("" path = the item itself). */
   files: { rel: string; file: File | null }[];
@@ -111,7 +117,7 @@ interface DropItem {
 }
 
 /** Everything inside dropped files and folders (webkitGetAsEntry, readEntries in batches). */
-async function collectDrop(dt: DataTransfer): Promise<DropItem[]> {
+export async function collectDrop(dt: DataTransfer): Promise<DropItem[]> {
   const entries = Array.from(dt.items)
     .map((it) => it.webkitGetAsEntry?.())
     .filter((x): x is FileSystemEntry => Boolean(x));
@@ -168,7 +174,11 @@ export const SftpPanel: React.FC<{
   /** Type a command into the pane (cd to the browsed folder). */
   onTerminalInput: (paneId: string, text: string) => void;
   onClose: () => void;
-}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose }) => {
+  /** Shown as a file manager pane's content (no header, fills the pane) instead of a side panel. */
+  embedded?: boolean;
+  /** Bumped when the embedded pane reconnects: list again. */
+  reloadKey?: number;
+}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose, embedded, reloadKey }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
 
@@ -177,7 +187,9 @@ export const SftpPanel: React.FC<{
   const [cwd, setCwd] = useState("");
   const [home, setHome] = useState("");
   const [entries, setEntries] = useState<RemoteEntry[]>([]);
-  const [mode, setMode] = useState<"sftp" | "scp">("sftp");
+  const [mode, setMode] = useState<string>("sftp");
+  const caps = browserCaps(mode);
+  const terminal = !target?.noTerminal;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -279,7 +291,8 @@ export const SftpPanel: React.FC<{
         const h = await backend.sftpHome(paneId);
         if (gone) return;
         setHome(h);
-        await load(paneCwd.get(paneId) ?? h, { push: false, home: h });
+        const first = target?.start?.trim() || paneCwd.get(paneId) || h;
+        if (!(await load(first, { push: false, home: h })) && first !== h && !gone) await load(h, { push: false, home: h });
       } catch (e) {
         if (!gone) setError(String(e));
       }
@@ -287,15 +300,16 @@ export const SftpPanel: React.FC<{
     return () => {
       gone = true;
     };
-  }, [paneId, connected, load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, connected, load, reloadKey]);
 
   // Follow the terminal's directory (OSC 7).
   useEffect(() => {
-    if (!settings.followCwd || !paneId) return;
+    if (!settings.followCwd || !paneId || !terminal) return;
     return paneCwd.subscribe((id, dir) => {
       if (id === paneId && dir !== cwdRef.current) void load(dir);
     });
-  }, [settings.followCwd, paneId, load]);
+  }, [settings.followCwd, paneId, load, terminal]);
 
   // Transfer queue and local edits (shared by all windows and panes).
   useEffect(() => {
@@ -478,8 +492,16 @@ export const SftpPanel: React.FC<{
     refresh();
   };
 
+  /** S3 moves copy every object: confirm folders first. */
+  const confirmCopyMove = async (paths: string[]) => {
+    if (!caps.renameCopies || !paths.some((p) => entries.some((e) => e.path === p && isDirLike(e)))) return true;
+    const a = await ask({ title: t("sftp.moveTo"), message: t("files.s3MoveNote"), okLabel: t("confirm.ok") });
+    return a.ok;
+  };
+
   const moveInto = async (paths: string[], dir: string) => {
     if (!paneId) return;
+    if (!(await confirmCopyMove(paths))) return;
     for (const p of paths) {
       if (p === dir || dir.startsWith(`${p}/`) || parentOf(p) === dir) continue;
       try {
@@ -505,7 +527,10 @@ export const SftpPanel: React.FC<{
         setSelected(new Set([path]));
       } else if (p.kind === "rename") {
         if (!validName(p.value)) return onToast(t("sftp.badName"));
-        if (p.value.trim() !== p.entry.name) await backend.sftpRename(paneId, p.entry.path, joinRemote(cwd, p.value.trim()));
+        if (p.value.trim() !== p.entry.name) {
+          if (!(await confirmCopyMove([p.entry.path]))) return;
+          await backend.sftpRename(paneId, p.entry.path, joinRemote(cwd, p.value.trim()));
+        }
         setPrompt(null);
         refresh();
       } else if (p.kind === "move") {
@@ -544,7 +569,7 @@ export const SftpPanel: React.FC<{
   const copyText = (text: string) => void backend.writeClipboard(text).then(() => onToast(t("sftp.copied")));
 
   const cdTerminalTo = (dir: string) => {
-    if (paneId) onTerminalInput(paneId, ` cd '${dir.replace(/'/g, "'\\''")}'\r`);
+    if (paneId && terminal) onTerminalInput(paneId, ` cd '${dir.replace(/'/g, "'\\''")}'\r`);
   };
 
   const cdTerminal = () => {
@@ -721,7 +746,7 @@ export const SftpPanel: React.FC<{
     const items: (MenuItem | false | null)[] = one
       ? [
           { label: isDirLike(one) ? t("sftp.open") : t("sftp.preview.open"), icon: isDirLike(one) ? <FolderOpen size={13} /> : <Eye size={13} />, onClick: () => open(one) },
-          !isDirLike(one) && { label: t("sftp.editLocal"), icon: <PencilLine size={13} />, onClick: () => void editLocal(one) },
+          !isDirLike(one) && caps.editLocal && { label: t("sftp.editLocal"), icon: <PencilLine size={13} />, onClick: () => void editLocal(one) },
           isDirLike(one) && bookmarkMenuItem(one.path),
           { type: "separator" },
         ]
@@ -747,7 +772,7 @@ export const SftpPanel: React.FC<{
     items.push(
       { label: t("sftp.newFolder"), icon: <FolderPlus size={13} />, onClick: () => setPrompt({ kind: "mkdir", value: "" }) },
       { label: t("sftp.newFile"), icon: <FilePlus size={13} />, onClick: () => setPrompt({ kind: "touch", value: "" }) },
-      {
+      caps.symlink && {
         label: t("sftp.newSymlink"),
         icon: <Link2 size={13} />,
         onClick: () => setPrompt({ kind: "symlink", value: one ? `${one.name}.link` : "", target: one ? one.path : "" }),
@@ -756,7 +781,7 @@ export const SftpPanel: React.FC<{
       { label: t("sftp.uploadFiles"), icon: <Upload size={13} />, onClick: () => void uploadFiles() },
       { label: t("sftp.uploadFolders"), icon: <FolderUp size={13} />, onClick: () => void uploadFolders() },
       { type: "separator" },
-      { label: t("sftp.cdTerminal"), icon: <SquareTerminal size={13} />, onClick: cdTerminal },
+      terminal && { label: t("sftp.cdTerminal"), icon: <SquareTerminal size={13} />, onClick: cdTerminal },
       !entry && bookmarkMenuItem(cwd),
       { label: t("sftp.refresh"), shortcut: "F5", icon: <RefreshCw size={13} />, onClick: refresh }
     );
@@ -772,21 +797,25 @@ export const SftpPanel: React.FC<{
     });
     openMenu({ clientX: r.left, clientY: r.bottom + 4 }, [
       { label: t("sftp.showHidden"), checked: settings.showHidden, onClick: () => onSettings({ showHidden: !settings.showHidden }) },
-      { label: t("sftp.followCwd"), checked: settings.followCwd, onClick: () => onSettings({ followCwd: !settings.followCwd }) },
+      ...(terminal ? [{ label: t("sftp.followCwd"), checked: settings.followCwd, onClick: () => onSettings({ followCwd: !settings.followCwd }) }] : []),
       { label: t("sftp.preserveTimes"), checked: settings.preserveTimes, onClick: () => onSettings({ preserveTimes: !settings.preserveTimes }) },
       { type: "separator" },
       {
         label: t("sftp.conflictTitle"),
         children: [conflict("ask"), conflict("overwrite"), conflict("newer"), conflict("rename"), conflict("skip")],
       },
-      {
-        label: t("sftp.protocol"),
-        children: (["auto", "sftp", "scp"] as const).map((v) => ({
-          label: t(`sftp.protocolOpt.${v}`),
-          checked: settings.protocol === v,
-          onClick: () => onSettings({ protocol: v }),
-        })),
-      },
+      ...(terminal
+        ? [
+            {
+              label: t("sftp.protocol"),
+              children: (["auto", "sftp", "scp"] as const).map((v) => ({
+                label: t(`sftp.protocolOpt.${v}`),
+                checked: settings.protocol === v,
+                onClick: () => onSettings({ protocol: v }),
+              })),
+            },
+          ]
+        : []),
       {
         label: t("sftp.concurrency"),
         children: [1, 2, 3, 4, 6, 8].map((n) => ({
@@ -841,7 +870,8 @@ export const SftpPanel: React.FC<{
   const totalSpeed = transfers.reduce((n, x) => n + (x.state === "running" ? x.speed : 0), 0);
 
   return (
-    <aside className="side-panel sftp-panel" onKeyDown={onKeyDown} tabIndex={-1}>
+    <aside className={`side-panel sftp-panel ${embedded ? "sftp-embedded" : ""}`} onKeyDown={onKeyDown} tabIndex={-1}>
+      {!embedded && (
       <div className="side-panel-header">
         <HardDrive size={14} /> {t("sftp.title")}
         {targets.length > 1 ? (
@@ -860,6 +890,7 @@ export const SftpPanel: React.FC<{
           <X size={13} />
         </button>
       </div>
+      )}
 
       {!target ? (
         <div className="side-panel-empty">{t("sftp.noSsh")}</div>
@@ -872,7 +903,7 @@ export const SftpPanel: React.FC<{
               const prev = history.current.pop();
               if (prev) void load(prev, { push: false });
             }}>
-              <RotateCcw size={13} />
+              <ArrowLeft size={13} />
             </button>
             <button type="button" className="icon-btn-xs" title={t("sftp.up")} disabled={cwd === "/"} onClick={() => void load(parentOf(cwd))}>
               <ArrowUp size={13} />
@@ -883,21 +914,25 @@ export const SftpPanel: React.FC<{
             <button type="button" className="icon-btn-xs" title={t("sftp.refresh")} onClick={refresh}>
               <RefreshCw size={13} className={loading ? "spin" : ""} />
             </button>
-            <span className="sftp-sep" />
-            <button type="button" className="icon-btn-xs" title={t("sftp.goTerminalCwd")} onClick={goTerminalCwd}>
-              <Locate size={13} />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn-xs ${settings.followCwd ? "active" : ""}`}
-              title={t("sftp.followCwd")}
-              onClick={() => onSettings({ followCwd: !settings.followCwd })}
-            >
-              <Link2 size={13} />
-            </button>
-            <button type="button" className="icon-btn-xs" title={t("sftp.cdTerminal")} onClick={cdTerminal}>
-              <SquareTerminal size={13} />
-            </button>
+            {terminal && (
+              <>
+                <span className="sftp-sep" />
+                <button type="button" className="icon-btn-xs" title={t("sftp.goTerminalCwd")} onClick={goTerminalCwd}>
+                  <Locate size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn-xs ${settings.followCwd ? "active" : ""}`}
+                  title={t("sftp.followCwd")}
+                  onClick={() => onSettings({ followCwd: !settings.followCwd })}
+                >
+                  <Link2 size={13} />
+                </button>
+                <button type="button" className="icon-btn-xs" title={t("sftp.cdTerminal")} onClick={cdTerminal}>
+                  <SquareTerminal size={13} />
+                </button>
+              </>
+            )}
             <span className="sftp-sep" />
             <button type="button" className="icon-btn-xs" title={t("sftp.uploadFiles")} onClick={() => void uploadFiles()}>
               <Upload size={13} />
@@ -1031,7 +1066,7 @@ export const SftpPanel: React.FC<{
               popover={bmPopover}
               onPopover={setBmPopover}
               onOpen={(abs, alt) => void openFolder(abs, alt)}
-              onCdTerminal={cdTerminalTo}
+              onCdTerminal={terminal ? cdTerminalTo : undefined}
               onAdd={addBm}
               onToggleCurrent={() => toggleBookmark()}
               draggedDirs={draggedDirs}
@@ -1105,6 +1140,7 @@ export const SftpPanel: React.FC<{
                 SCP
               </span>
             )}
+            {embedded && mode !== "scp" && <span className="sftp-proto">{mode === "webdav" ? "WebDAV" : mode.toUpperCase()}</span>}
             <span className="sftp-drop-hint">{t("sftp.dropHint")}</span>
           </div>
         </>
@@ -1152,7 +1188,7 @@ export const SftpPanel: React.FC<{
                 onAnswer={(a) => void backend.transferAnswer(x.id, a, applyAll)}
                 onRemove={() => void backend.transferRemove([x.id])}
                 onReveal={() => x.localPath && void backend.revealPath(x.localPath).catch(fail)}
-                onOpen={() => x.localPath && void backend.openLocalPath(x.localPath).catch(fail)}
+                onOpen={() => x.localPath && void backend.openLocalPath(x.localPath).then((shown) => shown && onToast(t("sftp.revealedRunnable"))).catch(fail)}
               />
             ))}
           </div>
@@ -1173,7 +1209,7 @@ export const SftpPanel: React.FC<{
                       <RotateCcw size={11} />
                     </button>
                   )}
-                  <button type="button" className="icon-btn-xs" title={t("sftp.openLocal")} onClick={() => void backend.openLocalPath(x.localPath).catch(fail)}>
+                  <button type="button" className="icon-btn-xs" title={t("sftp.reveal")} onClick={() => void backend.revealPath(x.localPath).catch(fail)}>
                     <FolderOpen size={11} />
                   </button>
                   <button type="button" className="icon-btn-xs" title={t("sftp.stopEdit")} onClick={() => void backend.sftpEditStop(x.id)}>
@@ -1284,15 +1320,17 @@ export const SftpPanel: React.FC<{
               ) : (
                 <p>{t("sftp.selectedCount", { count: props.entries.length })}</p>
               )}
-              <PermissionEditor value={props.mode} onChange={(mode) => setProps({ ...props, mode })} />
+              {caps.chmod && <PermissionEditor value={props.mode} onChange={(mode) => setProps({ ...props, mode })} />}
             </div>
             <div className="modal-footer">
               <button type="button" className="btn-ghost" onClick={() => setProps(null)}>
                 {t("confirm.cancel")}
               </button>
-              <button type="button" className="btn-primary" onClick={() => void saveProps()}>
-                {t("confirm.ok")}
-              </button>
+              {caps.chmod && (
+                <button type="button" className="btn-primary" onClick={() => void saveProps()}>
+                  {t("confirm.ok")}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1302,7 +1340,7 @@ export const SftpPanel: React.FC<{
 };
 
 /** rwx checkboxes bound to an octal text box. */
-const PermissionEditor: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
+export const PermissionEditor: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
   const { t } = useTranslation();
   const mode = parseOctal(value);
   const bit = (b: number) => mode != null && (mode & b) !== 0;
@@ -1337,7 +1375,7 @@ const PermissionEditor: React.FC<{ value: string; onChange: (v: string) => void 
   );
 };
 
-const TransferRow: React.FC<{
+export const TransferRow: React.FC<{
   info: TransferInfo;
   applyAll: boolean;
   onApplyAll: (v: boolean) => void;

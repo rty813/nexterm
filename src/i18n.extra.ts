@@ -110,6 +110,7 @@ const SFTP_ZH = {
   retry: "重试",
   reveal: "在资源管理器中显示",
   openLocal: "打开本地文件",
+  revealedRunnable: "这是可执行的文件（脚本或程序），为安全起见没有直接打开，已在资源管理器中显示",
   removeEntry: "从列表移除",
   stopEdit: "停止编辑（删除本地副本）",
   skippedCount: "跳过 {{count}} 个",
@@ -137,7 +138,7 @@ const SFTP_ZH = {
   concurrency: "同时传输数",
   settingsTitle: "文件浏览器 (SFTP / SCP)",
   editor: "本地编辑使用的程序",
-  editorHint: "留空则使用 Windows 为该文件类型关联的程序，例如 C:\\Program Files\\Notepad++\\notepad++.exe",
+  editorHint: "留空则使用 Windows 为该文件类型登记的编辑程序；脚本和程序（.sh、.bat、.ps1、.exe 等）以及没有编辑程序的类型用记事本打开，不会执行。例如 C:\\Program Files\\Notepad++\\notepad++.exe",
   downloadDir: "默认下载文件夹",
   downloadDirHint: "留空则为系统“下载”文件夹",
   preview: {
@@ -313,6 +314,7 @@ const SFTP_EN: typeof SFTP_ZH = {
   retry: "Retry",
   reveal: "Show in Explorer",
   openLocal: "Open local file",
+  revealedRunnable: "This file can run (a script or program), so it was shown in Explorer instead of opened",
   removeEntry: "Remove from list",
   stopEdit: "Stop editing (deletes the local copy)",
   skippedCount: "{{count}} skipped",
@@ -340,7 +342,7 @@ const SFTP_EN: typeof SFTP_ZH = {
   concurrency: "Parallel transfers",
   settingsTitle: "File browser (SFTP / SCP)",
   editor: "Program for local editing",
-  editorHint: "Empty: the program Windows uses for the file type, e.g. C:\\Program Files\\Notepad++\\notepad++.exe",
+  editorHint: "Empty: the editor Windows has for the file type; scripts and programs (.sh, .bat, .ps1, .exe …) and types without an editor open in Notepad and never run. For example C:\\Program Files\\Notepad++\\notepad++.exe",
   downloadDir: "Default download folder",
   downloadDirHint: "Empty: the Downloads folder",
   preview: {

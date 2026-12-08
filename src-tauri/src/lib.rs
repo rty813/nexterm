@@ -9,6 +9,7 @@ pub mod commands;
 pub mod credentials;
 pub mod db;
 pub mod desktop;
+pub mod files;
 pub mod fonts;
 pub mod git_bash;
 mod plugin_http;
@@ -95,6 +96,8 @@ pub struct AppContext {
     pub desktops: desktop::DesktopManager,
     /// Database panes.
     pub databases: db::DbManager,
+    /// File manager panes (SFTP / SCP / FTP / WebDAV / S3).
+    pub files: files::FileManager,
     /// Remote nodes: saved entries and one live link per node (`node_manager.rs`).
     pub nodes: Arc<node_manager::NodeManager>,
     /// Mirrors AppSettings.askBeforeCloseWindow: confirm quitting while sessions are open.
@@ -110,6 +113,17 @@ impl AppContext {
             .ok()
             .and_then(|s| s.load_settings().ok())
             .unwrap_or_default()
+    }
+
+    /// The SSH connection behind a pane: an SSH terminal, or a file manager pane on SFTP / SCP.
+    pub fn ssh_link(&self, instance_id: &str) -> anyhow::Result<crate::ssh_conn::SshLink> {
+        if let Some((link, _)) = self.files.ssh(instance_id) {
+            return Ok(link);
+        }
+        if self.files.is_pane(instance_id) {
+            anyhow::bail!("文件会话的连接已断开");
+        }
+        self.connections.ssh_link(instance_id)
     }
 
     /// Fill in the saved logins the session refers to, right before connecting, after checking
@@ -1163,10 +1177,19 @@ where
     if let Ok(device) = ctx.connections.adb_device(instance_id) {
         return f(crate::sftp::Fs::Adb(device)).await.map_err(|e| format!("{:#}", e));
     }
+    if let Some(remote) = ctx.files.remote(instance_id) {
+        return f(crate::sftp::Fs::Remote(remote)).await.map_err(|e| format!("{:#}", e));
+    }
     let mut retried = false;
     loop {
-        let link = ctx.connections.ssh_link(instance_id).map_err(|e| format!("{:#}", e))?;
-        let fs = crate::sftp::fs(instance_id, &link).await.map_err(|e| format!("{:#}", e))?;
+        let link = ctx.ssh_link(instance_id).map_err(|e| format!("{:#}", e))?;
+        // SCP file sessions browse with shell commands even when the server has SFTP.
+        let scp_only = ctx.files.ssh(instance_id).is_some_and(|(_, scp)| scp);
+        let fs = if scp_only {
+            crate::sftp::Fs::Shell(link)
+        } else {
+            crate::sftp::fs(instance_id, &link).await.map_err(|e| format!("{:#}", e))?
+        };
         match f(fs).await {
             Ok(v) => return Ok(v),
             Err(e) if !retried && crate::sftp::is_link_error(&e) => {
@@ -1262,15 +1285,18 @@ async fn sftp_symlink(ctx: State<'_, AppContext>, instance_id: String, link: Str
     .await
 }
 
-/// A remote file's bytes for the preview (raw, not JSON). Above `limit`: "TOO_LARGE:<size>".
+/// A remote file's bytes for the preview (raw, not JSON). Above `limit`: "TOO_LARGE:<size>",
+/// or with `head` the first `limit` bytes (the details pane previews the start of big text).
 #[tauri::command]
-async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64) -> Result<tauri::ipc::Response, String> {
+async fn sftp_read(ctx: State<'_, AppContext>, instance_id: String, path: String, limit: u64, head: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    let head = head.unwrap_or(false);
     let bytes = with_sftp(&ctx, &instance_id, |s| {
         let path = path.clone();
         async move {
             match &s {
-                crate::sftp::Fs::Adb(d) => crate::adb::sync::read_limited(d, &path, limit).await,
-                _ => crate::sftp::read_limited(s.sftp()?, &path, limit).await,
+                crate::sftp::Fs::Adb(d) => crate::adb::sync::read_limited(d, &path, limit, head).await,
+                crate::sftp::Fs::Remote(r) => crate::files::xfer::read_limited(r.as_ref(), &path, limit, head).await,
+                _ => crate::sftp::read_limited(s.sftp()?, &path, limit, head).await,
             }
         }
     })
@@ -1332,7 +1358,15 @@ async fn sftp_edit_start(
 ) -> Result<crate::sftp::EditInfo, String> {
     let target = match ctx.connections.adb_device(&instance_id) {
         Ok(d) => crate::sftp::EditTarget::Adb(d),
-        Err(_) => crate::sftp::EditTarget::Ssh(ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?),
+        Err(_) => match ctx.files.remote(&instance_id) {
+            Some(r) => crate::sftp::EditTarget::Remote(r),
+            None => {
+                if ctx.files.ssh(&instance_id).is_some_and(|(_, scp)| scp) {
+                    return Err("SCP 文件会话不支持本地编辑，请下载后修改再上传".into());
+                }
+                crate::sftp::EditTarget::Ssh(ctx.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?)
+            }
+        },
     };
     crate::sftp::edit_start(app, &instance_id, target, &path, program)
         .await
@@ -1348,6 +1382,31 @@ async fn server_stats_sample(ctx: State<'_, AppContext>, instance_id: String) ->
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
     crate::server_stats::sample(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Open a file manager pane (`files/`). Failures also reach the pane as `terminal-state`.
+#[tauri::command]
+async fn files_connect(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    mut session: SessionConfig,
+    attempt: u64,
+) -> Result<crate::files::FilesInfo, String> {
+    if let Some(password) = crate::plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
+        session.password = Some(password);
+        session.credential_id = None;
+    }
+    let sink: Arc<dyn crate::manager::TerminalSink> = Arc::new(TauriSink { app });
+    ctx.apply_credentials(&instance_id, &mut session, sink.as_ref())?;
+    ctx.files.connect_attempt(&instance_id, session, sink, attempt).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn files_disconnect(ctx: State<'_, AppContext>, instance_id: String) {
+    ctx.files.disconnect(&instance_id);
+    crate::sftp::forget(&instance_id);
 }
 
 #[tauri::command]
@@ -1431,13 +1490,18 @@ fn reveal_path(path: String) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// Open a local file with its default program.
+/// Open a local file with its default program. Files that would run when opened (scripts,
+/// programs …, e.g. a downloaded `.sh` or `.bat`) are shown in Explorer instead: the user
+/// starts those themselves. Returns whether it was only shown.
 #[tauri::command]
-fn open_local_path(path: String) -> Result<(), String> {
+fn open_local_path(path: String) -> Result<bool, String> {
     if !std::path::Path::new(&path).exists() {
         return Err(format!("{} 已不存在", path));
     }
-    crate::sftp::open_local(&path, None).map_err(|e| format!("{:#}", e))
+    if crate::sftp::runs_when_opened(&path) {
+        return reveal_path(path).map(|_| true);
+    }
+    crate::sftp::open_local(&path, None).map(|_| false).map_err(|e| format!("{:#}", e))
 }
 
 #[tauri::command]
@@ -1690,6 +1754,7 @@ fn disconnect_terminal(
     // Closing a tab goes through here for every pane kind.
     ctx.desktops.disconnect(&instance_id);
     ctx.databases.disconnect(&instance_id);
+    ctx.files.disconnect(&instance_id);
     crate::adb::logcat::stop(&instance_id);
     mcp::forget(&instance_id);
     crate::sftp::forget_instance(&app, &instance_id);
@@ -2003,6 +2068,7 @@ pub fn run() {
                 close_action: AtomicU8::new(close_action(&settings)),
                 desktops: desktop::DesktopManager::default(),
                 databases: db::DbManager::default(),
+                files: files::FileManager::default(),
                 ask_before_quit: AtomicBool::new(extra_bool(&settings, "askBeforeCloseWindow", true)),
                 quit_confirmed: AtomicBool::new(false),
             });
@@ -2351,6 +2417,8 @@ pub fn run() {
             sftp_edit_stop,
             sftp_edit_retry,
             sftp_edit_list,
+            files_connect,
+            files_disconnect,
             transfer_enqueue,
             transfer_list,
             transfer_pause,

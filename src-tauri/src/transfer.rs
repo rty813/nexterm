@@ -49,7 +49,7 @@ pub struct TransferInfo {
     pub label: String,
     /// "upload" | "download".
     pub direction: String,
-    /// "sftp" | "scp" | "zmodem" | "xmodem" | "ymodem" ("" until the engine is chosen).
+    /// "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "zmodem" | "xmodem" | "ymodem" ("" until the engine is chosen).
     pub protocol: String,
     pub name: String,
     /// Local file or folder: the source of an upload, the target of a download. None for
@@ -623,7 +623,7 @@ impl Hub {
                 let info = TransferInfo {
                     id: self.new_id(),
                     instance_id: req.instance_id.clone(),
-                    label: ctx.connections.pane_label(&req.instance_id).unwrap_or_default(),
+                    label: ctx.connections.pane_label(&req.instance_id).or_else(|| ctx.files.label(&req.instance_id)).unwrap_or_default(),
                     direction: if upload { "upload" } else { "download" }.into(),
                     protocol: String::new(),
                     name,
@@ -727,14 +727,30 @@ impl Hub {
                 crate::adb::sync::download(&device, &req.remote_path, local, m).await
             };
         }
-        let link = self.app.state::<crate::AppContext>().connections.ssh_link(&req.instance_id)?;
-        let sftp = match req.options.protocol.as_str() {
+        let ctx = self.app.state::<crate::AppContext>();
+        if let Some(fs) = ctx.files.remote(&req.instance_id) {
+            self.patch(id, |i| i.protocol = fs.mode().into());
+            let local = Path::new(&req.local_path);
+            return if req.direction == "upload" {
+                crate::files::xfer::upload(fs.as_ref(), local, &req.remote_path, m).await
+            } else {
+                crate::files::xfer::download(fs.as_ref(), &req.remote_path, local, m).await
+            };
+        }
+        // File manager panes on SFTP / SCP, else the SSH terminal pane's connection.
+        let (link, scp_only) = match ctx.files.ssh(&req.instance_id) {
+            Some(x) => x,
+            None if ctx.files.is_pane(&req.instance_id) => anyhow::bail!("连接已断开"),
+            None => (ctx.connections.ssh_link(&req.instance_id)?, false),
+        };
+        let protocol = if scp_only { "scp" } else { req.options.protocol.as_str() };
+        let sftp = match protocol {
             "scp" => None,
             "sftp" => Some(crate::sftp::session(&req.instance_id, &link).await?),
             // SFTP when the server has it, else SCP.
             _ => match crate::sftp::fs(&req.instance_id, &link).await? {
                 crate::sftp::Fs::Sftp(s) => Some(s),
-                crate::sftp::Fs::Shell(_) | crate::sftp::Fs::Adb(_) => None,
+                crate::sftp::Fs::Shell(_) | crate::sftp::Fs::Adb(_) | crate::sftp::Fs::Remote(_) => None,
             },
         };
         self.patch(id, |i| i.protocol = if sftp.is_some() { "sftp" } else { "scp" }.into());
@@ -809,7 +825,7 @@ impl Hub {
             .find(|j| j.info.id == id && matches!(j.info.state.as_str(), "error" | "cancelled"))
         {
             // Recorded ZModem results and cleaned-up drops cannot run again.
-            if !matches!(job.info.protocol.as_str(), "" | "sftp" | "scp") {
+            if !matches!(job.info.protocol.as_str(), "" | "sftp" | "scp" | "ftp" | "webdav" | "s3") {
                 return;
             }
             if job.req.options.cleanup.is_none() && job.info.direction == "upload" && !Path::new(&job.req.local_path).exists() {

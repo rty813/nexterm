@@ -24,6 +24,9 @@ pub enum ProtocolType {
     Adb,
     /// Database client pane (`db/`); the engine is `SessionConfig::db`.
     Database,
+    /// File manager pane (`files/`): SFTP / SCP / FTP / FTPS / WebDAV / S3, the protocol is
+    /// `SessionConfig::files`.
+    Files,
 }
 
 impl ProtocolType {
@@ -34,7 +37,7 @@ impl ProtocolType {
 
     /// Panes that are not terminals and never go through `ConnectionManager`.
     pub fn is_terminal(&self) -> bool {
-        !self.is_desktop() && *self != ProtocolType::Database
+        !self.is_desktop() && !matches!(self, ProtocolType::Database | ProtocolType::Files)
     }
 }
 
@@ -141,6 +144,9 @@ pub struct SessionConfig {
     /// Database engine and options (`db/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub db: Option<DbConfig>,
+    /// File manager protocol and options (`files/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesConfig>,
     /// Remote node (10-digit ID) the first hop goes through (`node_manager.rs`). Synced with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
@@ -175,6 +181,51 @@ pub struct AdbConfig {
 impl AdbConfig {
     pub fn is_wlan(&self) -> bool {
         self.connect == "wlan"
+    }
+}
+
+/// File manager session options (`SessionConfig::files`). The server is `host` / `port`, the
+/// login `username` / `password` (S3: access key ID / secret access key) or `credential_id`;
+/// SFTP / SCP also use `auth_type` and the key. `backend` stays a string like `DbConfig::engine`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesConfig {
+    /// "sftp" | "scp" | "ftp" | "ftps" | "webdav" | "s3".
+    #[serde(default)]
+    pub backend: String,
+    /// Folder opened first. Empty: the login folder (SFTP / SCP / FTP) or the root.
+    #[serde(default)]
+    pub path: String,
+    /// WebDAV / S3: https (else http).
+    #[serde(default)]
+    pub https: bool,
+    /// WebDAV: URL path of the root, e.g. "/dav/".
+    #[serde(default)]
+    pub base_path: String,
+    /// FTP: "active" (PORT / EPRT, direct connections only); anything else is passive.
+    #[serde(default)]
+    pub ftp_mode: String,
+    /// FTPS: "implicit" (TLS from the start, port 990); anything else is explicit (AUTH TLS).
+    #[serde(default)]
+    pub ftps_mode: String,
+    /// S3 region (empty: us-east-1).
+    #[serde(default)]
+    pub region: String,
+    /// S3 bucket. Empty: the root lists the buckets of the key.
+    #[serde(default)]
+    pub bucket: String,
+    /// S3: `endpoint/bucket/key` instead of `bucket.endpoint/key` (MinIO and most self-hosted).
+    #[serde(default)]
+    pub path_style: bool,
+    /// FTPS / WebDAV / S3: accept a certificate that does not verify (self-signed).
+    #[serde(default)]
+    pub insecure: bool,
+}
+
+impl FilesConfig {
+    /// SFTP / SCP: an SSH login (the pane uses `sftp::Fs`).
+    pub fn is_ssh(&self) -> bool {
+        matches!(self.backend.as_str(), "sftp" | "scp" | "")
     }
 }
 

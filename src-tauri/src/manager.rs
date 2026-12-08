@@ -584,8 +584,9 @@ impl ConnectionManager {
             | ProtocolType::Rdp
             | ProtocolType::Vnc
             | ProtocolType::Database
+            | ProtocolType::Files
                 if config.node.as_deref().is_some_and(|n| !n.trim().is_empty())
-                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database) =>
+                    && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files) =>
             {
                 // The serial port / the shell is on the node's machine.
                 crate::node_session::spawn_node_session(instance_id.clone(), config, cols, rows, Arc::clone(&scoped_sink))
@@ -598,7 +599,8 @@ impl ConnectionManager {
             | ProtocolType::Serial
             | ProtocolType::Rdp
             | ProtocolType::Vnc
-            | ProtocolType::Database => {
+            | ProtocolType::Database
+            | ProtocolType::Files => {
                 let is_serial = config.protocol == ProtocolType::Serial;
                 let spawned = if is_serial {
                     spawn_serial_session(instance_id.clone(), config, Arc::clone(&scoped_sink))

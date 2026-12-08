@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { FilesPaneHost } from "./FilesPane";
 import { useTranslation } from "react-i18next";
 import { Terminal, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -217,6 +218,8 @@ export interface PaneExtras {
   quickCommands: QuickCommand[];
   /** Open a session from quick connect input (an ssh:// / telnet:// link a trigger found). */
   onQuickConnect: (target: string) => void;
+  /** File manager panes (protocol "files"): browser settings, dialogs and previews. */
+  filesHost?: FilesPaneHost;
 }
 
 export interface TabMark {
@@ -1946,7 +1949,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       {showSplitChrome && (
         <div className="pane-mini-header">
           <div className="pane-mini-title">
-            <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />
+            <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} files={leaf.session.files} size={12} />
             <span className="pane-mini-label">{leaf.session.label}</span>
             <span className="pane-mini-target">{targetSummary}</span>
           </div>

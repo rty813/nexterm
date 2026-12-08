@@ -4614,6 +4614,17 @@ html.ctxmenu-host #root {
 }
 
 /* ---------- Session form ---------- */
+.proto-categories {
+  margin-bottom: -4px;
+}
+.proto-categories button {
+  padding: 6px 0;
+  font-size: 12.5px;
+}
+.proto-categories button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .proto-picker {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -5964,6 +5975,9 @@ html.ctxmenu-host #root {
 }
 .proto-badge.proto-vnc {
   color: #3ccf91;
+}
+.proto-badge.proto-files {
+  color: #e0a840;
 }
 .proto-badge.proto-adb {
   color: #a4c639;

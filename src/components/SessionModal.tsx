@@ -8,7 +8,12 @@ import { GroupInput } from "./GroupInput";
 import { IconPickerButton } from "./IconPicker";
 import { AdbSessionFields } from "./AdbSessionFields";
 import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
-import { DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
+import { FilesCharsetField, FilesSessionFields } from "./FilesSessionFields";
+import { DEFAULT_FILES, FILES_DEFAULT_PORTS, filesBackendLabel, filesDefaultPort, filesTargetSummary, isSshFiles } from "../utils/filesSession";
+import { SESSION_CATEGORIES, categoryOf, currentKindKey, kindKey, kindsOf, type SessionCategory, type SessionKind } from "../utils/sessionKinds";
+import { DbEngineIcon } from "./DbEngineIcon";
+import { FilesBackendIcon } from "./ProtocolBadge";
+import { DB_ENGINE_LABELS, DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
@@ -26,6 +31,7 @@ import {
   isDesktopProtocol,
   type AuthType,
   type DesktopConfig,
+  type FilesConfig,
   type DataType,
   type JumpHostConfig,
   type ProtocolType,
@@ -38,7 +44,6 @@ const BAUD_RATES = [
   921600, 1000000, 1500000, 2000000, 3000000,
 ];
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "adb", "powershell", "cmd", "wsl", "gitbash", "serial", "telnet", "tcp", "custom"];
 const REMOTE: ProtocolType[] = ["ssh", "tcp", "telnet", "rdp", "vnc"];
 /** Default port per network protocol: switching protocol replaces a port left at another's default. */
 const DEFAULT_PORTS: Partial<Record<ProtocolType, number>> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900, adb: 5555 };
@@ -149,7 +154,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [dbCfg, setDbCfg] = useState<DbConfig>({ ...DEFAULT_DB, ...(initial?.db ?? {}) });
   const setDb = (patch: Partial<DbConfig>) => setDbCfg((c) => ({ ...c, ...patch }));
   const isDb = protocol === "database";
-  const [dbProxy, setDbProxy] = useState<ProxyConfig>(initial?.protocol === "database" && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 });
+  const [filesCfg, setFilesCfg] = useState<FilesConfig>({ ...DEFAULT_FILES, ...(initial?.files ?? {}) });
+  const setFiles = (patch: Partial<FilesConfig>) => setFilesCfg((c) => ({ ...c, ...patch }));
+  const isFiles = protocol === "files";
+  /** SFTP / SCP: an SSH login (private keys, SSH credentials). */
+  const sshLike = protocol === "ssh" || (isFiles && isSshFiles(filesCfg));
+  // Databases and file sessions: SOCKS / HTTP proxy (no ProxyCommand), set in their own fields.
+  const [dbProxy, setDbProxy] = useState<ProxyConfig>(
+    (initial?.protocol === "database" || initial?.protocol === "files") && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 }
+  );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [node, setNode] = useState<string | null>(initial?.node ?? null);
 
@@ -185,17 +198,76 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [credentialId, setCredentialId] = useState(initial?.credentialId ?? "");
   const [jumpCredentialId, setJumpCredentialId] = useState(initial?.jumpHost?.credentialId ?? "");
-  const login = resolveLogin(protocol, credentialId, { username, authType }, credentials);
+  const login = resolveLogin(sshLike ? "ssh" : protocol, credentialId, { username, authType }, credentials);
   const jumpLogin = resolveLogin("ssh", jumpCredentialId, { username: jumpUser, authType: jumpAuth }, credentials);
   const picker = (forJump: boolean) => (
     <CredentialPicker
-      protocol={forJump ? "ssh" : protocol}
+      protocol={forJump || sshLike ? "ssh" : protocol}
       list={credentials}
       loaded={credentialsLoaded}
       value={forJump ? jumpCredentialId : credentialId}
       onChange={forJump ? setJumpCredentialId : setCredentialId}
       onManage={() => setCredentialsOpen(true)}
     />
+  );
+
+  const sshLogin = (
+    <>
+            {picker(false)}
+            <div className="form-grid-2">
+              <label className="field">
+                <span>{t("sessionModal.username")}</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={login.username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  disabled={login.usernameLocked}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>{t("sessionModal.authType")}</span>
+                <select className="text-input" value={login.authType} disabled={Boolean(login.credentialId)} onChange={(e) => setAuthType(e.target.value as AuthType)}>
+                  <option value="password">{t("sessionModal.authPwd")}</option>
+                  <option value="privatekey">{t("sessionModal.authKey")}</option>
+                </select>
+              </label>
+            </div>
+            {login.credentialId ? null : authType === "password" ? (
+              <label className="field">
+                <span>{t("sessionModal.pwdLabel")}</span>
+                <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </label>
+            ) : (
+              <div className="form-grid-2">
+                <label className="field">
+                  <span>{t("sessionModal.keyFile")}</span>
+                  <div className="input-with-btn">
+                    <input
+                      type="text"
+                      className="text-input"
+                      placeholder="~/.ssh/id_ed25519"
+                      value={privateKeyPath}
+                      onChange={(e) => setPrivateKeyPath(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => void pickKeyFile(false)}
+                      title={t("sessionModal.selectKeyTitle")}
+                    >
+                      <FolderOpen size={14} />
+                    </button>
+                  </div>
+                </label>
+                <label className="field">
+                  <span>{t("sessionModal.passphrase")}</span>
+                  <input type="password" className="text-input" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
+                </label>
+              </div>
+            )}
+          </>
   );
 
   const pickKeyFile = async (forJump: boolean) => {
@@ -219,6 +291,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ? adbCfg.connect === "wlan"
         ? `ADB ${host}`
         : `ADB ${adbCfg.serial || "auto"}`
+      : isFiles
+      ? filesTargetSummary({ host, port, username: login.username, files: filesCfg })
       : isDb
       ? dbFallbackLabel({ host, port, username: login.username, db: dbCfg })
       : isDesktop
@@ -227,7 +301,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const buildResult = (): SessionConfig => {
     const jumpCfg: JumpHostConfig | null =
-      (protocol === "ssh" || isDesktop || (isDb && dbCfg.engine !== "sqlite")) && jumpEnabled && jumpHost.trim()
+      (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && jumpEnabled && jumpHost.trim()
         ? {
             enabled: true,
             host: jumpHost.trim(),
@@ -248,9 +322,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       icon,
       protocol,
       host: host.trim(),
-      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : Number(port) || DEFAULT_PORTS[protocol] || 0,
+      port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : isFiles ? Number(port) || filesDefaultPort(filesCfg) : Number(port) || DEFAULT_PORTS[protocol] || 0,
       username: login.username.trim(),
-      authType: protocol === "ssh" ? login.authType : "none",
+      authType: sshLike ? login.authType : isFiles ? "password" : "none",
       // A credential replaces the session's own secrets.
       password: login.credentialId ? undefined : password || (initial?.password === "" ? "" : undefined),
       privateKeyPath: login.credentialId ? undefined : privateKeyPath.trim() || undefined,
@@ -274,6 +348,21 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       // Only SSH / Telnet / TCP go through a node; other sessions keep no `node` field.
       node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node ? node : undefined,
       db: isDb ? dbCfg : null,
+      files: isFiles ? { ...filesCfg, path: filesCfg.path.trim(), basePath: filesCfg.basePath.trim(), region: filesCfg.region.trim(), bucket: filesCfg.bucket.trim() } : null,
+      ...(isFiles
+        ? {
+            privateKeyPath: sshLike && !login.credentialId && login.authType === "privatekey" ? privateKeyPath.trim() || undefined : undefined,
+            passphrase: sshLike && !login.credentialId && login.authType === "privatekey" ? passphrase || undefined : undefined,
+            proxy: dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
+            tunnels: [],
+            x11: null,
+            skipHostKeyCheck: false,
+            onekeys: undefined,
+            env: undefined,
+            startupCommand: undefined,
+            charset: filesCfg.backend === "ftp" || filesCfg.backend === "ftps" ? advanced.charset : "",
+          }
+        : {}),
       ...(isDb
         ? {
             host: dbCfg.engine === "sqlite" ? "" : host.trim(),
@@ -318,15 +407,52 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const isRemote = REMOTE.includes(protocol);
   const isLocal = LOCAL.includes(protocol);
 
-  const pickProtocol = (p: ProtocolType) => {
-    setProtocol(p);
-    if (p === "database") {
-      setPort(dbDefaultPort(dbCfg.engine, dbCfg.variant));
+  /** Ports some kind uses by default: switching kind replaces a port left at one of these. */
+  const portIsDefault = () =>
+    !port ||
+    Object.values(DEFAULT_PORTS).includes(port) ||
+    FILES_DEFAULT_PORTS.includes(port) ||
+    (isDb && port === dbDefaultPort(dbCfg.engine, dbCfg.variant));
+
+  const pickKind = (k: SessionKind) => {
+    const keepPort = !portIsDefault();
+    setProtocol(k.protocol);
+    if (k.protocol === "database") {
+      if (k.engine !== dbCfg.engine || !isDb) {
+        if (k.engine !== dbCfg.engine) setDbCfg((c) => ({ ...c, engine: k.engine, variant: "", options: null }));
+        if (!keepPort || !isDb) setPort(dbDefaultPort(k.engine, k.engine === dbCfg.engine ? dbCfg.variant : ""));
+      }
       return;
     }
-    const fallback = DEFAULT_PORTS[p];
-    if (fallback && (!port || Object.values(DEFAULT_PORTS).includes(port))) setPort(fallback);
+    if (k.protocol === "files") {
+      const next = { ...filesCfg, backend: k.backend };
+      setFilesCfg(next);
+      if (!keepPort || !isFiles) setPort(filesDefaultPort(next));
+      return;
+    }
+    const fallback = DEFAULT_PORTS[k.protocol];
+    if (fallback && !keepPort) setPort(fallback);
   };
+
+  const [category, setCategory] = useState<SessionCategory>(() => categoryOf(initial?.protocol ?? "ssh"));
+  const selectedKey = currentKindKey(protocol, dbCfg.engine, filesCfg.backend);
+  const pickCategory = (c: SessionCategory) => {
+    setCategory(c);
+    // The first kind of the category, unless the session already is one of them.
+    if (categoryOf(protocol) !== c) pickKind(kindsOf(c)[0]);
+  };
+  const kindLabel = (k: SessionKind) =>
+    k.protocol === "database" ? DB_ENGINE_LABELS[k.engine] : k.protocol === "files" ? filesBackendLabel(k.backend) : t(`sessionForm.proto.${k.protocol}`);
+  const kindIcon = (k: SessionKind) =>
+    k.protocol === "database" ? (
+      <span className="proto-badge proto-database">
+        <DbEngineIcon db={{ engine: k.engine, variant: "" }} size={16} />
+      </span>
+    ) : k.protocol === "files" ? (
+      <FilesBackendIcon backend={k.backend} size={16} />
+    ) : (
+      <ProtocolBadge protocol={k.protocol} size={16} />
+    );
 
   return (
     <>
@@ -357,28 +483,85 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             else onSave(buildResult(), mode === "1");
           }}
         >
-          <div className="proto-picker" role="radiogroup" aria-label={t("sessionModal.protocol")}>
-            {PROTOCOLS.map((p) => (
+          <div className="proto-categories seg-tabs" role="tablist" aria-label={t("sessionModal.protocol")}>
+            {SESSION_CATEGORIES.map((c) => (
               <button
-                key={p}
+                key={c}
                 type="button"
-                role="radio"
-                aria-checked={protocol === p}
+                role="tab"
+                aria-selected={category === c}
                 // An open tab keeps its protocol: a terminal can't turn into a desktop pane.
-                disabled={Boolean(pane) && protocol !== p}
-                title={pane && protocol !== p ? t("sessionForm.protocolFixed") : undefined}
-                className={`proto-tile ${protocol === p ? "active" : ""}`}
-                onClick={() => pickProtocol(p)}
+                disabled={Boolean(pane) && categoryOf(protocol) !== c}
+                title={pane && categoryOf(protocol) !== c ? t("sessionForm.protocolFixed") : undefined}
+                className={category === c ? "active" : ""}
+                onClick={() => pickCategory(c)}
               >
-                <ProtocolBadge protocol={p} size={16} />
-                <span>{t(`sessionForm.proto.${p}`)}</span>
+                {t(`sessionForm.category.${c}`)}
               </button>
             ))}
+          </div>
+          <div className="proto-picker" role="radiogroup" aria-label={t(`sessionForm.category.${category}`)}>
+            {kindsOf(category).map((k) => {
+              const key = kindKey(k);
+              // An open tab keeps its protocol; a database or file tab may still switch engine / protocol.
+              const fixed = Boolean(pane) && k.protocol !== protocol;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedKey === key}
+                  disabled={fixed}
+                  title={fixed ? t("sessionForm.protocolFixed") : undefined}
+                  className={`proto-tile ${selectedKey === key ? "active" : ""}`}
+                  onClick={() => pickKind(k)}
+                >
+                  {kindIcon(k)}
+                  <span>{kindLabel(k)}</span>
+                </button>
+              );
+            })}
           </div>
 
           <section className="form-section">
             <h4>{t("sessionForm.connection")}</h4>
             <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} />
+            {isFiles && (
+              <FilesSessionFields
+                cfg={filesCfg}
+                onCfg={setFiles}
+                host={host}
+                port={port}
+                onHost={setHost}
+                onPort={setPort}
+                onUsername={setUsername}
+                login={sshLike ? sshLogin : (
+                  <>
+                    {picker(false)}
+                    <div className="form-grid-2">
+                      <label className="field">
+                        <span>{filesCfg.backend === "s3" ? t("files.form.accessKey") : t("sessionModal.username")}</span>
+                        <input
+                          type="text"
+                          className="text-input"
+                          value={login.username}
+                          disabled={login.usernameLocked}
+                          placeholder={filesCfg.backend === "ftp" || filesCfg.backend === "ftps" ? "anonymous" : ""}
+                          onChange={(e) => setUsername(e.target.value)}
+                          required={filesCfg.backend === "s3"}
+                        />
+                      </label>
+                      {!login.credentialId && (
+                        <label className="field">
+                          <span>{filesCfg.backend === "s3" ? t("files.form.secretKey") : t("sessionModal.pwdLabel")}</span>
+                          <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        </label>
+                      )}
+                    </div>
+                  </>
+                )}
+              />
+            )}
             {isRemote && (
               <div className="form-grid-3">
                 <label className="field col-span-2">
@@ -508,64 +691,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </div>
             )}
 
-            {protocol === "ssh" && (
-              <>
-                {picker(false)}
-                <div className="form-grid-2">
-                  <label className="field">
-                    <span>{t("sessionModal.username")}</span>
-                    <input
-                      type="text"
-                      className="text-input"
-                      value={login.username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      disabled={login.usernameLocked}
-                      required
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t("sessionModal.authType")}</span>
-                    <select className="text-input" value={login.authType} disabled={Boolean(login.credentialId)} onChange={(e) => setAuthType(e.target.value as AuthType)}>
-                      <option value="password">{t("sessionModal.authPwd")}</option>
-                      <option value="privatekey">{t("sessionModal.authKey")}</option>
-                    </select>
-                  </label>
-                </div>
-                {login.credentialId ? null : authType === "password" ? (
-                  <label className="field">
-                    <span>{t("sessionModal.pwdLabel")}</span>
-                    <input type="password" className="text-input" value={password} onChange={(e) => setPassword(e.target.value)} />
-                  </label>
-                ) : (
-                  <div className="form-grid-2">
-                    <label className="field">
-                      <span>{t("sessionModal.keyFile")}</span>
-                      <div className="input-with-btn">
-                        <input
-                          type="text"
-                          className="text-input"
-                          placeholder="~/.ssh/id_ed25519"
-                          value={privateKeyPath}
-                          onChange={(e) => setPrivateKeyPath(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => void pickKeyFile(false)}
-                          title={t("sessionModal.selectKeyTitle")}
-                        >
-                          <FolderOpen size={14} />
-                        </button>
-                      </div>
-                    </label>
-                    <label className="field">
-                      <span>{t("sessionModal.passphrase")}</span>
-                      <input type="password" className="text-input" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
-                    </label>
-                  </div>
-                )}
-              </>
-            )}
+            {protocol === "ssh" && sshLogin}
 
             {protocol === "telnet" && (
               <>
@@ -791,7 +917,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   <IconPickerButton
                     value={icon}
                     onChange={setIcon}
-                    fallback={<ProtocolBadge protocol={protocol} db={isDb ? dbCfg : undefined} size={15} />}
+                    fallback={<ProtocolBadge protocol={protocol} db={isDb ? dbCfg : undefined} files={isFiles ? filesCfg : undefined} size={15} />}
                   />
                   <input
                     id={labelInputId}
@@ -820,7 +946,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               <ChevronRight size={14} />
               <span>{t("sessionForm.more")}</span>
               {!moreOpen && (
-                <em>{t(protocol === "ssh" ? "sessionForm.moreHintSsh" : isDesktop ? "desktop.moreHint" : isDb ? "db.form.moreHint" : "sessionForm.moreHint")}</em>
+                <em>{t(protocol === "ssh" ? "sessionForm.moreHintSsh" : isDesktop ? "desktop.moreHint" : isDb ? "db.form.moreHint" : isFiles ? "files.form.moreHint" : "sessionForm.moreHint")}</em>
               )}
             </button>
 
@@ -890,9 +1016,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {isDb && dbCfg.engine !== "sqlite" && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {isFiles && (filesCfg.backend === "ftp" || filesCfg.backend === "ftps") && (
+                  <div className="form-grid-2">
+                    <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
+                  </div>
+                )}
 
-                {(protocol === "ssh" || isDesktop || (isDb && dbCfg.engine !== "sqlite")) && (
+                {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && (
                   <div className="JumpBox">
                     <label className="checkbox-row">
                       <input type="checkbox" checked={jumpEnabled} onChange={(e) => setJumpEnabled(e.target.checked)} />
@@ -956,7 +1087,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </div>
                 )}
 
-                {!isDesktop && !isDb && (
+                {!isDesktop && !isDb && !isFiles && (
                 <>
                 <div className={protocol === "ssh" ? "form-grid-3" : "form-grid-2"}>
                   <label className="field">
@@ -1046,7 +1177,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
           {pane ? (
             <>
               <p className="adv-hint">{t("sessionForm.reconnectHint")}</p>
-              {pane.canRememberPassword && protocol === "ssh" && !login.credentialId && authType === "password" && !password && (
+              {pane.canRememberPassword && sshLike && !login.credentialId && authType === "password" && !password && (
                 <label className="checkbox-row">
                   <input type="checkbox" checked={rememberPassword} onChange={(e) => setRememberPassword(e.target.checked)} />
                   {t("pane.rememberPwd")}

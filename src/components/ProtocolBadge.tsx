@@ -1,7 +1,12 @@
 import React from "react";
 import {
+  Cloud,
   Cpu,
+  FolderLock,
+  FolderSync,
+  Globe,
   Database,
+  FolderTree,
   GitBranch,
   Monitor,
   MonitorPlay,
@@ -13,21 +18,35 @@ import {
   TerminalSquare,
   Usb,
 } from "lucide-react";
-import type { DbConfig, ProtocolType } from "../types/domain";
+import type { DbConfig, FilesBackend, FilesConfig, ProtocolType } from "../types/domain";
 import { DbEngineIcon } from "./DbEngineIcon";
 import { dbEngineLabel } from "../utils/dbSession";
+import { filesBackendLabel } from "../utils/filesSession";
 
 interface ProtocolBadgeProps {
   protocol: ProtocolType;
   size?: number;
   /** A database session's engine: its logo instead of the generic one. */
   db?: Pick<DbConfig, "engine" | "variant"> | null;
+  /** A file session's protocol: its icon instead of the generic one. */
+  files?: Pick<FilesConfig, "backend"> | null;
 }
+
+/** The icon of a file session's protocol. */
+export const FilesBackendIcon: React.FC<{ backend: FilesBackend; size?: number }> = ({ backend, size = 14 }) => {
+  const Icon = backend === "sftp" || backend === "scp" ? FolderLock : backend === "ftp" || backend === "ftps" ? FolderSync : backend === "webdav" ? Globe : backend === "s3" ? Cloud : FolderTree;
+  return (
+    <span className={`proto-badge proto-files proto-files-${backend}`} title={filesBackendLabel(backend)}>
+      <Icon size={size} />
+    </span>
+  );
+};
 
 export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
   protocol,
   size = 14,
   db,
+  files,
 }) => {
   switch (protocol) {
     case "rdp":
@@ -94,6 +113,13 @@ export const ProtocolBadge: React.FC<ProtocolBadgeProps> = ({
       return (
         <span className="proto-badge proto-database" title={db ? dbEngineLabel(db) : "Database"}>
           {db ? <DbEngineIcon db={db} size={size} /> : <Database size={size} />}
+        </span>
+      );
+    case "files":
+      if (files?.backend) return <FilesBackendIcon backend={files.backend} size={size} />;
+      return (
+        <span className="proto-badge proto-files" title="Files">
+          <FolderTree size={size} />
         </span>
       );
     case "adb":

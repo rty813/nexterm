@@ -15,7 +15,7 @@ export function tidyConnError(text: string): string {
 /** The likely reason of a failed connection, from the error text. */
 export function connReason(text: string): ConnReason {
   const t = text.toLowerCase();
-  if (/authentication failed|auth(entication)? error|access denied|password authentication|login failed|wrong password|invalid password|noauth|wrongpass|scram|unauthorized/.test(t)) return "auth";
+  if (/authentication failed|auth(entication)? error|access denied|password authentication|login failed|wrong password|invalid password|noauth|wrongpass|scram|unauthorized|invalidaccesskeyid|signaturedoesnotmatch|用户名或密码错误|身份验证失败|认证失败|登录失败/.test(t)) return "auth";
   if (/unknown database|database .* does not exist|cannot open database|no such database/.test(t)) return "database";
   if (/certificate|tls|ssl|handshake/.test(t)) return "tls";
   if (/no such host|failed to lookup|name or service not known|nodename nor servname|dns|getaddrinfo|could not resolve/.test(t)) return "dns";

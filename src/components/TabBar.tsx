@@ -403,13 +403,13 @@ export const GroupTabBar: React.FC<GroupTabBarProps> = ({
             >
               {leaf.session.node ? (
                 <span className="node-icon-wrap">
-                  {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />}
+                  {agent ? <AgentIcon status={agent} /> : <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} files={leaf.session.files} size={12} />}
                   <NodeMark node={leaf.session.node} />
                 </span>
               ) : agent ? (
                 <AgentIcon status={agent} />
               ) : (
-                <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} size={12} />
+                <ProtocolBadge protocol={leaf.session.protocol} db={leaf.session.db} files={leaf.session.files} size={12} />
               )}
               {commandWatches[leaf.paneId] && (
                 <button

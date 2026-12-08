@@ -667,6 +667,7 @@ export const App: React.FC = () => {
         vnc: "VNC",
         adb: "ADB",
         database: "Database",
+        files: "Files",
       };
       openSessionInNewTab(
         {
@@ -2262,8 +2263,8 @@ export const App: React.FC = () => {
   // Remote access lists every window's tabs; each window reports its own.
   const remoteTabsJson = JSON.stringify(
     allGroups(ws.root).flatMap((g) =>
-      // Database panes have no screen to mirror on the phone.
-      g.tabs.filter((l) => l.session.protocol !== "database").map((l) => ({
+      // Database and file panes have no screen to mirror on the phone.
+      g.tabs.filter((l) => l.session.protocol !== "database" && l.session.protocol !== "files").map((l) => ({
         id: l.paneId,
         title: tabTitle(l),
         status: l.status,
@@ -2507,6 +2508,21 @@ export const App: React.FC = () => {
     },
     onModemTransfer: (leaf, protocol, send) => void modemTransfer(leaf, protocol, send),
     onOpenFileBrowser: (paneId) => openFileBrowser(paneId),
+    filesHost: {
+      settings: sftpOf(settings),
+      onSettings: (patch) => saveSettings({ ...settingsRef.current, sftp: { ...sftpOf(settingsRef.current), ...patch } }),
+      ask,
+      onPreview: (req) => setPreviews((list) => [...list.filter((x) => !(x.instanceId === req.instanceId && x.path === req.path)), req]),
+      onOpenTerminal: (leaf) =>
+        openSessionInNewTab({
+          ...leaf.session,
+          id: uid("quick"),
+          protocol: "ssh",
+          files: null,
+          port: leaf.session.port || 22,
+          label: leaf.session.label || leaf.session.host,
+        }),
+    },
     commandWatches,
     onToggleCommandWatch: toggleCommandWatch,
     onCommandDone,
@@ -2702,7 +2718,7 @@ export const App: React.FC = () => {
         ...recent.map(
           (s): MenuItem => ({
             label: s.label,
-            icon: <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />,
+            icon: <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />,
             onClick: () => openSessionInNewTab(s, groupId),
           })
         ),
@@ -2725,7 +2741,7 @@ export const App: React.FC = () => {
           const s = n.session;
           return [{
             label: s.label,
-            icon: s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />,
+            icon: s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />,
             onClick: () => openSessionInNewTab(s, groupId),
           }];
         });

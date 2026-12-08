@@ -131,7 +131,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       for (const s of ordered) {
         const detail = [s.group, sessionTargetSummary(s)].filter(Boolean).join("  ");
         const boost = recentRank.has(s.id) ? 1 - recentRank.get(s.id)! / 100 : 0;
-        push("sessions", { key: `s-${s.id}`, label: s.label, detail, icon: <ProtocolBadge protocol={s.protocol} db={s.db} size={14} />, run: done(() => onOpenSession(s)) }, [s.label, s.host, s.group, s.username], boost);
+        push("sessions", { key: `s-${s.id}`, label: s.label, detail, icon: <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={14} />, run: done(() => onOpenSession(s)) }, [s.label, s.host, s.group, s.username], boost);
       }
       if (q) {
         for (const p of pluginSessions) {

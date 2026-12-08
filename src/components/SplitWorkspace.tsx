@@ -16,6 +16,7 @@ import { LogcatPane } from "./LogcatPane";
 // The SQL editor (CodeMirror) loads with the first database tab.
 const DbPane = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPane })));
 const DbPaneBoundary = lazy(() => import("./DbPane").then((m) => ({ default: m.DbPaneBoundary })));
+const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 import { useGitBashFound } from "../hooks/useGitBash";
 import { isDesktopProtocol, isLogcatSession } from "../types/domain";
 import type { PaneExtras, ReconnectCredentials } from "./TerminalPane";
@@ -418,6 +419,20 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
                   onActivate={onActivatePane}
                   onReconnectPane={onReconnectPane}
                 />
+                </DbPaneBoundary>
+              </Suspense>
+            ) : leaf.session.protocol === "files" && extras.filesHost ? (
+              <Suspense fallback={null}>
+                <DbPaneBoundary title={t("files.crashed")} retryLabel={t("pane.reconnect")} onRetry={() => onReconnectPane(leaf.paneId)}>
+                  <FilesPane
+                    leaf={leaf}
+                    visible={visible}
+                    isActive={visible && slot.group.id === activeGroupId}
+                    extras={extras}
+                    host={extras.filesHost}
+                    onActivate={onActivatePane}
+                    onReconnectPane={onReconnectPane}
+                  />
                 </DbPaneBoundary>
               </Suspense>
             ) : isDesktopProtocol(leaf.session.protocol) ? (

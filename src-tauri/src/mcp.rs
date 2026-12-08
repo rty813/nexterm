@@ -865,6 +865,28 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             }
             panes.push(v);
         }
+        for (id, s) in ctx.files.statuses() {
+            if Some(id.as_str()) == own {
+                continue;
+            }
+            let control = controls.get(&id);
+            let title = control.map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| s.label.clone());
+            let mode = control.map(|c| serde_json::to_value(c.mode).unwrap_or_default()).unwrap_or_else(|| json!("none"));
+            let mut v = json!({
+                "pane": id,
+                "title": title,
+                "control": mode,
+                "requestPending": pending.contains(&id),
+                "protocol": "files",
+                "fileProtocol": s.backend,
+                "target": s.target,
+                "status": s.status,
+            });
+            if let Some(e) = s.error {
+                v["error"] = json!(e);
+            }
+            panes.push(v);
+        }
         for (id, s) in ctx.desktops.statuses() {
             if Some(id.as_str()) == own {
                 continue;
@@ -891,7 +913,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
         }
         panes.sort_by_key(|p| p["title"].as_str().unwrap_or("").to_string());
         if panes.is_empty() {
-            return Ok("Nexterm 里没有打开的终端、数据库或远程桌面窗格。".into());
+            return Ok("Nexterm 里没有打开的终端、数据库、文件会话或远程桌面窗格。".into());
         }
         return Ok(serde_json::to_string_pretty(&panes).unwrap_or_default());
     }
@@ -955,6 +977,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
             if ctx.desktops.status(&pane).is_some() {
                 return Ok("已把远程桌面还给用户，本地键盘鼠标已恢复。".into());
             }
+            if ctx.files.is_pane(&pane) {
+                return Ok("已把文件会话还给用户。".into());
+            }
             return Ok("已把窗格还给用户，键盘已解锁。".into());
         }
         "close_pane" => return close_pane(app, &ctx, &pane),
@@ -976,6 +1001,9 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
     }
     if ctx.desktops.status(&pane).is_some() {
         return Err("这是远程桌面窗格（RDP / VNC），不能用终端工具。用 desktop_screenshot 查看画面。".into());
+    }
+    if ctx.files.is_pane(&pane) && !crate::mcp_files::TOOL_NAMES.contains(&name) {
+        return Err("这是文件会话（SFTP / SCP / FTP / WebDAV / S3），没有终端。用 list_files 浏览、upload_file / download_file 传文件。".into());
     }
     match name {
         "read_history" => return read_history(&pane, args),
@@ -1184,6 +1212,7 @@ fn pane_label(ctx: &crate::AppContext, pane: &str) -> Option<String> {
         .map(|rt| rt.label)
         .or_else(|| ctx.databases.status(pane).map(|s| s.label))
         .or_else(|| ctx.desktops.status(pane).map(|s| s.label))
+        .or_else(|| ctx.files.statuses().into_iter().find(|(id, _)| id == pane).map(|(_, s)| s.label))
 }
 
 fn saved_sessions(ctx: &crate::AppContext) -> Result<Vec<crate::models::SessionConfig>, String> {
@@ -1354,6 +1383,28 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
                         request.label,
                         s.error.unwrap_or_else(|| s.status.clone())
                     ));
+                }
+                _ => {}
+            }
+        } else if let Some((_, s)) = ctx.files.statuses().into_iter().find(|(id, _)| *id == pane) {
+            match s.status {
+                "connected" => {
+                    return Ok(format!(
+                        "已打开文件会话「{}」，你已控制它。用 list_files 浏览、upload_file / download_file 传文件。
+{}",
+                        request.label,
+                        serde_json::to_string_pretty(&json!({
+                            "pane": pane,
+                            "protocol": "files",
+                            "fileProtocol": s.backend,
+                            "target": s.target,
+                            "status": s.status,
+                        }))
+                        .unwrap_or_default()
+                    ));
+                }
+                "error" | "disconnected" => {
+                    return Err(format!("新标签页「{}」连接文件会话失败，窗格 id: {pane}：{}", request.label, s.error.unwrap_or_default()));
                 }
                 _ => {}
             }

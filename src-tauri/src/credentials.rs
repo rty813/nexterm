@@ -259,7 +259,7 @@ fn upsert(list: &mut Vec<Credential>, input: CredentialInput) -> Result<String, 
 fn takes_login(session: &SessionConfig) -> bool {
     matches!(
         session.protocol,
-        ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database
+        ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files
     )
 }
 
@@ -286,9 +286,11 @@ pub fn apply(session: &mut SessionConfig, list: &[Credential]) -> Result<(), Str
         return Ok(());
     }
     if let Some(c) = find(list, &session.credential_id)? {
-        let ssh = session.protocol == ProtocolType::Ssh;
+        // SFTP / SCP file sessions log in like SSH.
+        let ssh = session.protocol == ProtocolType::Ssh
+            || (session.protocol == ProtocolType::Files && session.files.as_ref().is_none_or(|f| f.is_ssh()));
         if !ssh && c.auth_type == AuthType::PrivateKey {
-            return Err(format!("凭据「{}」是私钥，只有 SSH 能使用私钥凭据", c.name));
+            return Err(format!("凭据「{}」是私钥，只有 SSH / SFTP / SCP 能使用私钥凭据", c.name));
         }
         // A VNC user name selects macOS ARD authentication: that stays the session's choice.
         if !c.username.is_empty() && session.protocol != ProtocolType::Vnc {

@@ -26,7 +26,7 @@ export interface PreviewRequest {
   size: number;
 }
 
-type Content =
+export type Content =
   | { state: "loading" }
   | { state: "tooLarge"; size: number; limit: number }
   | { state: "unsupported" }
@@ -73,13 +73,29 @@ const MIME: Record<string, string> = {
 };
 
 async function load(tab: Tab): Promise<Content> {
-  const kind = tab.kind;
+  return loadPreview(tab, tab.kind);
+}
+
+/**
+ * Reads and decodes a remote file for a preview (within `PREVIEW_LIMIT`, or `maxBytes` when
+ * smaller). With `head`, a bigger text file shows its first `maxBytes` (the details pane).
+ * An image / PDF comes back as an object URL the caller revokes.
+ */
+export async function loadPreview(
+  file: Pick<PreviewRequest, "instanceId" | "path" | "name" | "size">,
+  kind: PreviewKind | null,
+  maxBytes?: number,
+  head = false
+): Promise<Content> {
+  const tab = file;
   if (!kind) return { state: "unsupported" };
-  const limit = PREVIEW_LIMIT[kind];
-  if (tab.size > limit) return { state: "tooLarge", size: tab.size, limit };
+  const limit = Math.min(PREVIEW_LIMIT[kind], maxBytes ?? Infinity);
+  // Only plain text can be cut: a partial image, PDF, JSON or table would not parse.
+  const partial = head && kind === "text";
+  if (tab.size > limit && !partial) return { state: "tooLarge", size: tab.size, limit };
   let bytes: ArrayBuffer;
   try {
-    bytes = await backend.sftpRead(tab.instanceId, tab.path, limit);
+    bytes = await backend.sftpRead(tab.instanceId, tab.path, limit, partial);
   } catch (e) {
     const msg = String(e);
     const big = /TOO_LARGE:(\d+)/.exec(msg);

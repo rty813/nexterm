@@ -30,7 +30,7 @@ import { BatchLoginDialog } from "./BatchLoginDialog";
 
 type SortKey = "label" | "group" | "protocol" | "target";
 
-const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
+const PROTOCOLS: ProtocolType[] = ["ssh", "rdp", "vnc", "database", "files", "adb", "telnet", "serial", "powershell", "cmd", "wsl", "gitbash", "custom", "tcp"];
 
 function uid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -426,7 +426,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
                 <td>
                   <span className="manager-name">
                     <span className="node-icon-wrap">
-                      <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
+                      <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={13} />
                       {s.node && <NodeMark node={s.node} />}
                     </span>
                     {s.label}

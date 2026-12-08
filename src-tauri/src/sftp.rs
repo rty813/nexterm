@@ -81,6 +81,8 @@ pub enum Fs {
     Shell(SshLink),
     /// An Android device: shell commands for browsing, the adb sync protocol for files.
     Adb(crate::adb::AdbDevice),
+    /// A file manager pane on FTP / WebDAV / S3 (`files/`).
+    Remote(Arc<dyn crate::files::RemoteFs>),
 }
 
 /// SFTP when the server has it, else shell commands. The answer is kept per connection.
@@ -112,6 +114,7 @@ impl Fs {
             Fs::Sftp(s) => home(s).await,
             Fs::Shell(l) => crate::scp::shell_home(l).await,
             Fs::Adb(_) => Ok("/sdcard".into()),
+            Fs::Remote(r) => r.home().await,
         }
     }
     pub async fn list(&self, path: &str) -> Result<Listing> {
@@ -122,6 +125,10 @@ impl Fs {
                 l.mode = "adb".into();
                 l
             }),
+            Fs::Remote(r) => {
+                let (path, entries) = r.list(path).await?;
+                Ok(Listing { path, entries, mode: r.mode().into() })
+            }
         }
     }
     pub async fn stat(&self, path: &str) -> Result<RemoteEntry> {
@@ -129,6 +136,7 @@ impl Fs {
             Fs::Sftp(s) => stat(s, path).await,
             Fs::Shell(l) => crate::scp::shell_stat(l, path).await,
             Fs::Adb(d) => crate::scp::shell_stat(d, path).await,
+            Fs::Remote(r) => r.stat(path).await?.ok_or_else(|| anyhow::anyhow!("{} 不存在", path)),
         }
     }
     pub async fn mkdir(&self, path: &str) -> Result<()> {
@@ -136,6 +144,7 @@ impl Fs {
             Fs::Sftp(s) => mkdir(s, path).await,
             Fs::Shell(l) => crate::scp::shell_mkdir(l, path).await,
             Fs::Adb(d) => crate::scp::shell_mkdir(d, path).await,
+            Fs::Remote(r) => r.mkdir(path).await,
         }
     }
     pub async fn touch(&self, path: &str) -> Result<()> {
@@ -143,6 +152,7 @@ impl Fs {
             Fs::Sftp(s) => touch(s, path).await,
             Fs::Shell(l) => crate::scp::shell_touch(l, path).await,
             Fs::Adb(d) => crate::scp::shell_touch(d, path).await,
+            Fs::Remote(r) => crate::files::xfer::touch(r.as_ref(), path).await,
         }
     }
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -150,6 +160,7 @@ impl Fs {
             Fs::Sftp(s) => rename(s, from, to).await,
             Fs::Shell(l) => crate::scp::shell_rename(l, from, to).await,
             Fs::Adb(d) => crate::scp::shell_rename(d, from, to).await,
+            Fs::Remote(r) => crate::files::xfer::rename(r.as_ref(), from, to).await,
         }
     }
     pub async fn remove(&self, path: &str) -> Result<()> {
@@ -157,6 +168,7 @@ impl Fs {
             Fs::Sftp(s) => remove(s, path).await,
             Fs::Shell(l) => crate::scp::shell_remove(l, path).await,
             Fs::Adb(d) => crate::scp::shell_remove(d, path).await,
+            Fs::Remote(r) => r.remove_tree(path).await,
         }
     }
     pub async fn chmod(&self, path: &str, mode: u32) -> Result<()> {
@@ -164,6 +176,7 @@ impl Fs {
             Fs::Sftp(s) => chmod(s, path, mode).await,
             Fs::Shell(l) => crate::scp::shell_chmod(l, path, mode).await,
             Fs::Adb(d) => crate::scp::shell_chmod(d, path, mode).await,
+            Fs::Remote(r) => r.chmod(path, mode).await,
         }
     }
     pub async fn symlink(&self, path: &str, target: &str) -> Result<()> {
@@ -171,13 +184,15 @@ impl Fs {
             Fs::Sftp(s) => symlink(s, path, target).await,
             Fs::Shell(l) => crate::scp::shell_symlink(l, path, target).await,
             Fs::Adb(d) => crate::scp::shell_symlink(d, path, target).await,
+            Fs::Remote(r) => bail!("{} 不支持符号链接", r.mode().to_uppercase()),
         }
     }
     pub fn sftp(&self) -> Result<&Arc<SftpSession>> {
         match self {
             Fs::Sftp(s) => Ok(s),
-            Fs::Shell(_) => bail!("服务器不支持 SFTP，预览和本地编辑不可用（上传 / 下载会使用 SCP）"),
+            Fs::Shell(_) => bail!("没有 SFTP（服务器不支持或会话设为 SCP），预览和本地编辑不可用（上传 / 下载会使用 SCP）"),
             Fs::Adb(_) => bail!("ADB 设备不支持该操作"),
+            Fs::Remote(r) => bail!("{} 不支持该操作", r.mode().to_uppercase()),
         }
     }
 }
@@ -677,14 +692,14 @@ fn set_local_dir_times(path: &Path, meta: &Metadata) {
 // Preview
 
 /// At most `limit` bytes of a remote file; fails above it (the frontend sets the limit per
-/// format and says so).
-pub async fn read_limited(sftp: &SftpSession, path: &str, limit: u64) -> Result<Vec<u8>> {
+/// format and says so). With `head`, a bigger file gives its first `limit` bytes instead.
+pub async fn read_limited(sftp: &SftpSession, path: &str, limit: u64, head: bool) -> Result<Vec<u8>> {
     let meta = sftp.metadata(path).await.ctx(|| format!("无法读取 {}", path))?;
     if meta.file_type().is_dir() {
         bail!("{} 是文件夹", path);
     }
     let size = meta.size.unwrap_or(0);
-    if size > limit {
+    if size > limit && !head {
         bail!("TOO_LARGE:{}", size);
     }
     let file = sftp.open(path).await.ctx(|| format!("无法读取 {}", path))?;
@@ -692,7 +707,10 @@ pub async fn read_limited(sftp: &SftpSession, path: &str, limit: u64) -> Result<
     // A file that grew since stat still stops at the limit.
     file.take(limit + 1).read_to_end(&mut out).await.with_context(|| format!("读取 {} 失败", path))?;
     if out.len() as u64 > limit {
-        bail!("TOO_LARGE:{}", out.len());
+        if !head {
+            bail!("TOO_LARGE:{}", out.len());
+        }
+        out.truncate(limit as usize);
     }
     Ok(out)
 }
@@ -750,10 +768,11 @@ fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// Where an edited file lives: an SSH pane (SFTP) or an ADB device.
+/// Where an edited file lives: an SSH pane (SFTP), an ADB device or a file manager pane.
 pub enum EditTarget {
     Ssh(SshLink),
     Adb(crate::adb::AdbDevice),
+    Remote(Arc<dyn crate::files::RemoteFs>),
 }
 
 /// Download a remote file to a private folder, open it with the program Windows uses for
@@ -764,10 +783,11 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
         .find(|e| e.info.instance_id == instance_id && e.info.remote_path == remote && e.info.state != "stopped")
         .map(|e| e.info.clone());
     if let Some(info) = existing {
-        open_local(&info.local_path, open_with.as_deref())?;
+        open_for_edit(&info.local_path, open_with.as_deref())?;
         return Ok(info);
     }
     let is_adb = matches!(target, EditTarget::Adb(_));
+    let is_remote = matches!(target, EditTarget::Remote(_));
     let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
     let name = local_component(&split_remote(remote).1).unwrap_or_else(|| "file".into());
     let dir = edit_root().join(&id);
@@ -784,8 +804,16 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
             get_file(&sftp, remote, &local, &meta, &mut m).await?;
         }
         EditTarget::Adb(device) => {
-            let data = crate::adb::sync::read_limited(device, remote, 64 << 20).await?;
+            let data = crate::adb::sync::read_limited(device, remote, 64 << 20, false).await?;
             std::fs::write(&local, data)?;
+        }
+        EditTarget::Remote(fs) => {
+            let Some(e) = fs.stat(remote).await? else { bail!("{} 不存在", remote) };
+            if e.kind == "dir" {
+                bail!("{} 是文件夹", remote);
+            }
+            let mut m = Meter::detached(crate::transfer::Policy::Overwrite, true);
+            crate::files::xfer::get_file(fs.as_ref(), remote, &local, e.mtime, &mut m).await?;
         }
     }
 
@@ -802,7 +830,10 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
     let stop = Arc::new(tokio::sync::Notify::new());
     lock(edits()).push(Edit { info: info.clone(), stop: Arc::clone(&stop) });
     emit_edit(&app, &info);
-    open_local(&info.local_path, open_with.as_deref())?;
+    if let Err(e) = open_for_edit(&info.local_path, open_with.as_deref()) {
+        edit_stop(&app, &id);
+        return Err(e);
+    }
 
     let instance = instance_id.to_string();
     let remote = remote.to_string();
@@ -843,7 +874,21 @@ pub async fn edit_start(app: AppHandle, instance_id: &str, target: EditTarget, r
                 patch_edit(&app, &id, |i| finish_upload(i, result));
                 continue;
             }
-            let Ok(link) = app.state::<crate::AppContext>().connections.ssh_link(&instance) else {
+            if is_remote {
+                let Some(fs) = app.state::<crate::AppContext>().files.remote(&instance) else {
+                    patch_edit(&app, &id, |i| {
+                        i.state = "error".into();
+                        i.error = Some("连接已断开，修改未上传（重新连接后点重试）".into());
+                    });
+                    continue;
+                };
+                patch_edit(&app, &id, |i| i.state = "uploading".into());
+                let mut m = Meter::detached(crate::transfer::Policy::Overwrite, false);
+                let result = crate::files::xfer::put_file(fs.as_ref(), &local, &remote, &mut m).await;
+                patch_edit(&app, &id, |i| finish_upload(i, result));
+                continue;
+            }
+            let Ok(link) = app.state::<crate::AppContext>().ssh_link(&instance) else {
                 patch_edit(&app, &id, |i| {
                     i.state = "error".into();
                     i.error = Some("SSH 连接已断开，修改未上传（重新连接后点重试）".into());
@@ -925,6 +970,95 @@ pub fn forget_instance(app: &AppHandle, instance_id: &str) {
     forget(instance_id);
 }
 
+/// Open a downloaded copy in an editor, never by running it: a script (`.sh`, `.bat`, `.ps1`,
+/// `.exe` …) opened with its "open" action would execute. Uses the configured `program`, else
+/// the program registered for the type's "edit" verb when the type is not executable, else
+/// Notepad. The path is passed as one argument, not through the shell.
+pub fn open_for_edit(path: &str, program: Option<&str>) -> Result<()> {
+    let editor = match program.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => p.to_string(),
+        None => default_editor(path),
+    };
+    std::process::Command::new(&editor)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .with_context(|| format!("无法用 {editor} 打开 {path}"))
+}
+
+/// Extensions that run code when opened, in addition to what Windows itself calls dangerous
+/// (`AssocIsDangerous`): those never get their registered program, only a text editor.
+const RUNS_WHEN_OPENED: &[&str] = &[
+    "sh", "bash", "zsh", "ksh", "csh", "fish", "command", "bat", "cmd", "com", "exe", "scr", "pif", "msi", "msp", "msc", "ps1", "psm1",
+    "psd1", "ps1xml", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "cpl", "lnk", "url", "reg", "inf", "jar", "py", "pyw", "rb",
+    "pl", "php", "appref-ms", "application", "gadget", "scf", "settingcontent-ms", "library-ms", "desktop", "run", "bin", "appimage",
+];
+
+fn extension(path: &str) -> String {
+    std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Opening `path` with its default program may run it (scripts, programs, shortcuts …).
+pub fn runs_when_opened(path: &str) -> bool {
+    let ext = extension(path);
+    if RUNS_WHEN_OPENED.contains(&ext.as_str()) {
+        return true;
+    }
+    #[cfg(windows)]
+    if !ext.is_empty() {
+        use windows_sys::Win32::UI::Shell::AssocIsDangerous;
+        let assoc: Vec<u16> = format!(".{ext}").encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: a NUL-terminated buffer that outlives the call.
+        return unsafe { AssocIsDangerous(assoc.as_ptr()) } != 0;
+    }
+    false
+}
+
+/// The editor for a file: the "edit" verb's program of a harmless type, else Notepad.
+fn default_editor(path: &str) -> String {
+    let ext = extension(path);
+    #[cfg(windows)]
+    if !ext.is_empty() && !runs_when_opened(path) {
+        if let Some(exe) = windows_edit_program(&ext) {
+            return exe;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = &ext;
+    if cfg!(windows) {
+        "notepad.exe".into()
+    } else {
+        std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "xdg-open".into())
+    }
+}
+
+/// The program of the "edit" verb Windows has for `.ext` (not "open"), unless Windows calls
+/// the type dangerous. None when the type has no edit verb.
+#[cfg(windows)]
+fn windows_edit_program(ext: &str) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_NOTRUNCATE, ASSOCSTR_EXECUTABLE};
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let assoc = wide(&format!(".{ext}"));
+    let verb = wide("edit");
+    // SAFETY: NUL-terminated buffers that outlive the calls; `len` is the buffer's size in u16s.
+    unsafe {
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let hr = AssocQueryStringW(ASSOCF_NOTRUNCATE | ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, assoc.as_ptr(), verb.as_ptr(), buf.as_mut_ptr(), &mut len);
+        if hr != 0 {
+            return None;
+        }
+        let exe = String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]);
+        let exe = exe.trim_matches(char::from(0)).trim().to_string();
+        // Some types route "edit" through a script host or the shell itself: not an editor.
+        let name = std::path::Path::new(&exe).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if exe.is_empty() || ["cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "explorer.exe"].contains(&name.as_str()) {
+            return None;
+        }
+        Some(exe)
+    }
+}
+
 /// Open a local file with its default program, or with `program`.
 pub fn open_local(path: &str, program: Option<&str>) -> Result<()> {
     let program = program.map(str::trim).filter(|p| !p.is_empty());
@@ -954,6 +1088,28 @@ pub fn open_local(path: &str, program: Option<&str>) -> Result<()> {
 
 /// Against real servers: `NX_SFTP_KEY=path NX_SFTP_USER=me cargo test --lib sftp_e2e -- --ignored --nocapture`.
 /// Port 2222: sshd with the SFTP subsystem; port 2223: sshd without it (SCP fallback).
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    #[test]
+    fn runnable_types() {
+        for name in ["deploy.sh", "a.BAT", "x.cmd", "run.ps1", "setup.exe", "s.vbs", "app.js", "t.reg", "p.py"] {
+            assert!(runs_when_opened(&format!("C:/tmp/{name}")), "{name}");
+        }
+        assert!(!runs_when_opened("C:/tmp/notes.txt"));
+        assert!(!runs_when_opened("C:/tmp/photo.png"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scripts_open_in_notepad() {
+        for name in ["deploy.sh", "a.BAT", "run.ps1", "setup.exe", "Makefile"] {
+            assert_eq!(default_editor(&format!("C:/tmp/{name}")), "notepad.exe", "{name}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod sftp_e2e {
     use super::*;
@@ -1064,8 +1220,8 @@ mod sftp_e2e {
             assert!(root.join("down/sub/empty").is_dir());
 
             // Preview reads stop at the limit.
-            assert_eq!(read_limited(&s, &join_remote(&base, "up/a.txt"), 100).await.unwrap(), b"alpha");
-            let big = read_limited(&s, &join_remote(&base, "up/sub/big.bin"), 1000).await.unwrap_err();
+            assert_eq!(read_limited(&s, &join_remote(&base, "up/a.txt"), 100, false).await.unwrap(), b"alpha");
+            let big = read_limited(&s, &join_remote(&base, "up/sub/big.bin"), 1000, false).await.unwrap_err();
             assert!(big.to_string().starts_with("TOO_LARGE:3000000"), "{big}");
 
             // Pause, then cancel a transfer in flight.

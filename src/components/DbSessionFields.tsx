@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, Link } from "lucide-react";
 import { backend } from "../services/backend";
-import type { DbConfig, DbEngine, DbTlsMode, ProxyConfig } from "../types/domain";
-import { DB_ENGINES, DB_ENGINE_LABELS, DB_VARIANTS, dbDefaultPort, parseDbUrl, type ParsedDbUrl } from "../utils/dbSession";
+import type { DbConfig, DbTlsMode, ProxyConfig } from "../types/domain";
+import { DB_ENGINE_LABELS, DB_VARIANTS, dbDefaultPort, parseDbUrl, type ParsedDbUrl } from "../utils/dbSession";
 
 interface Props {
   cfg: DbConfig;
@@ -79,12 +79,6 @@ export const DbSessionFields: React.FC<Props> = ({ cfg, onCfg, host, port, onHos
     onCfg({ tls: next.mode || next.caFile || next.clientCert || next.clientKey ? next : null });
   };
 
-  const pickEngine = (engine: DbEngine) => {
-    const oldDefault = dbDefaultPort(cfg.engine, cfg.variant);
-    onCfg({ engine, variant: "", options: null });
-    if (!port || port === oldDefault || port === 22) onPort(dbDefaultPort(engine));
-  };
-
   const pickVariant = (variant: string) => {
     const oldDefault = dbDefaultPort(cfg.engine, cfg.variant);
     onCfg({ variant });
@@ -113,16 +107,6 @@ export const DbSessionFields: React.FC<Props> = ({ cfg, onCfg, host, port, onHos
   return (
     <>
       <div className="form-grid-2">
-        <label className="field">
-          <span>{t("db.form.engine")}</span>
-          <select className="text-input" value={cfg.engine} onChange={(e) => pickEngine(e.target.value as DbEngine)}>
-            {DB_ENGINES.map((e) => (
-              <option key={e} value={e}>
-                {DB_ENGINE_LABELS[e]}
-              </option>
-            ))}
-          </select>
-        </label>
         {variants.length > 0 ? (
           <label className="field" title={t("db.form.variantTip")}>
             <span>{t("db.form.variant")}</span>

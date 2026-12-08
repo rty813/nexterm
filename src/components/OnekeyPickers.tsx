@@ -172,7 +172,7 @@ export const SessionTargetPicker: React.FC<{
         rows.push(
           <label key={`s:${s.id}`} className="pick-row pick-tree-row" style={{ paddingLeft: 4 + depth * 16 + 18 }}>
             <input type="checkbox" checked={covered || value.sessions.includes(s.id)} disabled={covered} onChange={(e) => toggleSession(s.id, e.target.checked)} />
-            <ProtocolBadge protocol={s.protocol} db={s.db} size={12} />
+            <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={12} />
             <span className="pick-label">{s.label}</span>
             <span className="pick-detail mono">{sessionTargetSummary(s)}</span>
           </label>

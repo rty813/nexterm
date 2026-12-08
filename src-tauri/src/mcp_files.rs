@@ -37,7 +37,7 @@ pub fn tool_defs(pane: &Value) -> Vec<Value> {
     vec![
         json!({
             "name": "list_files",
-            "description": "列出 SSH 窗格所连服务器上的目录（服务器支持 SFTP 时用 SFTP，否则用 shell 命令）。path 省略时为登录用户的主目录；相对路径和 ~/ 都相对主目录。",
+            "description": "列出 SSH 窗格所连服务器上的目录（服务器支持 SFTP 时用 SFTP，否则用 shell 命令），文件会话（protocol 为 files：SFTP / SCP / FTP / WebDAV / S3）同样可用。path 省略时为登录用户的主目录；相对路径和 ~/ 都相对主目录。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -114,13 +114,16 @@ fn wait_arg(args: &Value, key: &str, default: u64) -> Duration {
     Duration::from_secs(args.get(key).and_then(Value::as_u64).unwrap_or(default).min(600))
 }
 
-/// The pane's files, SFTP or shell. The pane must be a connected SSH session.
+/// The pane's files: SFTP or shell on an SSH pane, or a file manager pane's protocol.
 fn fs_of(app: &AppHandle, pane: &str) -> Result<Fs, String> {
-    let link = app
-        .state::<crate::AppContext>()
-        .connections
-        .ssh_link(pane)
-        .map_err(|e| format!("{e:#}（文件工具只支持 SSH 窗格）"))?;
+    let ctx = app.state::<crate::AppContext>();
+    if let Some(remote) = ctx.files.remote(pane) {
+        return Ok(Fs::Remote(remote));
+    }
+    let link = ctx.ssh_link(pane).map_err(|e| format!("{e:#}（文件工具只支持 SSH 窗格和文件会话）"))?;
+    if ctx.files.ssh(pane).is_some_and(|(_, scp)| scp) {
+        return Ok(Fs::Shell(link));
+    }
     tauri::async_runtime::block_on(crate::sftp::fs(pane, &link)).map_err(|e| format!("无法打开文件通道：{e:#}"))
 }
 

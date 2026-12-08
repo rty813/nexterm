@@ -19,6 +19,8 @@ export function historyKeyOf(s: SessionConfig): string {
       return `${s.protocol}://${(s.username || "").trim()}@${s.host.trim().toLowerCase()}:${s.port}`;
     case "serial":
       return `serial://${s.host.trim()}`;
+    case "files":
+      return `files://${s.files?.backend ?? ""}/${(s.username || "").trim()}@${s.host.trim().toLowerCase()}:${s.port}`;
     case "database":
       return `database://${s.db?.engine ?? ""}/${(s.username || "").trim()}@${s.host.trim().toLowerCase()}:${s.port}/${s.db?.file ?? ""}`;
     default:

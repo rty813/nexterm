@@ -313,6 +313,11 @@ impl SshShared {
         Ok(sftp)
     }
 
+    /// The server closed the connection (or it broke).
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
     /// Run `command` as is (not through `posix_wrap`: scp needs the channel's stdin).
     pub async fn open_exec(&self, command: &str) -> Result<russh::Channel<client::Msg>> {
         let ch = self.handle.channel_open_session().await.context("无法打开 SSH 执行通道")?;
@@ -874,6 +879,28 @@ async fn establish_ssh_session(
     sink: &Arc<dyn TerminalSink>,
     x11: Option<Arc<X11Target>>,
 ) -> Result<Established> {
+    let (target_handle, forwards, jump_guard) = establish_handle(instance_id, session, sink, x11).await?;
+    let channel = target_handle
+        .channel_open_session()
+        .await
+        .context("无法打开 SSH 会话通道")?;
+
+    Ok((target_handle, forwards, channel, jump_guard))
+}
+
+/// Log in to the session's server without a shell (file manager panes, `files/`): the
+/// connection for SFTP / SCP channels only.
+pub async fn connect_link(instance_id: &str, session: &SessionConfig, sink: &Arc<dyn TerminalSink>) -> Result<SshLink> {
+    let (handle, forwards, jump) = establish_handle(instance_id, session, sink, None).await?;
+    Ok(Arc::new(SshShared { handle: Arc::new(handle), forwards, x11: None, _jump: jump }))
+}
+
+async fn establish_handle(
+    instance_id: &str,
+    session: &SessionConfig,
+    sink: &Arc<dyn TerminalSink>,
+    x11: Option<Arc<X11Target>>,
+) -> Result<(client::Handle<SshHandler>, RemoteForwards, Option<client::Handle<SshHandler>>)> {
     // The receive window bounds downloads (SFTP, SCP) to about half of it per round trip:
     // 2 MiB (the default) is ~4.5 MB/s at 200 ms.
     let mut cfg = client::Config { preferred: compat_preferred(), window_size: 8 * 1024 * 1024, ..Default::default() };
@@ -936,12 +963,7 @@ async fn establish_ssh_session(
     )
     .await?;
 
-    let channel = target_handle
-        .channel_open_session()
-        .await
-        .context("无法打开 SSH 会话通道")?;
-
-    Ok((target_handle, forwards, channel, jump_guard))
+    Ok((target_handle, forwards, jump_guard))
 }
 
 /// Keeps the jump host's SSH connection alive for a tunnel opened by [`jump_tunnel`].
