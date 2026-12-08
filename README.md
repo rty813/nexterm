@@ -49,6 +49,8 @@ It keeps WindTerm's productive workflow (session tree, nested splits, quick comm
 - **Instant Previews & Live Local Edit**: Preview code, JSON, Markdown, CSV/TSV, images, and PDFs without downloading (large text files load only the head); edit remote files in your local editor with auto-upload on every save, avoiding accidental execution of scripts/executables (`.sh`, `.bat`, `.exe`).
 - **High-Throughput Transfer Queue**: Drag-and-drop folders/files, permission editing, pause / resume / retry, conflict rules, and unified ZMODEM progress. Larger in-flight pipeline gives ~4× faster uploads and ~3.5× faster downloads over 200 ms links.
 
+![File manager session: browsing an S3 bucket in icon view, with the folder tree on the left and the selected file's preview and details on the right](docs/media/file-manager.jpg)
+
 ### Android Devices (ADB)
 
 - **Direct `adb` Server Protocol**: USB, Wi-Fi debugging, and Android 11+ wireless pairing; auto-locates `adb.exe` or downloads Google's official `platform-tools` in one click. Quick-connect supports `adb` and `adb <serial|ip>`.
