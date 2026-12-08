@@ -229,6 +229,8 @@ export interface SessionConfig {
   id: string;
   label: string;
   group: string;
+  /** Icon in the session sidebar instead of the protocol mark, "<shape>-<color>" as quick commands. */
+  icon?: string;
   protocol: ProtocolType;
   host: string;
   port: number;
@@ -660,6 +662,17 @@ export interface AppSettings {
 
   /** Session sidebar order: saved order, name, most recently used, most used. */
   sessionSort?: "default" | "name" | "recent" | "frequent";
+  /** Session sidebar folders by group path ("A>B"): created empty, dragged order, icon. */
+  sessionFolders?: Record<string, SessionFolderMeta>;
+}
+
+export interface SessionFolderMeta {
+  /** "<shape>-<color>", as quick command icons. */
+  icon?: string;
+  /** Position among its sibling folders in the saved order (set by dragging). */
+  order?: number;
+  /** Created by the user: shown even with no session in it. */
+  keep?: boolean;
 }
 
 /** What export / import / sync carry. Mirrors Rust `sync::CATEGORIES`. */

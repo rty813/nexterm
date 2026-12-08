@@ -542,6 +542,31 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Dragging sessions and folders in the sidebar. */
+.tree-folder-row.drop-into,
+.tree-session-row.drop-into {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.tree-folder-row.drop-before,
+.tree-session-row.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.tree-folder-row.drop-after,
+.tree-session-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.sidebar-tree.drop-root {
+  outline: 1px dashed var(--accent-line);
+  outline-offset: -3px;
+}
+.sidebar-tree-end {
+  height: 32px;
+}
+.tree-folder-creating {
+  cursor: default;
+}
+
 .tree-session-row {
   height: 38px;
   display: flex;
@@ -6029,6 +6054,42 @@ html.ctxmenu-host #root {
 /* ---------- Move to group (session manager) ---------- */
 .group-pick-panel {
   width: 400px;
+}
+
+/* Icon picker: sidebar dialog and the session form's button. */
+.icon-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.icon-picker-panel {
+  width: 300px;
+}
+.icon-picker-panel .icon-picker {
+  padding: 4px 16px 16px;
+}
+.icon-picker-reset {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.field-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.field-with-icon > .text-input {
+  flex: 1;
+  min-width: 0;
+}
+.icon-picker-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.icon-picker-pop {
+  left: 0;
+  right: auto;
 }
 .group-pick-search {
   position: relative;

@@ -47,10 +47,12 @@ interface SessionManagerProps {
   /** Open the import dialog (other programs' sessions) over the manager. */
   onImport: () => void;
   onClose: () => void;
+  /** Folders created in the sidebar that may have no session yet (offered as groups). */
+  extraGroups?: string[];
 }
 
 /** Bulk session management, as a dialog over the workspace (like Settings). */
-export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChange, onConnect, onImport, onClose }) => {
+export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChange, onConnect, onImport, onClose, extraGroups }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -81,6 +83,11 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
   const groups = useMemo(
     () => Array.from(new Set(sessions.map((s) => s.group || ""))).sort((a, b) => a.localeCompare(b, "zh")),
     [sessions]
+  );
+  /** Groups to move sessions into or pick in the form: also the empty created folders. */
+  const groupChoices = useMemo(
+    () => Array.from(new Set([...groups, ...(extraGroups ?? [])])).sort((a, b) => a.localeCompare(b, "zh")),
+    [groups, extraGroups]
   );
 
   const visible = useMemo(() => {
@@ -505,7 +512,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
     {moveOpen && (
       <MoveGroupDialog
         count={selected.size}
-        groups={groups}
+        groups={groupChoices}
         current={new Set(selectedSessions.map((s) => s.group || "")).size === 1 ? selectedSessions[0]?.group || "" : null}
         onPick={moveSelected}
         onClose={() => setMoveOpen(false)}
@@ -514,7 +521,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
     {editing.open && (
       <SessionModal
         initial={editing.session}
-        groups={groups.filter(Boolean)}
+        groups={groupChoices.filter(Boolean)}
         sessions={sessions}
         onClose={() => setEditing({ open: false, session: null })}
         onSave={saveEdited}

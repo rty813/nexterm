@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDownUp,
@@ -8,6 +8,7 @@ import {
   Copy,
   Edit2,
   Folder,
+  FolderPlus,
   History,
   KeyRound,
   LayoutList,
@@ -21,13 +22,20 @@ import {
 import {
   buildSessionTree,
   groupNameError,
+  isInGroupPath,
+  movedGroupPath,
+  normalizeGroupPath,
+  parentGroup,
   remapGroupPath,
   renamedGroupPath,
   type SessionSortMode,
   type SessionTreeNode,
   type SessionUsage,
 } from "../utils/sessionTree";
+import { allGroupPaths, siblingsAfterDrop, type SessionFolders } from "../utils/sessionFolders";
 import type { SessionConfig } from "../types/domain";
+import { QuickIcon } from "./QuickIcon";
+import { IconPickerDialog } from "./IconPicker";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { NodeMark } from "./NodeMark";
 import { sessionTargetSummary } from "../utils/sessionSummary";
@@ -36,6 +44,12 @@ import { SESSION_MIME } from "./TabBar";
 import { PluginSessionSources } from "./PluginSessions";
 import { AdbDeviceSource } from "./AdbDevices";
 import { plugins } from "../plugins/platform";
+
+/** Drag data of a sidebar folder (only the sidebar takes it). */
+const GROUP_MIME = "application/x-nexterm-group";
+
+type DragSource = { kind: "session"; id: string } | { kind: "folder"; path: string };
+type DropPos = "before" | "after" | "into";
 
 /** Tabs of a saved session open in this window: how many, and the best status among them. */
 export interface SessionOpenState {
@@ -89,7 +103,24 @@ interface SessionSidebarProps {
   onDissolveGroup?: (group: string) => void;
   /** Group menu: delete the group with its sessions. */
   onDeleteGroup?: (group: string) => void;
+  /** Created folders, folder order and icons (`settings.sessionFolders`). */
+  folders?: SessionFolders;
+  /** New (empty) folder at `path`. */
+  onCreateGroup?: (path: string) => void;
+  /** Folder icon; undefined: the default folder icon. */
+  onSetGroupIcon?: (path: string, icon: string | undefined) => void;
+  /** Session icon; undefined: the protocol mark. */
+  onSetSessionIcon?: (session: SessionConfig, icon: string | undefined) => void;
+  /** Dragged session: into `group`, before / after `anchor` or at the end of the group. */
+  onMoveSession?: (id: string, group: string, anchor?: { id: string; after: boolean }) => void;
+  /**
+   * Dragged folder: under `parent` ("" = top level); `order` is its new level (folder paths
+   * after the move) when dropped before / after another folder. false when it did not happen.
+   */
+  onPlaceGroup?: (path: string, parent: string, order?: string[]) => Promise<boolean>;
 }
+
+const EMPTY_FOLDERS: SessionFolders = {};
 
 const SORT_MODES: SessionSortMode[] = ["default", "name", "recent", "frequent"];
 
@@ -126,6 +157,12 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onMoveGroup,
   onDissolveGroup,
   onDeleteGroup,
+  folders = EMPTY_FOLDERS,
+  onCreateGroup,
+  onSetGroupIcon,
+  onSetSessionIcon,
+  onMoveSession,
+  onPlaceGroup,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -161,9 +198,203 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   };
 
   const tree = useMemo(
-    () => buildSessionTree(sessions, filter, sortMode, usage),
-    [sessions, filter, sortMode, usage]
+    () => buildSessionTree(sessions, filter, sortMode, usage, folders),
+    [sessions, filter, sortMode, usage, folders]
   );
+
+  // ------------------------------------------------------------ new folder
+  /** The folder being created in place: under `parent`, with the typed name. */
+  const [creating, setCreating] = useState<{ parent: string; name: string } | null>(null);
+  const creatingPath = creating ? [creating.parent, creating.name.trim()].filter(Boolean).join(">") : "";
+  const createError: "empty" | "separator" | "exists" | null = creating
+    ? groupNameError(creating.name) ??
+      (allGroupPaths(sessions, folders).some((g) => isInGroupPath(g, creatingPath)) ? "exists" : null)
+    : null;
+  const startCreate = (parent: string) => {
+    if (!onCreateGroup) return;
+    // Empty folders are hidden while filtering.
+    setFilter("");
+    if (parent) setCollapsedPaths((prev) => ({ ...prev, [parent]: false }));
+    setCreating({ parent, name: "" });
+  };
+  const commitCreate = () => {
+    if (!creating || createError || !onCreateGroup) return;
+    onCreateGroup(creatingPath);
+    setCreating(null);
+  };
+  const renderCreating = (parent: string, depth: number) =>
+    creating && creating.parent === parent ? (
+      <div className="tree-folder-row tree-folder-creating" style={{ paddingLeft: `${8 + depth * 14}px` }}>
+        <ChevronRight size={13} />
+        <Folder size={13} className="folder-icon" />
+        <input
+          autoFocus
+          className={`folder-rename-input ${createError && creating.name ? "invalid" : ""}`}
+          value={creating.name}
+          placeholder={t("sidebar.group.newGroupPlaceholder")}
+          title={createError && creating.name ? t(`sidebar.group.error.${createError}`) : t("sidebar.group.renameHint")}
+          onChange={(e) => setCreating({ parent, name: e.target.value })}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitCreate();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setCreating(null);
+            }
+          }}
+          onBlur={() => {
+            // Like renaming: a valid name is kept, anything else is dropped.
+            if (createError) setCreating(null);
+            else commitCreate();
+          }}
+        />
+      </div>
+    ) : null;
+
+  // ------------------------------------------------------------ icons
+  const [iconTarget, setIconTarget] = useState<{ kind: "session"; session: SessionConfig } | { kind: "folder"; path: string } | null>(null);
+
+  // ------------------------------------------------------------ drag and drop
+  /** What is being dragged from this sidebar (dragover can't read the drag data). */
+  const dragRef = useRef<DragSource | null>(null);
+  const [dropHint, setDropHint] = useState<{ key: string; pos: DropPos } | null>(null);
+  const showHint = (key: string, pos: DropPos) =>
+    setDropHint((prev) => (prev && prev.key === key && prev.pos === pos ? prev : { key, pos }));
+  /** Hovering a folded folder opens it after a moment. */
+  const expandTimer = useRef<{ path: string; timer: number } | null>(null);
+  const clearExpandTimer = () => {
+    if (expandTimer.current) window.clearTimeout(expandTimer.current.timer);
+    expandTimer.current = null;
+  };
+  useEffect(() => clearExpandTimer, []);
+  const endDrag = () => {
+    dragRef.current = null;
+    setDropHint(null);
+    clearExpandTimer();
+  };
+  /**
+   * Dragging puts things in order only in the saved order and with the whole list shown (a
+   * filtered level misses folders); otherwise it only moves them into folders.
+   */
+  const reorderable = sortMode === "default" && !filter.trim();
+  const groupOfSession = (id: string) => normalizeGroupPath(sessions.find((x) => x.id === id)?.group);
+  const rowY = (e: React.DragEvent) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return rect.height ? (e.clientY - rect.top) / rect.height : 0.5;
+  };
+
+  const folderDropPos = (e: React.DragEvent, path: string): DropPos | null => {
+    const src = dragRef.current;
+    if (!src) return null;
+    if (src.kind === "folder") {
+      if (!onPlaceGroup || isInGroupPath(path, src.path)) return null;
+      if (reorderable) {
+        const y = rowY(e);
+        if (y < 0.3) return "before";
+        if (y > 0.7) return "after";
+      }
+      return parentGroup(src.path) === path ? null : "into";
+    }
+    return onMoveSession && groupOfSession(src.id) !== path ? "into" : null;
+  };
+
+  const sessionDropPos = (e: React.DragEvent, s: SessionConfig): DropPos | null => {
+    const src = dragRef.current;
+    if (!src) return null;
+    const group = normalizeGroupPath(s.group);
+    if (src.kind === "session") {
+      if (!onMoveSession || src.id === s.id) return null;
+      if (reorderable) return rowY(e) < 0.5 ? "before" : "after";
+      return groupOfSession(src.id) === group ? null : "into";
+    }
+    // A folder dropped on a session goes to that session's level.
+    if (!onPlaceGroup || isInGroupPath(group, src.path) || parentGroup(src.path) === group) return null;
+    return "into";
+  };
+
+  const rootDropOk = () => {
+    const src = dragRef.current;
+    if (!src) return false;
+    if (src.kind === "folder") return Boolean(onPlaceGroup) && parentGroup(src.path) !== "";
+    return Boolean(onMoveSession) && groupOfSession(src.id) !== "";
+  };
+
+  const placeGroup = (path: string, parent: string, order?: string[]) => {
+    const to = movedGroupPath(path, parent);
+    if (!onPlaceGroup || to === null) return;
+    void onPlaceGroup(path, parent, order).then((done) => {
+      // Keep the folders folded as they were.
+      if (done && to !== path) {
+        setCollapsedPaths((prev) =>
+          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
+        );
+      }
+    });
+  };
+
+  const dropOnFolder = (path: string, siblings: string[], pos: DropPos) => {
+    const src = dragRef.current;
+    if (!src) return;
+    if (src.kind === "session") onMoveSession?.(src.id, path);
+    else if (pos === "into") placeGroup(src.path, path);
+    else placeGroup(src.path, parentGroup(path), siblingsAfterDrop(siblings, src.path, path, pos === "after"));
+  };
+
+  const dropOnSession = (s: SessionConfig, pos: DropPos) => {
+    const src = dragRef.current;
+    if (!src) return;
+    if (src.kind === "folder") placeGroup(src.path, normalizeGroupPath(s.group));
+    else if (pos === "into") onMoveSession?.(src.id, s.group);
+    else onMoveSession?.(src.id, s.group, { id: s.id, after: pos === "after" });
+  };
+
+  const dropOnRoot = () => {
+    const src = dragRef.current;
+    if (!src) return;
+    if (src.kind === "folder") placeGroup(src.path, "");
+    else onMoveSession?.(src.id, "");
+  };
+
+  /** Drag handlers of a drop target row; `pos` works out where a drop would go (null: not here). */
+  const dropProps = (
+    key: string,
+    pos: (e: React.DragEvent) => DropPos | null,
+    drop: (pos: DropPos) => void,
+    onHover?: (pos: DropPos) => void
+  ) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!dragRef.current) return;
+      // Rows never pass the drag on to the list behind them (the top level).
+      e.stopPropagation();
+      const p = pos(e);
+      if (!p) {
+        e.dataTransfer.dropEffect = "none";
+        setDropHint((prev) => (prev?.key === key ? null : prev));
+        clearExpandTimer();
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      showHint(key, p);
+      if (expandTimer.current && `folder:${expandTimer.current.path}` !== key) clearExpandTimer();
+      onHover?.(p);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!dragRef.current) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const p = pos(e);
+      if (p) drop(p);
+      endDrag();
+    },
+  });
+  const hintClass = (key: string) => (dropHint?.key === key ? ` drop-${dropHint.pos}` : "");
+  /** The empty part of the list (top level), not a row. */
+  const isTreeBlank = (e: React.SyntheticEvent) =>
+    e.target === e.currentTarget || (e.target instanceof HTMLElement && e.target.hasAttribute("data-tree-blank"));
+  const rootFolders = tree.flatMap((n) => (n.kind === "folder" ? [n.fullPath] : []));
 
   const recent = useMemo(
     () =>
@@ -181,18 +412,44 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     }));
   };
 
-  const renderNode = (node: SessionTreeNode, depth: number): React.ReactNode => {
+  /** `siblings`: the folder paths of the node's level, as shown (dropping between folders). */
+  const renderNode = (node: SessionTreeNode, depth: number, siblings: string[]): React.ReactNode => {
     if (node.kind === "folder") {
       const isCollapsed = Boolean(collapsedPaths[node.fullPath]) && !filter.trim();
       const isRenaming = renaming?.path === node.fullPath;
       const startRename = () => onRelocateGroup && setRenaming({ path: node.fullPath, name: node.name });
+      const icon = folders[node.fullPath]?.icon;
+      const hintKey = `folder:${node.fullPath}`;
+      const childFolders = node.children.flatMap((c) => (c.kind === "folder" ? [c.fullPath] : []));
       return (
         <div key={`folder-${node.fullPath}`} className="tree-folder-block">
           <div
-            className="tree-folder-row"
+            className={`tree-folder-row${hintClass(hintKey)}`}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             tabIndex={0}
             title={node.fullPath.split(">").join(" › ")}
+            draggable={!isRenaming && Boolean(onPlaceGroup)}
+            onDragStart={(e) => {
+              dragRef.current = { kind: "folder", path: node.fullPath };
+              e.dataTransfer.setData(GROUP_MIME, node.fullPath);
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={endDrag}
+            {...dropProps(
+              hintKey,
+              (e) => folderDropPos(e, node.fullPath),
+              (pos) => dropOnFolder(node.fullPath, siblings, pos),
+              (pos) => {
+                if (pos !== "into" || !isCollapsed) return clearExpandTimer();
+                if (expandTimer.current?.path === node.fullPath) return;
+                clearExpandTimer();
+                const path = node.fullPath;
+                expandTimer.current = {
+                  path,
+                  timer: window.setTimeout(() => setCollapsedPaths((prev) => ({ ...prev, [path]: false })), 700),
+                };
+              }
+            )}
             onClick={() => !isRenaming && toggleFolder(node.fullPath)}
             onKeyDown={(e) => {
               if (isRenaming || e.target !== e.currentTarget) return;
@@ -211,9 +468,11 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 e,
                 compactMenu([
                   onNewSessionInGroup && { label: t("sidebar.group.newSession"), onClick: () => onNewSessionInGroup(path) },
+                  onCreateGroup && { label: t("sidebar.group.newSubgroup"), onClick: () => startCreate(path) },
                   { type: "separator" },
                   onRelocateGroup && { label: t("sidebar.group.rename"), shortcut: "F2", onClick: startRename },
                   onMoveGroup && { label: t("sidebar.group.move"), onClick: () => onMoveGroup(path) },
+                  onSetGroupIcon && { label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "folder", path }) },
                   onDissolveGroup && { label: t("sidebar.group.dissolve"), onClick: () => onDissolveGroup(path) },
                   onDeleteGroup && { label: t("sidebar.group.delete"), danger: true, onClick: () => onDeleteGroup(path) },
                   { type: "separator" },
@@ -223,7 +482,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             }}
           >
             {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-            <Folder size={13} className="folder-icon" />
+            {icon ? <QuickIcon icon={icon} size={13} /> : <Folder size={13} className="folder-icon" />}
             {isRenaming ? (
               <input
                 autoFocus
@@ -256,14 +515,15 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           </div>
           {!isCollapsed && (
             <div className="tree-folder-children">
-              {node.children.map((child) => renderNode(child, depth + 1))}
+              {renderCreating(node.fullPath, depth + 1)}
+              {node.children.map((child) => renderNode(child, depth + 1, childFolders))}
             </div>
           )}
         </div>
       );
     }
 
-    return renderSession(node.session, depth, node.session.id);
+    return renderSession(node.session, depth, node.session.id, true);
   };
 
   /** Double-click / Enter / Play: switch to the open tab if there is one; Ctrl opens another. */
@@ -272,8 +532,10 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     else onOpenSession(s);
   };
 
-  const renderSession = (s: SessionConfig, depth: number, key: string): React.ReactNode => {
+  /** `inTree`: a row of the folder tree, where things can be dropped (not "Recent"). */
+  const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
+    const hintKey = `session:${s.id}`;
     const open = openState[s.id];
     const subtext = sessionTargetSummary(s);
     const used = usage[s.id];
@@ -284,14 +546,18 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     return (
       <div
         key={key}
-        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}`}
+        className={`tree-session-row ${isSelected ? "selected" : ""} ${open ? "is-open" : ""}${inTree ? hintClass(hintKey) : ""}`}
         style={{ paddingLeft: `${14 + depth * 14}px` }}
         tabIndex={0}
         draggable
         onDragStart={(e) => {
+          dragRef.current = { kind: "session", id: s.id };
           e.dataTransfer.setData(SESSION_MIME, s.id);
-          e.dataTransfer.effectAllowed = "copy";
+          // Copy: open it in the tab bar; move: put it somewhere else in the sidebar.
+          e.dataTransfer.effectAllowed = "copyMove";
         }}
+        onDragEnd={endDrag}
+        {...(inTree ? dropProps(hintKey, (e) => sessionDropPos(e, s), (pos) => dropOnSession(s, pos)) : {})}
         onClick={() => onSelectSession(s.id)}
         onDoubleClick={(e) => activate(s, e.ctrlKey || e.metaKey)}
         onKeyDown={(e) => {
@@ -305,6 +571,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             { label: t("sidebar.openSplit"), onClick: () => onOpenInSplit(s) },
             { type: "separator" },
             { label: t("sidebar.edit"), onClick: () => onEditSession(s) },
+            ...(onSetSessionIcon ? [{ label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) }] : []),
             { label: t("sidebar.duplicate"), onClick: () => onDuplicateSession(s) },
             { label: t("sidebar.delete"), danger: true, onClick: () => onDeleteSession(s) },
             { type: "separator" },
@@ -314,7 +581,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         title={`${open ? t("sidebar.openHint", { count: open.count }) : t("sidebar.doubleClickHint")} (${subtext})\n${usedText}`}
       >
         <span className="session-icon">
-          <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />
+          {s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />}
           {open && <span className={`session-open-dot status-${open.status}`} />}
           {s.node && <NodeMark node={s.node} corner="top" />}
         </span>
@@ -405,11 +672,25 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         >
           <KeyRound size={13} />
         </button>
+        {onCreateGroup && (
+          <button type="button" className="icon-btn-xs" onClick={() => startCreate("")} title={t("sidebar.group.newGroup")}>
+            <FolderPlus size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="btn-primary btn-xs"
           onClick={onCreateSession}
           title={t("toolbar.newSession")}
+          onContextMenu={(e) =>
+            openMenu(
+              e,
+              compactMenu([
+                { label: t("toolbar.newSession"), onClick: onCreateSession },
+                onCreateGroup && { label: t("sidebar.group.newGroup"), onClick: () => startCreate("") },
+              ])
+            )
+          }
         >
           <Plus size={12} /> {t("sidebar.newBtn")}
         </button>
@@ -425,7 +706,40 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         />
       </div>
 
-      <div className="sidebar-tree">
+      <div
+        className={`sidebar-tree${dropHint?.key === "root" ? " drop-root" : ""}`}
+        onContextMenu={(e) => {
+          if (!isTreeBlank(e)) return;
+          openMenu(
+            e,
+            compactMenu([
+              { label: t("toolbar.newSession"), onClick: onCreateSession },
+              onCreateGroup && { label: t("sidebar.group.newGroup"), onClick: () => startCreate("") },
+            ])
+          );
+        }}
+        onDragOver={(e) => {
+          if (!dragRef.current) return;
+          if (!isTreeBlank(e) || !rootDropOk()) {
+            e.dataTransfer.dropEffect = "none";
+            setDropHint(null);
+            return;
+          }
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          showHint("root", "into");
+        }}
+        onDragLeave={(e) => {
+          // Left the sidebar.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropHint(null);
+        }}
+        onDrop={(e) => {
+          if (!dragRef.current) return;
+          e.preventDefault();
+          if (isTreeBlank(e) && rootDropOk()) dropOnRoot();
+          endDrag();
+        }}
+      >
         {!filter.trim() && (recent.length > 0 || quickHistory.length > 0) && (
           <div className="tree-folder-block sidebar-recent">
             <div className="tree-folder-row" style={{ paddingLeft: "8px" }} onClick={onToggleRecent}>
@@ -435,7 +749,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             </div>
             {recentOpen && (
               <div className="tree-folder-children">
-                {recent.map((s) => renderSession(s, 1, `recent-${s.id}`))}
+                {recent.map((s) => renderSession(s, 1, `recent-${s.id}`, false))}
                 {quickHistory.slice(0, 3).map((raw) => (
                   <div
                     key={`qh-${raw}`}
@@ -480,15 +794,31 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )}
           </div>
         )}
-        {tree.length === 0 && !plugins.sessionSources().length ? (
+        {renderCreating("", 0)}
+        {tree.length === 0 && !creating && !plugins.sessionSources().length ? (
           <div className="sidebar-empty">{t("sidebar.empty")}</div>
         ) : (
-          tree.map((node) => renderNode(node, 0))
+          tree.map((node) => renderNode(node, 0, rootFolders))
         )}
         <AdbDeviceSource filter={filter} sessions={sessions} onOpen={onOpenSession} onSave={(s) => (onNewSessionFrom ?? onEditSession)(s)} onMirror={onAdbMirror} />
         <PluginSessionSources filter={filter} selectedId={selectedSessionId} onSelect={onSelectSession} openState={openState} onFocus={onFocusPluginSession} />
+        {/* Room below the list to drop things to the top level, also when it scrolls. */}
+        <div className="sidebar-tree-end" data-tree-blank />
       </div>
 
+      {iconTarget && (
+        <IconPickerDialog
+          title={t("iconPicker.titleOf", {
+            name: iconTarget.kind === "session" ? iconTarget.session.label : iconTarget.path.split(">").join(" › "),
+          })}
+          value={iconTarget.kind === "session" ? iconTarget.session.icon : folders[iconTarget.path]?.icon}
+          onPick={(icon) => {
+            if (iconTarget.kind === "session") onSetSessionIcon?.(iconTarget.session, icon);
+            else onSetGroupIcon?.(iconTarget.path, icon);
+          }}
+          onClose={() => setIconTarget(null)}
+        />
+      )}
     </aside>
   );
 };

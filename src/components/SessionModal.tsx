@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderOpen, X } from "lucide-react";
 import { backend } from "../services/backend";
 import { SessionAdvanced, advancedToSession, initialAdvanced } from "./SessionAdvanced";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { GroupInput } from "./GroupInput";
+import { IconPickerButton } from "./IconPicker";
 import { AdbSessionFields } from "./AdbSessionFields";
 import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
 import { DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
@@ -96,6 +97,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const { t } = useTranslation();
   const [newId] = useState(makeUuid);
   const [label, setLabel] = useState(initial?.label ?? "");
+  const [icon, setIcon] = useState<string | undefined>(initial?.icon);
+  const labelInputId = useId();
   const [group, setGroup] = useState(
     initial?.group ?? defaultGroup ?? t("sessionModal.defaultGroup")
   );
@@ -242,6 +245,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       id: initial?.id ?? newId,
       label: label.trim() || fallbackLabel(),
       group: group.trim(),
+      icon,
       protocol,
       host: host.trim(),
       port: protocol === "serial" || (protocol === "adb" && adbCfg.connect !== "wlan") || (isDb && dbCfg.engine === "sqlite") ? 0 : protocol === "adb" ? Number(port) || 5555 : isDb ? Number(port) || dbDefaultPort(dbCfg.engine, dbCfg.variant) : Number(port) || DEFAULT_PORTS[protocol] || 0,
@@ -781,15 +785,23 @@ export const SessionModal: React.FC<SessionModalProps> = ({
           <section className="form-section">
             <h4>{t("sessionForm.nameAndGroup")}</h4>
             <div className="form-grid-2">
-              <label className="field">
+              <label className="field" htmlFor={labelInputId}>
                 <span>{t("sessionForm.label")}</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  placeholder={fallbackLabel() || t("sessionModal.labelPlaceholder")}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
+                <div className="field-with-icon">
+                  <IconPickerButton
+                    value={icon}
+                    onChange={setIcon}
+                    fallback={<ProtocolBadge protocol={protocol} db={isDb ? dbCfg : undefined} size={15} />}
+                  />
+                  <input
+                    id={labelInputId}
+                    type="text"
+                    className="text-input"
+                    placeholder={fallbackLabel() || t("sessionModal.labelPlaceholder")}
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </div>
               </label>
               <label className="field">
                 <span>{t("sessionForm.group")}</span>

@@ -121,6 +121,19 @@ import {
   type SessionTreeNode,
 } from "./utils/sessionTree";
 import { updateOnekeyTargets } from "./services/sessionGroups";
+import {
+  addFolder,
+  allGroupPaths,
+  dissolveFolders,
+  keptFolders,
+  moveSession,
+  relocateFolders,
+  removeFolders,
+  reorderFolders,
+  setFolderIcon,
+  type SessionFolders,
+} from "./utils/sessionFolders";
+import { QuickIcon } from "./components/QuickIcon";
 import { MoveGroupDialog } from "./components/MoveGroupDialog";
 import { ACTIONS, DEFAULT_TOOLBAR_HIDDEN, TOOLBAR_LAYOUT_VERSION } from "./utils/actions";
 import { restoreWorkspace, snapshotWorkspace, type WorkspaceSnapshot } from "./utils/workspaceSnapshot";
@@ -144,6 +157,8 @@ function sameDropHint(a: DropHint | null, b: DropHint | null): boolean {
     a.rect.height === b.rect.height
   );
 }
+
+const EMPTY_FOLDERS: SessionFolders = {};
 
 function uid(prefix = "id"): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -2698,17 +2713,23 @@ export const App: React.FC = () => {
     },
     sessionMenu: (groupId) => {
       // Same folders and order as the session sidebar.
+      const folders = settings.sessionFolders ?? {};
+      // Empty folders have nothing to open here.
       const toItems = (nodes: SessionTreeNode[]): MenuItem[] =>
-        nodes.map((n) =>
-          n.kind === "folder"
-            ? { label: `${n.name} (${n.sessionCount})`, icon: <Folder size={13} />, children: toItems(n.children) }
-            : {
-                label: n.session.label,
-                icon: <ProtocolBadge protocol={n.session.protocol} db={n.session.db} size={13} />,
-                onClick: () => openSessionInNewTab(n.session, groupId),
-              }
-        );
-      const items = toItems(buildSessionTree(sessions, "", settings.sessionSort ?? "default", sessionUsage));
+        nodes.flatMap((n): MenuItem[] => {
+          if (n.kind === "folder") {
+            if (!n.sessionCount) return [];
+            const icon = folders[n.fullPath]?.icon;
+            return [{ label: `${n.name} (${n.sessionCount})`, icon: icon ? <QuickIcon icon={icon} size={13} /> : <Folder size={13} />, children: toItems(n.children) }];
+          }
+          const s = n.session;
+          return [{
+            label: s.label,
+            icon: s.icon ? <QuickIcon icon={s.icon} size={13} /> : <ProtocolBadge protocol={s.protocol} db={s.db} size={13} />,
+            onClick: () => openSessionInNewTab(s, groupId),
+          }];
+        });
+      const items = toItems(buildSessionTree(sessions, "", settings.sessionSort ?? "default", sessionUsage, folders));
       return [
         ...(items.length ? items : [{ label: t("tabbar.noSessions"), disabled: true }]),
         { type: "separator" },
@@ -2771,6 +2792,23 @@ export const App: React.FC = () => {
   /** "Move group" dialog: the group being moved. */
   const [movingGroup, setMovingGroup] = useState<string | null>(null);
   const groupLabel = (path: string) => path.split(">").join(" › ");
+  const sessionFolders = settings.sessionFolders ?? EMPTY_FOLDERS;
+  /** Every group: the sessions' and the created (maybe empty) folders. */
+  const groupChoices = useMemo(
+    () => Array.from(new Set(allGroupPaths(sessions, sessionFolders))).sort(),
+    [sessions, sessionFolders]
+  );
+  const createdFolders = useMemo(() => keptFolders(sessionFolders), [sessionFolders]);
+
+  /** Change the sidebar folders (settings.sessionFolders); later changes in the same step see this one. */
+  const updateFolders = (change: (folders: SessionFolders) => SessionFolders) => {
+    const current = settingsRef.current.sessionFolders ?? {};
+    const next = change(current);
+    if (next === current) return;
+    const nextSettings = { ...settingsRef.current, sessionFolders: next };
+    settingsRef.current = nextSettings;
+    saveSettings(nextSettings);
+  };
 
   /** Save the edited session list, then point the OneKeys' group targets at the new groups. */
   const applyGroupEdit = async (next: SessionConfig[], targets: (current: GroupTargets) => GroupTargets | null) => {
@@ -2787,7 +2825,8 @@ export const App: React.FC = () => {
   /** Rename or move a group (with its subgroups) from `from` to `to`; asks before merging into an existing group. */
   const relocateGroup = async (from: string, to: string): Promise<boolean> => {
     if (to === from) return true;
-    if (groupExists(sessionsRef.current, to, from)) {
+    const created = keptFolders(settingsRef.current.sessionFolders).map((group) => ({ group }));
+    if (groupExists([...sessionsRef.current, ...created], to, from)) {
       const answer = await ask({
         title: t("sidebar.group.mergeTitle"),
         message: t("sidebar.group.mergeMessage", { from: groupLabel(from), to: groupLabel(to) }),
@@ -2795,7 +2834,9 @@ export const App: React.FC = () => {
       });
       if (!answer.ok) return false;
     }
-    return applyGroupEdit(moveGroupSessions(sessionsRef.current, from, to), (targets) => remapTargets(targets, from, to));
+    if (!(await applyGroupEdit(moveGroupSessions(sessionsRef.current, from, to), (targets) => remapTargets(targets, from, to)))) return false;
+    updateFolders((folders) => relocateFolders(folders, from, to));
+    return true;
   };
 
   const dissolveGroup = async (path: string) => {
@@ -2812,7 +2853,9 @@ export const App: React.FC = () => {
       okLabel: t("sidebar.group.dissolve"),
     });
     if (!answer.ok) return;
-    await applyGroupEdit(dissolveGroupSessions(before, path), (targets) => dissolveTargets(targets, before, path));
+    if (await applyGroupEdit(dissolveGroupSessions(before, path), (targets) => dissolveTargets(targets, before, path))) {
+      updateFolders((folders) => dissolveFolders(folders, path));
+    }
   };
 
   const deleteGroup = async (path: string) => {
@@ -2825,7 +2868,9 @@ export const App: React.FC = () => {
       danger: true,
     });
     if (!answer.ok) return;
-    await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path));
+    if (await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path))) {
+      updateFolders((folders) => removeFolders(folders, path));
+    }
   };
 
   const pickGroupParent = (parent: string) => {
@@ -2839,6 +2884,26 @@ export const App: React.FC = () => {
     }
     void relocateGroup(from, to);
   };
+
+  /** A folder dragged in the sidebar: under `parent`, then its level in `order`. */
+  const placeGroup = async (path: string, parent: string, order?: string[]): Promise<boolean> => {
+    const to = movedGroupPath(path, parent);
+    if (to === null) {
+      setToast(t("sidebar.group.intoItself"));
+      return false;
+    }
+    if (!(await relocateGroup(path, to))) return false;
+    if (order) updateFolders((folders) => reorderFolders(folders, order));
+    return true;
+  };
+
+  const dragSession = (id: string, group: string, anchor?: { id: string; after: boolean }) => {
+    const next = moveSession(sessionsRef.current, id, group, anchor);
+    if (next !== sessionsRef.current) void persistSessions(next);
+  };
+
+  const setSessionIcon = (session: SessionConfig, icon: string | undefined) =>
+    void persistSessions(sessionsRef.current.map((s) => (s.id === session.id ? { ...s, icon: icon || undefined } : s)));
 
   // Open tabs of a saved session follow a change of its group (when they had the old one),
   // so OneKeys offered by group stay right.
@@ -3096,6 +3161,12 @@ export const App: React.FC = () => {
                 onMoveGroup={setMovingGroup}
                 onDissolveGroup={(group) => void dissolveGroup(group)}
                 onDeleteGroup={(group) => void deleteGroup(group)}
+                folders={sessionFolders}
+                onCreateGroup={(path) => updateFolders((folders) => addFolder(folders, path))}
+                onSetGroupIcon={(path, icon) => updateFolders((folders) => setFolderIcon(folders, path, icon))}
+                onSetSessionIcon={setSessionIcon}
+                onMoveSession={dragSession}
+                onPlaceGroup={placeGroup}
               />
             </div>
             <div
@@ -3288,7 +3359,7 @@ export const App: React.FC = () => {
         <SessionModal
           key={settingsPane.paneId}
           initial={paneFormSession(settingsPane, sessions.find((session) => session.id === settingsPane.session.id))}
-          groups={Array.from(new Set(sessions.map((session) => session.group).filter(Boolean))).sort()}
+          groups={groupChoices}
           sessions={sessions}
           onClose={() => setSettingsPaneId(null)}
           onSave={() => {}}
@@ -3318,7 +3389,7 @@ export const App: React.FC = () => {
           initial={sessionModalState.editing}
           isNew={sessionModalState.isNew}
           defaultGroup={sessionModalState.group}
-          groups={Array.from(new Set(sessions.map((x) => x.group).filter(Boolean))).sort()}
+          groups={groupChoices}
           sessions={sessions}
           onClose={() => setSessionModalState({ open: false, editing: null })}
           onSave={handleSaveSessionModal}
@@ -3371,7 +3442,7 @@ export const App: React.FC = () => {
           count={sessions.filter((s) => isInGroupPath(s.group, movingGroup)).length}
           title={t("sidebar.group.moveTitle", { name: groupLabel(movingGroup) })}
           noneLabel={t("sidebar.group.topLevel")}
-          groups={sessions.map((s) => s.group).filter(Boolean)}
+          groups={groupChoices}
           current={parentGroup(movingGroup)}
           exclude={movingGroup}
           onPick={pickGroupParent}
@@ -3400,6 +3471,7 @@ export const App: React.FC = () => {
           }}
           onImport={() => setImportModalOpen(true)}
           onClose={() => setManagerOpen(false)}
+          extraGroups={createdFolders}
         />
       )}
 

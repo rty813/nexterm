@@ -272,6 +272,9 @@ export const uiResources = {
       forgetQuick: "从历史中移除",
       group: {
         newSession: "在此分组中新建会话…",
+        newGroup: "新建分组",
+        newSubgroup: "新建子分组",
+        newGroupPlaceholder: "分组名",
         rename: "重命名",
         renameHint: "Enter 确认，Esc 取消",
         move: "移动到…",
@@ -291,8 +294,15 @@ export const uiResources = {
         error: {
           empty: "分组名不能为空",
           separator: "分组名不能包含“>”（它是分组层级的分隔符）",
+          exists: "已有同名分组",
         },
       },
+    },
+    iconPicker: {
+      title: "图标",
+      titleOf: "「{{name}}」的图标",
+      change: "更改图标…",
+      reset: "恢复默认图标",
     },
     interp: {
       title: "数据解释器",
@@ -819,6 +829,9 @@ export const uiResources = {
       forgetQuick: "Remove from history",
       group: {
         newSession: "New Session in This Group…",
+        newGroup: "New Group",
+        newSubgroup: "New Subgroup",
+        newGroupPlaceholder: "Group name",
         rename: "Rename",
         renameHint: "Enter to confirm, Esc to cancel",
         move: "Move To…",
@@ -838,8 +851,15 @@ export const uiResources = {
         error: {
           empty: "The group name can't be empty",
           separator: "The group name can't contain \">\" (it separates group levels)",
+          exists: "A group with this name already exists",
         },
       },
+    },
+    iconPicker: {
+      title: "Icon",
+      titleOf: "Icon of \"{{name}}\"",
+      change: "Change Icon…",
+      reset: "Default icon",
     },
     pluginStore: {
       tabInstalled: "Installed",

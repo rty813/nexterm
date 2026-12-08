@@ -1,4 +1,4 @@
-import type { SessionConfig } from "../types/domain";
+import type { SessionConfig, SessionFolderMeta } from "../types/domain";
 
 export interface SessionGroupFolder {
   kind: "folder";
@@ -24,11 +24,17 @@ export type SessionUsage = Record<string, { count: number; lastUsed: number }>;
 const byName = (a: string, b: string) => a.localeCompare(b, "zh-CN", { numeric: true, sensitivity: "base" });
 
 /**
- * Sort a tree in place. default: folders by name, sessions in saved order (the original
- * behaviour). name: everything by name. recent / frequent: sessions by last use / use
- * count, folders by their best session, never-used ones after the used ones by name.
+ * Sort a tree in place. default: folders in their dragged order (`folders[path].order`, the
+ * rest after them by name), sessions in saved order. name: everything by name. recent /
+ * frequent: sessions by last use / use count, folders by their best session, never-used
+ * ones after the used ones by name.
  */
-export function sortSessionTree(nodes: SessionTreeNode[], mode: SessionSortMode, usage: SessionUsage = {}): SessionTreeNode[] {
+export function sortSessionTree(
+  nodes: SessionTreeNode[],
+  mode: SessionSortMode,
+  usage: SessionUsage = {},
+  folders: Record<string, SessionFolderMeta> = {}
+): SessionTreeNode[] {
   const metric = (id: string) => {
     const u = usage[id];
     if (!u) return 0;
@@ -43,13 +49,24 @@ export function sortSessionTree(nodes: SessionTreeNode[], mode: SessionSortMode,
     return v;
   };
   const nameOf = (n: SessionTreeNode) => (n.kind === "folder" ? n.name : n.session.label);
+  const orderOf = (n: SessionTreeNode) => {
+    const order = n.kind === "folder" ? folders[n.fullPath]?.order : undefined;
+    return typeof order === "number" ? order : Infinity;
+  };
   const sortLevel = (list: SessionTreeNode[]) => {
     for (const n of list) if (n.kind === "folder") sortLevel(n.children);
     if (mode === "default") {
-      // Folders by name first, sessions keep their saved order.
-      const folders = list.filter((n) => n.kind === "folder").sort((a, b) => byName(nameOf(a), nameOf(b)));
+      // Folders first in their saved order, sessions keep theirs.
+      const folderNodes = list
+        .filter((n) => n.kind === "folder")
+        .sort((a, b) => {
+          const oa = orderOf(a);
+          const ob = orderOf(b);
+          if (oa !== ob) return oa < ob ? -1 : 1;
+          return byName(nameOf(a), nameOf(b));
+        });
       const leaves = list.filter((n) => n.kind === "session");
-      list.splice(0, list.length, ...folders, ...leaves);
+      list.splice(0, list.length, ...folderNodes, ...leaves);
       return;
     }
     list.sort((a, b) => {
@@ -69,13 +86,15 @@ export function sortSessionTree(nodes: SessionTreeNode[], mode: SessionSortMode,
 
 /**
  * Build WindTerm-compatible hierarchical folder tree where `session.group` uses `>` as path separator
- * (e.g. `"Production>CN-East>Gateways"`).
+ * (e.g. `"Production>CN-East>Gateways"`). Folders the user created (`folders[path].keep`) show
+ * even when empty, unless filtering.
  */
 export function buildSessionTree(
   sessions: SessionConfig[],
   filterQuery: string,
   sort: SessionSortMode = "default",
-  usage: SessionUsage = {}
+  usage: SessionUsage = {},
+  folders: Record<string, SessionFolderMeta> = {}
 ): SessionTreeNode[] {
   const q = filterQuery.trim().toLowerCase();
   const filtered = q
@@ -85,70 +104,45 @@ export function buildSessionTree(
       })
     : sessions;
 
-  const rootFolders = new Map<string, SessionGroupFolder>();
-  const rootLeaves: SessionLeafItem[] = [];
-
-  for (const sess of filtered) {
-    const segments = (sess.group || "")
+  const root: SessionTreeNode[] = [];
+  /** The folder at `segments`, created with its parents when missing. */
+  const folderAt = (segments: string[], count: boolean): SessionGroupFolder => {
+    let children = root;
+    let folder: SessionGroupFolder | undefined;
+    let builtPath = "";
+    for (const seg of segments) {
+      builtPath = builtPath ? `${builtPath}>${seg}` : seg;
+      let next = children.find((n): n is SessionGroupFolder => n.kind === "folder" && n.name === seg);
+      if (!next) {
+        next = { kind: "folder", name: seg, fullPath: builtPath, children: [], sessionCount: 0 };
+        children.push(next);
+      }
+      if (count) next.sessionCount += 1;
+      folder = next;
+      children = next.children;
+    }
+    return folder!;
+  };
+  const segmentsOf = (group: string | undefined) =>
+    (group || "")
       .split(">")
       .map((part) => part.trim())
       .filter((part) => part.length > 0);
 
-    if (segments.length === 0) {
-      rootLeaves.push({ kind: "session", session: sess });
-      continue;
-    }
-
-    let currentChildren: SessionTreeNode[] = [];
-    let currentFolder: SessionGroupFolder | undefined;
-    let builtPath = "";
-
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      builtPath = builtPath ? `${builtPath}>${seg}` : seg;
-
-      if (i === 0) {
-        let folder = rootFolders.get(seg);
-        if (!folder) {
-          folder = {
-            kind: "folder",
-            name: seg,
-            fullPath: builtPath,
-            children: [],
-            sessionCount: 0,
-          };
-          rootFolders.set(seg, folder);
-        }
-        folder.sessionCount += 1;
-        currentFolder = folder;
-        currentChildren = folder.children;
-      } else {
-        let nextFolder = currentChildren.find(
-          (n): n is SessionGroupFolder =>
-            n.kind === "folder" && n.name === seg
-        );
-        if (!nextFolder) {
-          nextFolder = {
-            kind: "folder",
-            name: seg,
-            fullPath: builtPath,
-            children: [],
-            sessionCount: 0,
-          };
-          currentChildren.push(nextFolder);
-        }
-        nextFolder.sessionCount += 1;
-        currentFolder = nextFolder;
-        currentChildren = nextFolder.children;
-      }
-    }
-
-    if (currentFolder) {
-      currentFolder.children.push({ kind: "session", session: sess });
+  const rootLeaves: SessionLeafItem[] = [];
+  for (const sess of filtered) {
+    const segments = segmentsOf(sess.group);
+    if (segments.length === 0) rootLeaves.push({ kind: "session", session: sess });
+    else folderAt(segments, true).children.push({ kind: "session", session: sess });
+  }
+  if (!q) {
+    for (const [path, meta] of Object.entries(folders)) {
+      const segments = segmentsOf(path);
+      if (meta.keep && segments.length) folderAt(segments, false);
     }
   }
 
-  return sortSessionTree([...rootFolders.values(), ...rootLeaves], sort, usage);
+  return sortSessionTree([...root, ...rootLeaves], sort, usage, folders);
 }
 
 /**
