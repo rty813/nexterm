@@ -257,7 +257,7 @@ impl ScopedSink {
             return;
         }
         let decoded;
-        let data = {
+        let shown = {
             let mut codec = lock(&self.codec);
             if codec.is_passthrough() {
                 data
@@ -266,16 +266,15 @@ impl ScopedSink {
                 &decoded[..]
             }
         };
-        self.emit_text(instance_id, data, data);
+        self.emit_text(instance_id, shown, data, shown);
     }
 
-    /// UTF-8 output to the pane; `log` is what the session log gets (they differ for
-    /// the hex dump, whose partly filled row is redrawn on screen but logged once full).
-    fn emit_text(&self, instance_id: &str, screen: &[u8], log: &[u8]) {
-        if !log.is_empty() {
-            if let Some(file) = lock(&self.log).as_mut() {
-                file.write(log);
-            }
+    /// UTF-8 output to the pane. The session log gets `received` (raw logs: the bytes in
+    /// the session's own charset) or `text` (transcripts: UTF-8; for the hex dump only the
+    /// completed rows, the partly filled one is redrawn on screen but logged once full).
+    fn emit_text(&self, instance_id: &str, screen: &[u8], received: &[u8], text: &[u8]) {
+        if let Some(file) = lock(&self.log).as_mut() {
+            file.write_output(received, text);
         }
         if screen.is_empty() {
             return;
@@ -392,7 +391,7 @@ impl ScopedSink {
         }
         if let Some(dump) = &self.binary {
             let out = lock(dump).feed(data, self.cols.load(Ordering::Relaxed));
-            self.emit_text(instance_id, &out.screen, &out.log);
+            self.emit_text(instance_id, &out.screen, data, &out.log);
             return;
         }
         if !self.zmodem_enabled {
@@ -617,7 +616,7 @@ impl ConnectionManager {
                             msg
                         );
                         // Straight to the pane: not hex-dumped, not charset-decoded.
-                        scoped.emit_text(&instance_id, banner.as_bytes(), banner.as_bytes());
+                        scoped.emit_text(&instance_id, banner.as_bytes(), banner.as_bytes(), banner.as_bytes());
                         scoped_sink.emit_state(&instance_id, "error", Some(msg));
                         // Keep a placeholder entry so a started log survives the retry.
                         let (dead_tx, _) = std_mpsc::channel::<ControlMsg>();
@@ -1126,11 +1125,12 @@ fn send_input(sink: &ScopedSink, control: &RuntimeControl, data: &[u8]) {
         control.send_write(data);
         return;
     }
+    let encoded = lock(&sink.codec).encode(data);
     if sink.local_echo {
         let echo = crate::serial_conn::local_echo(data);
-        sink.emit_text(&sink.instance_id, &echo, &echo);
+        let echo_sent = crate::serial_conn::local_echo(&encoded);
+        sink.emit_text(&sink.instance_id, &echo, &echo_sent, &echo);
     }
-    let encoded = lock(&sink.codec).encode(data);
     control.send_write(&encoded);
 }
 
