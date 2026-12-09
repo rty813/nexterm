@@ -52,7 +52,18 @@ export const QuickTextEditor: React.FC<Props> = ({ value, onChange, placeholder,
   const { t } = useTranslation();
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<{ right: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
+  const menuOpen = menu !== null;
+  const setMenuOpen = (open: boolean) => {
+    if (!open) return setMenu(null);
+    const r = menuRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const right = window.innerWidth - r.right;
+    const below = window.innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    // Below the button when there is room for most of it, else above.
+    setMenu(below >= 260 || below >= above ? { right, top: r.bottom + 4, maxHeight: below } : { right, bottom: window.innerHeight - r.top + 4, maxHeight: above });
+  };
   const [comp, setComp] = useState<(QuickVarCompletion & { selected: number; left: number; top: number }) | null>(null);
   // Selection to restore after a programmatic change.
   const pendingSel = useRef<[number, number] | null>(null);
@@ -68,11 +79,22 @@ export const QuickTextEditor: React.FC<Props> = ({ value, onChange, placeholder,
 
   useEffect(() => {
     if (!menuOpen) return;
-    const close = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    const onDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
     };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    // Placed once from the button: scrolling the form (not the menu) or resizing closes it.
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node && menuRef.current?.contains(e.target))) setMenu(null);
+    };
+    const onResize = () => setMenu(null);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
   }, [menuOpen]);
 
   const varLabel = (name: string) =>
@@ -144,12 +166,16 @@ export const QuickTextEditor: React.FC<Props> = ({ value, onChange, placeholder,
             title={t("quickVars.insertTip")}
             // Keep the textarea's selection.
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setMenuOpen((o) => !o)}
+            onClick={() => setMenuOpen(!menuOpen)}
           >
             <Braces size={13} /> {t("quickVars.insert")} <ChevronDown size={12} />
           </button>
-          {menuOpen && (
-            <div className="qm-var-pop" onMouseDown={(e) => e.preventDefault()}>
+          {menu && (
+            <div
+              className="qm-var-pop"
+              style={{ right: menu.right, top: menu.top, bottom: menu.bottom, maxHeight: Math.min(360, menu.maxHeight) }}
+              onMouseDown={(e) => e.preventDefault()}
+            >
               <div className="qm-var-item" onClick={() => insert(t("quickVars.newName"), true)}>
                 <Plus size={12} className="ac-icon" />
                 <span>{t("quickVars.newVar")}</span>

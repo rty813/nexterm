@@ -51,14 +51,14 @@ export const QuickVarsDialog: React.FC<{
           </button>
         </div>
         <form
-          className="modal-body"
+          className="modal-body quick-var-panel-body"
           onSubmit={(e) => {
             e.preventDefault();
             send();
           }}
         >
           {request.asked.map((v, i) => (
-            <label key={v.name} className="field quick-var-field">
+            <label key={v.name} className="field">
               <span>{v.builtin ? t(`quickVars.builtin.${v.builtin}`) : v.name}</span>
               <input
                 ref={i === 0 ? firstRef : undefined}
@@ -72,16 +72,15 @@ export const QuickVarsDialog: React.FC<{
           ))}
           <div className="quick-var-label">{t("quickVars.preview")}</div>
           <pre className="confirm-detail mono quick-var-preview">{preview}</pre>
-          <button type="submit" hidden />
+          <div className="modal-footer">
+            <button type="button" className="btn-ghost" onClick={onCancel}>
+              {t("confirm.cancel")}
+            </button>
+            <button type="submit" className="btn-primary">
+              {t("quickVars.send")}
+            </button>
+          </div>
         </form>
-        <div className="modal-footer">
-          <button type="button" className="btn-ghost" onClick={onCancel}>
-            {t("confirm.cancel")}
-          </button>
-          <button type="button" className="btn-primary" onClick={send}>
-            {t("quickVars.send")}
-          </button>
-        </div>
       </div>
     </div>
   );

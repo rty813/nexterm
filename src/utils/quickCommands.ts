@@ -318,10 +318,13 @@ export function insertQuickVar(
   name: string,
   selectName = false
 ): { text: string; selStart: number; selEnd: number } {
+  // An unclosed `{{` (and spaces) just before the caret is reused, not doubled.
+  const open = selStart === selEnd ? /\{\{\s*$/.exec(text.slice(0, selStart))?.[0] : undefined;
+  const from = open ? selStart - open.length : selStart;
   const token = `{{${name}}}`;
-  const next = text.slice(0, selStart) + token + text.slice(selEnd);
-  if (selectName) return { text: next, selStart: selStart + 2, selEnd: selStart + 2 + name.length };
-  const caret = selStart + token.length;
+  const next = text.slice(0, from) + token + text.slice(selEnd);
+  if (selectName) return { text: next, selStart: from + 2, selEnd: from + 2 + name.length };
+  const caret = from + token.length;
   return { text: next, selStart: caret, selEnd: caret };
 }
 

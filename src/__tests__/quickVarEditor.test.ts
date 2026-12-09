@@ -65,6 +65,11 @@ describe("inserting quick command variables", () => {
     expect(insertQuickVar("cp old", 3, 6, "src")).toEqual({ text: "cp {{src}}", selStart: 10, selEnd: 10 });
   });
 
+  it("reuses an unclosed {{ before the caret", () => {
+    expect(insertQuickVar("echo {{", 7, 7, "$host")).toEqual({ text: "echo {{$host}}", selStart: 14, selEnd: 14 });
+    expect(insertQuickVar("echo {{ ", 8, 8, "x", true)).toEqual({ text: "echo {{x}}", selStart: 7, selEnd: 8 });
+  });
+
   it("selects a placeholder name to type over", () => {
     expect(insertQuickVar("ping ", 5, 5, "变量名", true)).toEqual({ text: "ping {{变量名}}", selStart: 7, selEnd: 10 });
   });
