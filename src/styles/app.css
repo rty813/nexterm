@@ -7046,6 +7046,75 @@ html.ctxmenu-host #root {
 }
 
 /* Quick command variables */
+.qm-text-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qm-text-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+.qm-text-head .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 400;
+}
+.qm-text-box {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+}
+.qm-var-menu {
+  position: relative;
+}
+.qm-var-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg);
+}
+.qm-var-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qm-var-item:hover {
+  background: var(--bg-hover);
+}
+.qm-var-sep {
+  padding: 6px 10px 2px;
+  margin-top: 3px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.qm-var-ac {
+  max-height: 200px;
+}
 .qm-row > .qm-vars-hint {
   font-weight: 400;
   font-size: 11px;

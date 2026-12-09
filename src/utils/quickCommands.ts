@@ -261,3 +261,76 @@ export function rememberQuickValues(id: string, values: Record<string, string>):
     /* storage unavailable: nothing remembered */
   }
 }
+
+/** A variable completion while typing `{{na` in the editor: replace [start, end) with the pick. */
+export interface QuickVarCompletion {
+  /** Where the name starts (just after `{{` and any spaces). */
+  start: number;
+  end: number;
+  query: string;
+  /** Names to offer, built-ins with "$". */
+  items: string[];
+}
+
+/**
+ * The caret is right after `{{` plus a partial name: offer the names `known` (used by
+ * this and the other quick commands), then the built-ins. A ":" (default), a space or a
+ * closed `}}` before the caret ends it; `{{.` is someone else's template.
+ */
+export function quickVarCompletion(text: string, caret: number, known: string[]): QuickVarCompletion | null {
+  const m = /\{\{\s*([^\s{}:]*)$/.exec(text.slice(0, caret));
+  if (!m) return null;
+  const query = m[1];
+  if (query.startsWith(".")) return null;
+  const start = caret - query.length;
+  // Replace the rest of a name the caret is inside.
+  const rest = /^[^\s{}:]*/.exec(text.slice(caret))?.[0] ?? "";
+  const q = query.toLowerCase();
+  const names = [...known.filter((n) => !n.startsWith("$")), ...QUICK_BUILTIN_VARS.map((b) => `$${b}`)];
+  const items: string[] = [];
+  const add = (n: string) => {
+    if (!items.includes(n) && n !== query + rest) items.push(n);
+  };
+  // Prefix matches first, then names containing the text.
+  names.filter((n) => n.toLowerCase().startsWith(q)).forEach(add);
+  if (q) names.filter((n) => n.toLowerCase().includes(q)).forEach(add);
+  if (!items.length) return null;
+  return { start, end: caret + rest.length, query, items };
+}
+
+/** Put `name` at the completion and close the braces unless they (or a default) already follow. */
+export function applyQuickVarCompletion(text: string, c: QuickVarCompletion, name: string): { text: string; caret: number } {
+  const after = text.slice(c.end);
+  const closed = /^\s*(:[^{}\r\n]*)?\}\}/.test(after);
+  const close = closed ? "" : "}}";
+  const next = text.slice(0, c.start) + name + close + after;
+  return { text: next, caret: c.start + name.length + close.length };
+}
+
+/**
+ * Insert `{{name}}` over the selection. Returns the new selection: the name itself when
+ * `selectName` (a placeholder name to type over), else the caret after the braces.
+ */
+export function insertQuickVar(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  name: string,
+  selectName = false
+): { text: string; selStart: number; selEnd: number } {
+  const token = `{{${name}}}`;
+  const next = text.slice(0, selStart) + token + text.slice(selEnd);
+  if (selectName) return { text: next, selStart: selStart + 2, selEnd: selStart + 2 + name.length };
+  const caret = selStart + token.length;
+  return { text: next, selStart: caret, selEnd: caret };
+}
+
+/** Variable names the quick commands use (completion and the insert menu), most used first. */
+export function knownQuickVarNames(commands: QuickCommand[]): string[] {
+  const count = new Map<string, number>();
+  for (const c of commands) {
+    if ((c.kind ?? "text") !== "text") continue;
+    for (const v of quickVariables(c.command)) if (!v.builtin) count.set(v.name, (count.get(v.name) ?? 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+}

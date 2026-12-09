@@ -6,16 +6,17 @@ import { ACTIONS, comboFromEvent } from "../utils/actions";
 import {
   DEFAULT_QUICK_ICON,
   QUICK_ICON_COLORS,
-  QUICK_BUILTIN_VARS,
   QUICK_ICON_SHAPES,
   commandsOf,
   fromEditor,
+  knownQuickVarNames,
   moveInGroup,
   parseQuickIcon,
   quickGroups,
   toEditor,
 } from "../utils/quickCommands";
 import { QuickIcon } from "./QuickIcon";
+import { QuickTextEditor } from "./QuickTextEditor";
 import { useCloseGuard } from "./useCloseGuard";
 
 /** Open the dialog on a command, or with a new command in a group. */
@@ -97,6 +98,7 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
 
   const inGroup = commandsOf(draft, group, fallback);
   const selected = draft.find((c) => c.id === selectedId) ?? null;
+  const knownVars = useMemo(() => knownQuickVarNames(draft), [draft]);
 
   const patch = (id: string, p: Partial<QuickCommand>) => setDraft((list) => list.map((c) => (c.id === id ? { ...c, ...p } : c)));
 
@@ -540,23 +542,21 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
                     </select>
                   </label>
                 ) : (
-                  <label className="qm-row qm-text-row">
-                    <span>{t("quickManager.text")}</span>
-                    <textarea
-                      className="text-input qm-text"
-                      spellCheck={false}
+                  <div className="qm-row qm-text-row">
+                    <QuickTextEditor
                       value={selected.command}
                       placeholder={t("quickManager.textPlaceholder")}
-                      onChange={(e) => patch(selected.id, { command: e.target.value })}
+                      knownVars={knownVars}
+                      onChange={(command) => patch(selected.id, { command })}
                     />
                     <span className="adv-hint qm-vars-hint">
                       {t("quickManager.varsHint", {
                         v: `{{${t("quickVars.nameWord")}}}`,
                         vd: `{{${t("quickVars.nameWord")}:${t("quickVars.defaultWord")}}}`,
-                        builtins: QUICK_BUILTIN_VARS.map((b) => `{{$${b}}}`).join(" "),
+                        open: "{{",
                       })}
                     </span>
-                  </label>
+                  </div>
                 )}
                 {!isAction && (
                   <label className="checkbox-row qm-enter">
