@@ -58,7 +58,8 @@ import { SessionSidebar, type SessionOpenState } from "./components/SessionSideb
 import { SplitWorkspace, TABBAR_H, type GroupActions } from "./components/SplitWorkspace";
 import { QuickBar } from "./components/QuickBar";
 import { QuickCommandManager, type QuickManagerTarget } from "./components/QuickCommandManager";
-import { quickPayload } from "./utils/quickCommands";
+import { lastQuickValues, quickBuiltinValue, quickPayload, quickVariables, rememberQuickValues } from "./utils/quickCommands";
+import { QuickVarsDialog, type QuickVarsRequest } from "./components/QuickVarsDialog";
 import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
@@ -299,6 +300,7 @@ export const App: React.FC = () => {
     (req: ConfirmRequest) => new Promise<ConfirmAnswer>((resolve) => setConfirmQueue((q) => [...q, { req, resolve }])),
     []
   );
+  const [quickVars, setQuickVars] = useState<(QuickVarsRequest & { paneId: string }) | null>(null);
   const [pasteRequest, setPasteRequest] = useState<{ text: string; paste: (text: string) => void } | null>(null);
   // Panel open flags (sender, history, files, monitor, port forwarding, tmux) live in `ui`
   // so they are restored on the next start.
@@ -3016,8 +3018,40 @@ export const App: React.FC = () => {
       setToast(t("quickManager.noTerminal"));
       return;
     }
-    dispatchTerminalInput(leaf.paneId, quickPayload(qc));
-    paneApis.current.get(leaf.paneId)?.focus();
+    const vars = quickVariables(qc.command);
+    if (!vars.length) {
+      sendQuickCommand(leaf.paneId, qc, {});
+      return;
+    }
+    void (async () => {
+      const s = leaf.session;
+      const ctx = {
+        cwd: paneCwd.get(leaf.paneId),
+        host: s.host,
+        port: s.host ? s.port : undefined,
+        user: s.username,
+        session: tabTitle(leaf),
+        clipboard: vars.some((v) => v.builtin === "clipboard") ? await backend.readClipboard() : undefined,
+      };
+      const known: Record<string, string> = {};
+      const asked = vars.filter((v) => {
+        const value = v.builtin ? quickBuiltinValue(v.builtin, ctx) : undefined;
+        if (value === undefined) return true;
+        known[v.name] = value;
+        return false;
+      });
+      if (!asked.length) {
+        sendQuickCommand(leaf.paneId, qc, known);
+        return;
+      }
+      const last = lastQuickValues(qc.id);
+      const initial = Object.fromEntries(asked.map((v) => [v.name, last[v.name] ?? v.defaultValue ?? ""]));
+      setQuickVars({ command: qc, asked, known, initial, paneId: leaf.paneId });
+    })();
+  };
+  const sendQuickCommand = (paneId: string, qc: QuickCommand, values: Record<string, string>) => {
+    dispatchTerminalInput(paneId, quickPayload(qc, values));
+    paneApis.current.get(paneId)?.focus();
   };
   const runQuickCommandRef = useRef(runQuickCommand);
   runQuickCommandRef.current = runQuickCommand;
@@ -3609,6 +3643,23 @@ export const App: React.FC = () => {
         />
       )}
 
+      {quickVars && (
+        <QuickVarsDialog
+          request={quickVars}
+          onCancel={() => {
+            const paneId = quickVars.paneId;
+            setQuickVars(null);
+            paneApis.current.get(paneId)?.focus();
+          }}
+          onSend={(values) => {
+            const { command, known, paneId } = quickVars;
+            setQuickVars(null);
+            const typed = Object.fromEntries(quickVars.asked.filter((v) => !v.builtin).map((v) => [v.name, values[v.name] ?? ""]));
+            rememberQuickValues(command.id, typed);
+            sendQuickCommand(paneId, command, { ...known, ...values });
+          }}
+        />
+      )}
       {pasteRequest && (
         <PasteDialog
           text={pasteRequest.text}

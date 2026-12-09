@@ -1,5 +1,6 @@
 import { backend } from "../services/backend";
 import type { AutoCompleteSettings, HistoryEntry, QuickCommand } from "../types/domain";
+import { hasQuickVariables } from "./quickCommands";
 
 /**
  * WindTerm-style auto completion (terminal.autoComplete.*): while typing a command line,
@@ -112,7 +113,8 @@ export function computeCandidates(input: string, src: CandidateSources, cfg: Aut
   if (cfg.quickCommands) {
     for (const q of src.quickCommands) {
       const cmd = q.command.replace(/\r$/, "");
-      if (!cmd.includes("\r") && !cmd.includes("\n") && cmd.startsWith(input)) {
+      // Commands with variables are run from the quick bar (they ask for values first).
+      if (!cmd.includes("\r") && !cmd.includes("\n") && cmd.startsWith(input) && !hasQuickVariables(q)) {
         push({ kind: "quick", label: cmd, insert: cmd.slice(input.length), detail: q.label });
       }
     }

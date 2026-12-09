@@ -84,16 +84,6 @@ export function unescapeQuickText(text: string): string {
 }
 
 /**
- * What a text command sends: backslash escapes decoded when the command asks for it
- * (WindTerm imports, or the editor's checkbox; the text itself keeps them), every line
- * break as Enter (CR), plus Enter at the end if asked.
- */
-export function quickPayload(qc: QuickCommand): string {
-  const text = (qc.escapes ? unescapeQuickText(qc.command) : qc.command).replace(/\r\n|\n/g, "\r");
-  return qc.appendNewline && !text.endsWith("\r") ? `${text}\r` : text;
-}
-
-/**
  * The text as edited in the dialog (lines with \n) and whether Enter follows it. A
  * trailing line break of imported WindTerm commands is shown as "Enter at the end".
  */
@@ -155,4 +145,119 @@ export function clampQuickBarRows(rows: number): number {
 /** Rows after dragging the bar's top edge by `dy` pixels (up is negative, makes it taller). */
 export function quickBarRowsAfterDrag(startRows: number, dy: number): number {
   return clampQuickBarRows((quickBarHeight(startRows) - dy - 8) / QUICKBAR_ROW);
+}
+
+/**
+ * Variables in a text command: `{{name}}` is asked before sending, `{{name:default}}` with
+ * a default; `{{$host}}` and the other built-ins are filled in from the terminal (asked
+ * only when the terminal has no value). Names have no spaces or colons and do not start
+ * with "." or contain braces, so Go / Jinja templates (`{{.State}}`, `{{json .}}`) and an
+ * unknown `{{$x}}` go out as typed.
+ */
+export const QUICK_BUILTIN_VARS = ["cwd", "host", "port", "user", "session", "clipboard", "date", "time", "timestamp"] as const;
+export type QuickBuiltinVar = (typeof QUICK_BUILTIN_VARS)[number];
+
+export interface QuickVariable {
+  name: string;
+  /** Built-in name without the "$" (filled in from the terminal). */
+  builtin?: QuickBuiltinVar;
+  /** Default after the colon (first occurrence that has one). */
+  defaultValue?: string;
+}
+
+const VAR_RE = /\{\{\s*([^\s{}:.][^\s{}:]*)(?::([^{}\r\n]*))?\s*\}\}/g;
+
+function builtinOf(name: string): QuickBuiltinVar | undefined | null {
+  if (!name.startsWith("$")) return undefined;
+  const b = name.slice(1) as QuickBuiltinVar;
+  return QUICK_BUILTIN_VARS.includes(b) ? b : null;
+}
+
+/** The variables a text uses, in order of first use, each once. */
+export function quickVariables(text: string): QuickVariable[] {
+  const out: QuickVariable[] = [];
+  for (const m of text.matchAll(VAR_RE)) {
+    const name = m[1];
+    const builtin = builtinOf(name);
+    if (builtin === null) continue;
+    const seen = out.find((v) => v.name === name);
+    if (seen) {
+      if (seen.defaultValue === undefined && m[2] !== undefined) seen.defaultValue = m[2];
+      continue;
+    }
+    out.push({ name, ...(builtin ? { builtin } : {}), ...(m[2] !== undefined ? { defaultValue: m[2] } : {}) });
+  }
+  return out;
+}
+
+export function hasQuickVariables(qc: QuickCommand): boolean {
+  return (qc.kind ?? "text") === "text" && quickVariables(qc.command).length > 0;
+}
+
+/** Replace the variables that have a value; the others stay as written. */
+export function fillQuickVariables(text: string, values: Record<string, string>): string {
+  return text.replace(VAR_RE, (all, name: string) => (builtinOf(name) !== null && name in values ? values[name] : all));
+}
+
+/** What the terminal knows for the built-ins (empty / missing: asked in the dialog). */
+export interface QuickBuiltinContext {
+  cwd?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  session?: string;
+  clipboard?: string;
+  now?: Date;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function quickBuiltinValue(name: QuickBuiltinVar, ctx: QuickBuiltinContext): string | undefined {
+  const now = ctx.now ?? new Date();
+  switch (name) {
+    case "date":
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    case "time":
+      return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    case "timestamp":
+      return String(Math.floor(now.getTime() / 1000));
+    case "port":
+      return ctx.port ? String(ctx.port) : undefined;
+    default:
+      return ctx[name] || undefined;
+  }
+}
+
+/**
+ * What a text command sends: backslash escapes decoded when the command asks for it
+ * (WindTerm imports, or the editor's checkbox; the text itself keeps them), variables
+ * filled in from `values` (taken as typed, never unescaped), every line break as Enter
+ * (CR), plus Enter at the end if asked.
+ */
+export function quickPayload(qc: QuickCommand, values: Record<string, string> = {}): string {
+  const text = fillQuickVariables(qc.escapes ? unescapeQuickText(qc.command) : qc.command, values).replace(/\r\n|\n/g, "\r");
+  return qc.appendNewline && !text.endsWith("\r") ? `${text}\r` : text;
+}
+
+const LAST_VALUES_KEY = "nexterm.quick.vars";
+
+/** Values typed last time for a command (this machine only). */
+export function lastQuickValues(id: string): Record<string, string> {
+  try {
+    const all = JSON.parse(localStorage.getItem(LAST_VALUES_KEY) || "{}");
+    const mine = all?.[id];
+    return mine && typeof mine === "object" ? mine : {};
+  } catch {
+    return {};
+  }
+}
+
+export function rememberQuickValues(id: string, values: Record<string, string>): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(LAST_VALUES_KEY) || "{}") || {};
+    all[id] = values;
+    localStorage.setItem(LAST_VALUES_KEY, JSON.stringify(all));
+  } catch {
+    /* storage unavailable: nothing remembered */
+  }
 }

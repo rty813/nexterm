@@ -6,6 +6,7 @@ import { ACTIONS, comboFromEvent } from "../utils/actions";
 import {
   DEFAULT_QUICK_ICON,
   QUICK_ICON_COLORS,
+  QUICK_BUILTIN_VARS,
   QUICK_ICON_SHAPES,
   commandsOf,
   fromEditor,
@@ -548,6 +549,13 @@ export const QuickCommandManager: React.FC<QuickCommandManagerProps> = ({
                       placeholder={t("quickManager.textPlaceholder")}
                       onChange={(e) => patch(selected.id, { command: e.target.value })}
                     />
+                    <span className="adv-hint qm-vars-hint">
+                      {t("quickManager.varsHint", {
+                        v: `{{${t("quickVars.nameWord")}}}`,
+                        vd: `{{${t("quickVars.nameWord")}:${t("quickVars.defaultWord")}}}`,
+                        builtins: QUICK_BUILTIN_VARS.map((b) => `{{$${b}}}`).join(" "),
+                      })}
+                    </span>
                   </label>
                 )}
                 {!isAction && (
