@@ -2291,6 +2291,7 @@ pub fn run() {
             db::commands::db_tree,
             db::commands::db_table_info,
             db::commands::db_object_info,
+            db::commands::db_object_list,
             db::commands::db_browse,
             db::commands::db_count,
             db::commands::db_distinct,

@@ -8,6 +8,7 @@ import type { TerminalLeafNode } from "../types/domain";
 import { dbConfigOf, dbEngineLabel, dbTargetSummary } from "../utils/dbSession";
 import { confirmAsk } from "../utils/confirm";
 import { DbObjectTree } from "./DbObjectTree";
+import { DbObjectsTab } from "./DbObjectsTab";
 import { DbEditorTab } from "./DbEditorTab";
 import { DbTableTab } from "./DbTableTab";
 import { DbRedisBrowser } from "./DbRedisBrowser";
@@ -33,7 +34,7 @@ interface DbPaneProps {
   onReconnectPane: (paneId: string, creds?: ReconnectCredentials) => void;
 }
 
-type TabKind = "editor" | "table" | "mongo" | "shell";
+type TabKind = "editor" | "table" | "mongo" | "shell" | "objects";
 
 interface DbTab {
   id: string;
@@ -167,6 +168,15 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       return [...list, { ...tab, id }];
     });
   }, []);
+
+  /** Selecting a database or schema in the tree opens its overview tab (one per database / schema). */
+  const openObjects = useCallback(
+    (database: string, schema: string) => {
+      const title = schema ? `${database}.${schema}` : database;
+      openTab({ kind: "objects", title, database, schema, sql: "" }, (x) => x.kind === "objects" && x.database === database && x.schema === schema);
+    },
+    [openTab]
+  );
 
   const openObject = useCallback(
     (table: TableRef, view: "data" | "structure" = "data") => {
@@ -318,7 +328,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const connecting = leaf.status === "connecting" || (!info && !failed);
   const firstEditor = tabs.find((x) => x.kind === "editor" || x.kind === "shell")?.id;
   const tabIcon = (k: TabKind) =>
-    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : <Table2 size={12} />;
+    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : k === "objects" ? <Database size={12} /> : <Table2 size={12} />;
   const title = useMemo(() => dbTargetSummary(session), [session]);
   const aiControl = extras.aiControls[paneId];
 
@@ -359,7 +369,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                 <span className="db-side-version">{info.version}</span>
                 {info.readOnly && <span className="db-ro-badge">{t("db.readOnly")}</span>}
               </div>
-              <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
+              <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} onSelectGroup={openObjects} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
             </div>
             <div className="db-vsplit" onMouseDown={() => (dragging.current = true)} />
             <div className="db-main">
@@ -442,6 +452,22 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           onQuery={(text: string) => newQuery(tab.table!.database, "", text)}
                           onDirty={dirtyFor(tab.id)}
                           layoutBase={session.id}
+                        />
+                      );
+                    case "objects":
+                      return (
+                        <DbObjectsTab
+                          key={tab.id}
+                          paneId={paneId}
+                          database={tab.database}
+                          schema={tab.schema}
+                          reloadKey={schemaVersion}
+                          visible={shown}
+                          mongo={info.engine === "mongodb"}
+                          onOpen={openObject}
+                          onNewQuery={newQuery}
+                          tableMenu={tableMenu}
+                          onError={extras.onToast}
                         />
                       );
                     case "shell":

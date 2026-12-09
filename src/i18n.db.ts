@@ -508,6 +508,13 @@ const DB_ZH = {
       updateOperators: "update 的第二个参数需要用 $set 等操作符，替换整个文档请用 replaceOne",
     },
   },
+  objects: {
+    name: "名称",
+    countTables: "{{n}} 张表",
+    countCollections: "{{n}} 个集合",
+    countBoth: "{{tables}} 张表，{{views}} 个视图",
+    shown: "显示 {{n}} 个",
+  },
   info: {
     title: "信息",
     pick: "选中左侧的库、表或集合查看信息",
@@ -1121,6 +1128,13 @@ const DB_EN: typeof DB_ZH = {
       replaceOperators: "replaceOne takes the whole new document, not $set and other operators",
       updateOperators: "update needs $set or other operators; use replaceOne to replace the whole document",
     },
+  },
+  objects: {
+    name: "Name",
+    countTables: "{{n}} tables",
+    countCollections: "{{n}} collections",
+    countBoth: "{{tables}} tables, {{views}} views",
+    shown: "{{n}} shown",
   },
   info: {
     title: "Information",
