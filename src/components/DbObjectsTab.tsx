@@ -141,9 +141,11 @@ export const DbObjectsTab: React.FC<Props> = ({ paneId, database, schema, reload
                     {columns.map((k) => {
                       const text = infoText(k, r[k]);
                       return k === "name" ? (
-                        <td key={k} className="db-objects-name" title={text}>
-                          <span className={`db-tree-icon db-tree-${r.kind}`}>{r.kind === "view" ? <Eye size={13} /> : r.kind === "collection" ? <Boxes size={13} /> : <Table2 size={13} />}</span>
-                          {text}
+                        <td key={k} title={text}>
+                          <span className={`db-objects-name db-tree-${r.kind}`}>
+                            <span className="db-tree-icon">{r.kind === "view" ? <Eye size={13} /> : r.kind === "collection" ? <Boxes size={13} /> : <Table2 size={13} />}</span>
+                            {text}
+                          </span>
                         </td>
                       ) : (
                         <td key={k} className={NUMERIC_KEYS.has(k) ? "num" : ""} title={text}>

@@ -785,10 +785,10 @@
   cursor: default;
 }
 .db-objects-name {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  color: var(--fg-strong);
 }
 .db-objects-empty {
   text-align: center;
