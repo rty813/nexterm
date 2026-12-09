@@ -34,7 +34,7 @@
 
 - **多种引擎**：MySQL（及 MariaDB、TiDB、OceanBase、Doris、StarRocks）、PostgreSQL（及 Redshift、openGauss、Greenplum）、SQLite、SQL Server、ClickHouse、Redis、MongoDB；支持 TLS，可走 SSH 跳板机或代理，可设为只读会话。
 - **对象树与信息面板**：浏览库、模式、表、视图与集合，选中后显示行数、大小、索引等信息；查看表结构与建表语句。
-- **SQL 编辑器**：语法高亮与库表列补全；支持 `Ctrl+Enter` 执行选中内容或光标所在语句、`Ctrl+\` 执行当前行、`Ctrl+Shift+\` 执行到光标处、`F5` 全部执行、`Ctrl+Shift+E` 解释执行计划（MySQL / PostgreSQL / ClickHouse / SQLite），提供大小写转换（`Ctrl+Shift+U` / `Ctrl+Shift+L`）、打开/保存 SQL 文件（`Ctrl+O` / `Ctrl+S`）及完整编辑器右键菜单（格式化、注释、查找替换等），执行脚本随时可取消；多结果分页签，事务跟随编辑器标签页；危险语句（DROP、TRUNCATE、无 WHERE 的修改）执行前确认。Mongo shell 共用同一套执行范围快捷键。
+- **SQL 编辑器**：语法高亮与库表列补全；支持 `Ctrl+Enter` 执行选中内容或光标所在语句、`Ctrl+\` 执行当前行、`Ctrl+Shift+\` 执行到光标处、`F5` 全部执行、`Ctrl+Shift+E` 解释执行计划（MySQL / PostgreSQL / ClickHouse / SQLite），提供大小写转换（`Ctrl+Shift+U` / `Ctrl+Shift+L`）、打开/保存 SQL 文件（`Ctrl+O` / `Ctrl+S`）及完整编辑器右键菜单（格式化、注释、查找替换等），执行脚本随时可取消；多结果分页签（可固定或关闭，固定的标签不会被之后的执行替换），事务跟随编辑器标签页；危险语句（DROP、TRUNCATE、无 WHERE 的修改）执行前确认。Mongo shell 共用同一套执行范围快捷键。
 - **表格浏览与编辑**：分页、可视化筛选（括号分组、快速筛选）与排序，按数据类型着色；双击修改、新增与删除，保存时一个事务提交；导出 CSV / TSV / Excel / JSON / INSERT，导入 CSV。
 - **MongoDB 与 Redis**：MongoDB 文档表格（子文档可展开）、索引视图、mongosh 风格查询编辑器、修改后保存写入、导入 JSON / CSV；Redis 键浏览（按模式与类型扫描）、各类型值编辑与命令行。
 - **连接迁移**：从 **Navicat**（含 MongoDB 副本集）和 **dbx** 导入数据库连接。

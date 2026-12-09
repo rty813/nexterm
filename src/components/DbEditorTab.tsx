@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlignLeft, Download, FileInput, FolderOpen, History, Play, PlayCircle, Save, Square, Trash2 } from "lucide-react";
+import { AlignLeft, Download, FileInput, FolderOpen, History, Pin, Play, PlayCircle, Save, Square, Trash2, X } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
 import type { DbInfo, QueryEvent, ResultSet, StmtInfo } from "../types/db";
@@ -24,6 +24,19 @@ interface StmtResult {
   error?: string;
   ms: number;
 }
+
+/** A result set shown as a tab. Tabs outlive the run that made them: a normal run replaces the
+ * unpinned ones, "run in new tab" keeps them all. */
+interface ResultTab {
+  id: string;
+  /** "Result N": numbered per editor tab, restarting when no tabs are left. */
+  n: number;
+  set: ResultSet;
+  sql: string;
+  pinned: boolean;
+}
+
+const MESSAGES = "messages";
 
 interface Props {
   paneId: string;
@@ -59,8 +72,14 @@ export const DbEditorTab: React.FC<Props> = ({
   const [sql, setSql] = useState(initialSql);
   const [database, setDatabase] = useState(initialDatabase || info.database);
   const [schema] = useState(initialSchema);
+  /** Statements of the latest run (the "messages" tab). */
   const [results, setResults] = useState<StmtResult[]>([]);
-  const [activeResult, setActiveResult] = useState(0);
+  const [tabs, setTabs] = useState<ResultTab[]>([]);
+  /** A result tab id or MESSAGES. */
+  const [activeResult, setActiveResult] = useState<string>(MESSAGES);
+  const tabsRef = useRef<ResultTab[]>([]);
+  tabsRef.current = tabs;
+  const tabCounter = useRef(0);
   const [running, setRunning] = useState<string | null>(null);
   const [mark, setMark] = useState<{ from: number; to: number; error?: boolean } | null>(null);
   const [inTx, setInTx] = useState(false);
@@ -107,8 +126,18 @@ export const DbEditorTab: React.FC<Props> = ({
     });
   };
 
+  /** Before a run: keep the pinned tabs (or all of them for "run in new tab"). */
+  const startResults = (keepAll: boolean) => {
+    const kept = keepAll ? tabsRef.current : tabsRef.current.filter((x) => x.pinned);
+    if (!kept.length) tabCounter.current = 0;
+    setTabs(kept);
+    setResults([]);
+    setActiveResult(MESSAGES);
+    setSummary("");
+  };
+
   const execute = useCallback(
-    async (text: string, offset: number, noMark = false) => {
+    async (text: string, offset: number, noMark = false, newTab = false) => {
       if (!text.trim() || running) return;
       let stmts: StmtInfo[] = [];
       try {
@@ -126,10 +155,9 @@ export const DbEditorTab: React.FC<Props> = ({
       }
       const execId = `${tabId}-${Date.now()}`;
       setRunning(execId);
-      setResults([]);
-      setActiveResult(0);
-      setSummary("");
+      startResults(newTab);
       const collected: StmtResult[] = [];
+      let shownFirst = false;
       let failed = false;
       const started = Date.now();
       const onEvent = (e: QueryEvent) => {
@@ -141,16 +169,22 @@ export const DbEditorTab: React.FC<Props> = ({
           const r: StmtResult = { index: e.index, sql: piece, sets: e.type === "result" ? e.results : [], error: e.type === "error" ? e.message : undefined, ms: e.ms };
           collected.push(r);
           setResults([...collected]);
+          const fresh: ResultTab[] = r.sets
+            .filter((set) => set.columns.length > 0)
+            .map((set, k) => ({ id: `${execId}-${e.index}-${k}`, n: ++tabCounter.current, set, sql: piece, pinned: false }));
+          if (fresh.length) {
+            setTabs((cur) => [...cur, ...fresh]);
+            // Show the first result with rows.
+            if (!shownFirst) {
+              shownFirst = true;
+              setActiveResult(fresh[0].id);
+            }
+          }
           if (e.type === "error") {
             failed = true;
             if (s && !noMark) setMark({ from: offset + s.start, to: offset + s.end, error: true });
           } else if (s?.tx === "begin") setInTx(true);
           else if (s?.tx === "commit" || s?.tx === "rollback") setInTx(false);
-          // Show the first result with rows.
-          setActiveResult((cur) => {
-            const firstRows = collected.flatMap((x) => x.sets).findIndex((set) => set.columns.length > 0);
-            return firstRows >= 0 ? firstRows : cur;
-          });
         } else if (e.type === "done") {
           setSummary(e.cancelled ? t("db.run.cancelled") : t("db.run.done", { count: collected.length, ms: e.ms }));
         }
@@ -172,7 +206,7 @@ export const DbEditorTab: React.FC<Props> = ({
     [paneId, tabId, database, running]
   );
 
-  const run = async (mode: RunMode) => {
+  const run = async (mode: RunMode, newTab = false) => {
     const view = handle.current.view;
     if (!view) return;
     let ranges: StmtInfo[] = [];
@@ -182,7 +216,7 @@ export const DbEditorTab: React.FC<Props> = ({
       /* run everything */
     }
     const { text, offset } = textToRun(view, ranges, mode);
-    void execute(text, offset);
+    void execute(text, offset, false, newTab);
   };
 
   /** EXPLAIN the selection or the statement at the cursor (the plan is a result set; nothing is marked). */
@@ -237,7 +271,7 @@ export const DbEditorTab: React.FC<Props> = ({
     if (!path || running) return;
     const execId = `${tabId}-file-${Date.now()}`;
     setRunning(execId);
-    setResults([]);
+    startResults(false);
     setSummary(t("db.file.running"));
     try {
       const r = await db.runFile(paneId, { tabId, execId, path, database, stopOnError: true }, (p) => {
@@ -259,6 +293,7 @@ export const DbEditorTab: React.FC<Props> = ({
     const hasSel = !v.state.selection.main.empty;
     const items: MenuItem[] = [
       { label: t("db.run.current"), shortcut: "Ctrl+Enter", disabled: busy, onClick: () => void run("statement") },
+      { label: t("db.run.newTab"), shortcut: "Alt+Enter", disabled: busy, onClick: () => void run("statement", true) },
       { label: t("db.run.line"), shortcut: "Ctrl+\\", disabled: busy, onClick: () => void run("line") },
       { label: t("db.run.toCursor"), shortcut: "Ctrl+Shift+\\", disabled: busy, onClick: () => void run("toCursor") },
       { label: t("db.run.all"), shortcut: "F5", disabled: busy, onClick: () => void run("all") },
@@ -285,10 +320,34 @@ export const DbEditorTab: React.FC<Props> = ({
     openMenu(e, items);
   };
 
-  // Results: every result set with rows gets a tab; one "messages" tab lists each statement.
-  const sets = results.flatMap((r) => r.sets.filter((s) => s.columns.length > 0).map((s) => ({ s, r })));
-  const messagesTab = sets.length;
-  const shown = activeResult < sets.length ? sets[activeResult] : null;
+  // Results: every result set with rows gets a tab; one "messages" tab lists each statement of the latest run.
+  const shown = tabs.find((x) => x.id === activeResult) ?? null;
+
+  const closeTabs = (drop: (x: ResultTab) => boolean) => {
+    const cur = tabsRef.current;
+    const next = cur.filter((x) => !drop(x));
+    if (!next.some((x) => x.id === activeResult)) {
+      // Activate the neighbour of the closed active tab, else messages.
+      const at = cur.findIndex((x) => x.id === activeResult);
+      const after = cur.slice(at + 1).find((x) => next.includes(x)) ?? cur.slice(0, Math.max(at, 0)).reverse().find((x) => next.includes(x));
+      setActiveResult(after?.id ?? MESSAGES);
+    }
+    if (!next.length) tabCounter.current = 0;
+    setTabs(next);
+  };
+  const togglePin = (id: string) => setTabs((cur) => cur.map((x) => (x.id === id ? { ...x, pinned: !x.pinned } : x)));
+
+  const tabMenu = (e: React.MouseEvent, tab: ResultTab) => {
+    e.preventDefault();
+    openMenu(e.nativeEvent, [
+      { label: tab.pinned ? t("db.result.unpin") : t("db.result.pin"), onClick: () => togglePin(tab.id) },
+      { type: "separator" },
+      { label: t("db.result.close"), onClick: () => closeTabs((x) => x.id === tab.id) },
+      { label: t("db.result.closeOthers"), disabled: tabs.length < 2, onClick: () => closeTabs((x) => x.id !== tab.id) },
+      { label: t("db.result.closeUnpinned"), disabled: !tabs.some((x) => !x.pinned), onClick: () => closeTabs((x) => !x.pinned) },
+      { label: t("db.result.closeAll"), onClick: () => closeTabs(() => true) },
+    ]);
+  };
 
   // Splitter between editor and results.
   const dragging = useRef(false);
@@ -374,6 +433,7 @@ export const DbEditorTab: React.FC<Props> = ({
               defaultSchema={schema || undefined}
               placeholder={t("db.editorPlaceholder")}
               onRun={(mode) => void run(mode)}
+              onRunNewTab={() => void run("statement", true)}
               onExplain={canExplain(engine) ? () => void explain() : undefined}
               onFormat={() => void format()}
               onOpenFile={() => void openFile()}
@@ -423,12 +483,43 @@ export const DbEditorTab: React.FC<Props> = ({
         <div className="db-hsplit" onMouseDown={() => (dragging.current = true)} />
         <div className="db-results">
           <div className="db-result-tabs">
-            {sets.map((x, i) => (
-              <button key={i} type="button" className={`db-result-tab ${i === activeResult ? "active" : ""}`} onClick={() => setActiveResult(i)} title={x.r.sql}>
-                {t("db.result.n", { n: i + 1 })} <em>{x.s.rows.length.toLocaleString()}{x.s.truncated ? "+" : ""}</em>
-              </button>
+            {tabs.map((x) => (
+              <div
+                key={x.id}
+                role="tab"
+                className={`db-result-tab closable ${x.id === activeResult ? "active" : ""} ${x.pinned ? "pinned" : ""}`}
+                onClick={() => setActiveResult(x.id)}
+                onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+                onAuxClick={(e) => e.button === 1 && closeTabs((y) => y.id === x.id)}
+                onContextMenu={(e) => tabMenu(e, x)}
+                title={x.sql}
+              >
+                {x.pinned && (
+                  <span
+                    className="db-result-pin"
+                    title={t("db.result.unpin")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePin(x.id);
+                    }}
+                  >
+                    <Pin size={11} />
+                  </span>
+                )}
+                {t("db.result.n", { n: x.n })} <em>{x.set.rows.length.toLocaleString()}{x.set.truncated ? "+" : ""}</em>
+                <span
+                  className="db-result-close"
+                  title={t("db.result.close")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeTabs((y) => y.id === x.id);
+                  }}
+                >
+                  <X size={11} />
+                </span>
+              </div>
             ))}
-            <button type="button" className={`db-result-tab ${activeResult === messagesTab ? "active" : ""}`} onClick={() => setActiveResult(messagesTab)}>
+            <button type="button" className={`db-result-tab ${activeResult === MESSAGES ? "active" : ""}`} onClick={() => setActiveResult(MESSAGES)}>
               {t("db.result.messages")}
               {results.some((r) => r.error) && <em className="db-err-dot">!</em>}
             </button>
@@ -436,15 +527,15 @@ export const DbEditorTab: React.FC<Props> = ({
             {running && <span className="db-running">{t("db.run.running")}</span>}
             {!running && summary && <span className="db-summary">{summary}</span>}
             {shown && (
-              <button type="button" className="btn-ghost btn-xs" title={t("db.export.title")} onClick={() => setExportSql(shown.r.sql)}>
+              <button type="button" className="btn-ghost btn-xs" title={t("db.export.title")} onClick={() => setExportSql(shown.sql)}>
                 <Download size={13} />
               </button>
             )}
           </div>
           {shown ? (
             <>
-              <DbResultGrid columns={shown.s.columns} rowCount={shown.s.rows.length} rowAt={(i) => shown.s.rows[i]} onOpenCell={(row, col) => setViewer({ set: shown.s, row, col })} />
-              {shown.s.truncated && <div className="db-truncated">{t("db.result.truncated", { count: MAX_ROWS })}</div>}
+              <DbResultGrid key={shown.id} columns={shown.set.columns} rowCount={shown.set.rows.length} rowAt={(i) => shown.set.rows[i]} onOpenCell={(row, col) => setViewer({ set: shown.set, row, col })} />
+              {shown.set.truncated && <div className="db-truncated">{t("db.result.truncated", { count: MAX_ROWS })}</div>}
             </>
           ) : (
             <div className="db-messages">

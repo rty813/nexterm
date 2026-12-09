@@ -127,6 +127,8 @@ interface DbSqlEditorProps {
   placeholder?: string;
   /** Ctrl+Enter (statement), Ctrl+\ (line), Ctrl+Shift+\ (to cursor), F5 / Ctrl+Shift+Enter (all). */
   onRun?: (mode: RunMode) => void;
+  /** Alt+Enter: the selection or the statement at the cursor, its results in new tabs. */
+  onRunNewTab?: () => void;
   /** Ctrl+Shift+E. */
   onExplain?: () => void;
   onFormat?: () => void;
@@ -144,14 +146,14 @@ interface DbSqlEditorProps {
 
 /** A CodeMirror 6 editor for SQL or JSON. */
 export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
-  value, onChange, language, schema, defaultSchema, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu, handle, readOnly, mark, autoFocus,
+  value, onChange, language, schema, defaultSchema, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
 }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
-  const cb = useRef({ onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
-  cb.current = { onChange, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
+  const cb = useRef({ onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
+  cb.current = { onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
 
   const langExtension = (): Extension =>
     language === "json"
@@ -167,7 +169,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
       cb.current.onRun(mode);
       return true;
     };
-    const call = (name: "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
+    const call = (name: "onRunNewTab" | "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
       const f = cb.current[name];
       if (!f) return false;
       f();
@@ -189,6 +191,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([
           { key: "Mod-Enter", run: run("statement") },
+          { key: "Alt-Enter", run: call("onRunNewTab"), preventDefault: true },
           { key: "Mod-\\", run: run("line"), preventDefault: true },
           { key: "Shift-Mod-\\", run: run("toCursor"), preventDefault: true },
           { key: "F5", run: run("all") },

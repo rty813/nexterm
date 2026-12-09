@@ -666,6 +666,35 @@
   color: var(--fg-strong);
   background: var(--bg-selected);
 }
+.db-result-tab.closable {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  user-select: none;
+}
+.db-result-pin,
+.db-result-close {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 3px;
+  padding: 1px;
+}
+.db-result-pin {
+  color: var(--accent);
+}
+.db-result-close {
+  margin-left: 2px;
+  visibility: hidden;
+}
+.db-result-tab.closable:hover .db-result-close,
+.db-result-tab.closable.active .db-result-close {
+  visibility: visible;
+}
+.db-result-close:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.2));
+  color: var(--fg-strong);
+}
 .db-err-dot {
   color: var(--danger, #e06c75) !important;
   font-weight: 700;
