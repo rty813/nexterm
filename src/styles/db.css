@@ -7,7 +7,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   color: var(--fg-primary);
   outline: none;
   font-size: 12.5px;
@@ -86,7 +86,7 @@
   min-height: 30px;
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   scrollbar-width: thin;
 }
 .db-tab {
@@ -104,7 +104,7 @@
   background: var(--bg-hover);
 }
 .db-tab.active {
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   color: var(--fg-strong);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -296,7 +296,7 @@
   border-top: 1px solid var(--border-subtle);
   color: var(--fg-muted);
   font-size: 11.5px;
-  background: var(--bg-panel);
+  background: var(--bg-surface);
 }
 .db-statusbar > span:first-child {
   overflow: hidden;
@@ -401,7 +401,7 @@
   outline: none;
   font-family: var(--font-mono);
   font-size: 12px;
-  background: var(--bg-base);
+  background: var(--bg-canvas);
 }
 .db-grid-canvas {
   position: relative;
@@ -411,7 +411,7 @@
   top: 0;
   height: 24px;
   z-index: 3;
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   border-bottom: 1px solid var(--border-strong);
 }
 .db-row {
@@ -445,7 +445,7 @@
   justify-content: flex-end;
   padding-right: 6px;
   color: var(--fg-muted);
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   border-right: 1px solid var(--border-subtle);
   font-size: 11px;
   box-sizing: border-box;
@@ -663,7 +663,7 @@
   padding: 0 6px;
   min-height: 28px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   overflow-x: auto;
 }
 .db-result-tab {
@@ -833,7 +833,7 @@
 .db-sql-preview {
   font-family: var(--font-mono);
   font-size: 12px;
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm, 4px);
   padding: 8px 10px;
@@ -1112,7 +1112,7 @@
   flex-direction: column;
   font-family: var(--font-mono);
   font-size: 12px;
-  background: var(--term-bg, var(--bg-base));
+  background: var(--term-bg, var(--bg-canvas));
   color: var(--term-fg, var(--fg-primary));
 }
 .db-console-log {
@@ -1464,7 +1464,7 @@
   overflow: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm, 4px);
-  background: var(--bg-base);
+  background: var(--bg-canvas);
 }
 .db-fp-sugg {
   display: flex;
@@ -1924,7 +1924,7 @@
   gap: 6px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   min-height: 32px;
   flex-wrap: wrap;
 }
@@ -1944,7 +1944,7 @@
   align-items: center;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-sm, 4px);
-  background: var(--bg-base);
+  background: var(--bg-canvas);
 }
 .db-qfield-main {
   flex: 3 1 240px;

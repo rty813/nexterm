@@ -16,6 +16,7 @@ import {
   Plus,
   Save,
   Search,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -69,6 +70,8 @@ interface SessionSidebarProps {
   openState: Record<string, SessionOpenState>;
   /** Saved sessions, most recently opened first. */
   recentIds: string[];
+  /** Saved sessions, most often opened first. */
+  frequentIds?: string[];
   quickHistory: string[];
   onQuickConnect: (raw: string) => void;
   /** Open the session editor prefilled from a quick connect address, to save it as a new session. */
@@ -77,6 +80,8 @@ interface SessionSidebarProps {
   onForgetQuickConnect: (raw: string) => void;
   recentOpen: boolean;
   onToggleRecent: () => void;
+  frequentOpen?: boolean;
+  onToggleFrequent?: () => void;
   onOpenInSplit: (session: SessionConfig) => void;
   onCreateSession: () => void;
   onEditSession: (session: SessionConfig) => void;
@@ -133,12 +138,15 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onFocusPluginSession,
   openState,
   recentIds,
+  frequentIds = [],
   quickHistory,
   onQuickConnect,
   onSaveQuickConnect,
   onForgetQuickConnect,
   recentOpen,
   onToggleRecent,
+  frequentOpen = true,
+  onToggleFrequent,
   onOpenInSplit,
   onCreateSession,
   onEditSession,
@@ -405,6 +413,37 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     [recentIds, sessions]
   );
 
+  /** Most used sessions, in that order (the same row may also appear under "Recent"). */
+  const frequent = useMemo(
+    () =>
+      frequentIds
+        .slice(0, 5)
+        .map((id) => sessions.find((s) => s.id === id))
+        .filter((s): s is SessionConfig => Boolean(s)),
+    [frequentIds, sessions]
+  );
+
+  /** One collapsible section above the tree ("Recent", "Frequent"). */
+  const renderSection = (
+    key: string,
+    icon: React.ReactNode,
+    label: string,
+    title: string,
+    open: boolean,
+    onToggle: () => void,
+    rows: React.ReactNode[]
+  ) =>
+    rows.length > 0 ? (
+      <div className="tree-folder-block sidebar-section" key={key}>
+        <div className="tree-folder-row" style={{ paddingLeft: "8px" }} title={title} onClick={onToggle}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {icon}
+          <span className="folder-name">{label}</span>
+        </div>
+        {open && <div className="tree-folder-children">{rows}</div>}
+      </div>
+    ) : null;
+
   const toggleFolder = (fullPath: string) => {
     setCollapsedPaths((prev) => ({
       ...prev,
@@ -533,7 +572,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   };
 
   /** `inTree`: a row of the folder tree, where things can be dropped (not "Recent"). */
-  const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean): React.ReactNode => {
+  const renderSession = (s: SessionConfig, depth: number, key: string, inTree: boolean, showUses = false): React.ReactNode => {
     const isSelected = s.id === selectedSessionId;
     const hintKey = `session:${s.id}`;
     const open = openState[s.id];
@@ -589,6 +628,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           <span className="session-row-label">{s.label}</span>
           <span className="session-row-sub">{subtext}</span>
         </div>
+        {showUses && used && <span className="session-row-uses" title={usedText}>{used.count}</span>}
         {showHoverActions && (
           <div className="session-row-actions" onClick={(e) => e.stopPropagation()}>
             <button
@@ -794,6 +834,16 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )}
           </div>
         )}
+        {!filter.trim() &&
+          renderSection(
+            "frequent",
+            <Star size={13} className="frequent-icon" />,
+            t("sidebar.frequent"),
+            t("sidebar.frequentHint"),
+            frequentOpen,
+            () => onToggleFrequent?.(),
+            frequent.map((s) => renderSession(s, 1, `frequent-${s.id}`, false, true))
+          )}
         {renderCreating("", 0)}
         {tree.length === 0 && !creating && !plugins.sessionSources().length ? (
           <div className="sidebar-empty">{t("sidebar.empty")}</div>

@@ -103,7 +103,9 @@ import { paneCwd } from "./utils/paneCwd";
 import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
-import { usePersistentUiState } from "./hooks/usePersistentUiState";
+import { PANEL_WIDTH_LIMITS, clampPanelWidth, usePersistentUiState, type PanelKey } from "./hooks/usePersistentUiState";
+import type { PanelResize } from "./components/PanelResizeHandle";
+import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
 import {
@@ -115,6 +117,7 @@ import {
   moveGroupSessions,
   movedGroupPath,
   parentGroup,
+  rankSessionsByUse,
   remapTargets,
   removeGroupSessions,
   removeTargets,
@@ -225,14 +228,26 @@ export const App: React.FC = () => {
     setQuickBarOpen,
     setQuickBarRows,
     setSidebarRecentOpen,
+    setSidebarFrequentOpen,
     setSenderOpen,
     setHistoryOpen,
     setFilesOpen,
     setMonitorOpen,
+    setMonitorWidth,
+    setPanelWidth,
+    setMonitorIntervalMs,
+    setMonitorAlerts,
     setPortForwardOpen,
     setTmuxOpen,
   } = usePersistentUiState(currentWindowLabel() === "main");
   const { sidebarOpen, sidebarWidth, senderOpen, historyOpen, filesOpen, monitorOpen, portForwardOpen, tmuxOpen } = ui;
+  const monitorWidth = ui.monitorWidth;
+  const panelResize = (key: PanelKey): PanelResize => ({
+    width: ui.panelWidths[key] ?? PANEL_WIDTH_LIMITS[key].def,
+    onChange: (w) => setPanelWidth(key, w),
+    clamp: (w) => clampPanelWidth(key, w),
+    defaultWidth: PANEL_WIDTH_LIMITS[key].def,
+  });
   // With no quick commands the bar stays out of the way, unless asked for (to add one).
   const [quickBarAsked, setQuickBarAsked] = useState(false);
   const quickBarOpen = ui.quickBarOpen && (allQuickCommands.length > 0 || quickBarAsked);
@@ -541,11 +556,13 @@ export const App: React.FC = () => {
   const [sessionUsage, setSessionUsage] = useState<Record<string, { count: number; lastUsed: number }>>({});
   /** Saved sessions, most recently opened first. */
   const recentSessionIds = useMemo(
-    () =>
-      Object.entries(sessionUsage)
-        .filter(([id]) => sessions.some((s) => s.id === id))
-        .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
-        .map(([id]) => id),
+    () => rankSessionsByUse(sessions, sessionUsage, "recent", 5),
+    [sessionUsage, sessions]
+  );
+  /** Saved sessions opened most often first (the sidebar's "Frequent" section). */
+  const frequentSessionIds = useMemo(
+    // Twice or more: a session opened once is already under "Recent".
+    () => rankSessionsByUse(sessions, sessionUsage, "frequent", 5, 2),
     [sessionUsage, sessions]
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -957,6 +974,13 @@ export const App: React.FC = () => {
     .filter((l) => l.session.protocol === "adb" && !isLogcatSession(l.session) && l.status === "connected")
     .map((l) => ({ paneId: l.paneId, title: tabTitle(l), summary: sessionTargetSummary(l.session), remote: Boolean(l.session.adb?.via) }));
   const monitorTargets = [...forwardTargets, ...adbTargets];
+  const alertTarget =
+    monitorTargets.find((x) => x.paneId === activeLeaf?.paneId) ?? monitorTargets[0] ?? null;
+  const monitorAlertLevel = useMonitorAlerts(
+    alertTarget?.paneId ?? null,
+    alertTarget?.title ?? "",
+    ui.monitorAlerts,
+  );
   const mirrorTargets = [
     ...adbTargets,
     ...(mirrorSerial ? [{ paneId: `serial:${mirrorSerial.serial}`, title: mirrorSerial.label, summary: mirrorSerial.serial, serial: mirrorSerial.serial }] : []),
@@ -3126,6 +3150,7 @@ export const App: React.FC = () => {
             portForwardOpen={portForwardOpen}
             onTogglePortForward={() => setPortForwardOpen((v) => !v)}
             monitorOpen={monitorOpen}
+            monitorAlertLevel={monitorAlertLevel}
             onToggleMonitor={() => setMonitorOpen((v) => !v)}
             senderOpen={senderOpen}
             onToggleSender={() => {
@@ -3187,12 +3212,15 @@ export const App: React.FC = () => {
                 onFocusPluginSession={focusPluginSession}
                 openState={sessionOpenState}
                 recentIds={recentSessionIds}
+                frequentIds={frequentSessionIds}
                 quickHistory={quickHistory}
                 onQuickConnect={(raw) => handleQuickConnect(raw, false)}
                 onSaveQuickConnect={saveQuickConnect}
                 onForgetQuickConnect={forgetQuickConnect}
                 recentOpen={ui.sidebarRecentOpen}
                 onToggleRecent={() => setSidebarRecentOpen((v) => !v)}
+                frequentOpen={ui.sidebarFrequentOpen}
+                onToggleFrequent={() => setSidebarFrequentOpen((v) => !v)}
                 onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
                 onCreateSession={() =>
                   setSessionModalState({ open: true, editing: null })
@@ -3288,10 +3316,17 @@ export const App: React.FC = () => {
                 : null
             }
             onClose={() => setMonitorOpen(false)}
+            width={monitorWidth}
+            onWidthChange={setMonitorWidth}
+          intervalMs={ui.monitorIntervalMs}
+          onIntervalChange={setMonitorIntervalMs}
+          alerts={ui.monitorAlerts}
+          onAlertsChange={setMonitorAlerts}
           />
         )}
         {mirrorPaneId && (
           <AdbScreenPanel
+            resize={panelResize("mirror")}
             targets={mirrorTargets}
             paneId={mirrorPaneId}
             onPane={setMirrorPaneId}
@@ -3304,6 +3339,7 @@ export const App: React.FC = () => {
         )}
         {adbPanelPaneId && (
           <AdbDevicePanel
+            resize={panelResize("adb")}
             targets={adbTargets}
             paneId={adbPanelPaneId}
             onPane={setAdbPanelPaneId}
@@ -3314,6 +3350,7 @@ export const App: React.FC = () => {
         )}
         {portForwardOpen && (
           <PortForwardPanel
+            resize={panelResize("forward")}
             targets={forwardTargets}
             preferredPaneId={
               forwardPaneId && forwardTargets.some((x) => x.paneId === forwardPaneId)
@@ -3331,6 +3368,7 @@ export const App: React.FC = () => {
         )}
         {senderOpen && (
           <SenderPanel
+            resize={panelResize("sender")}
             items={senders}
             targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
             activePaneId={activeLeaf?.paneId ?? null}
@@ -3351,6 +3389,7 @@ export const App: React.FC = () => {
         )}
         {filesOpen && (
           <SftpPanel
+            resize={panelResize("sftp")}
             targets={sftpTargets}
             preferredPaneId={
               filesPaneId && sftpTargets.some((x) => x.paneId === filesPaneId)
@@ -3378,6 +3417,7 @@ export const App: React.FC = () => {
         )}
         {tmuxOpen && (
           <TmuxPanel
+            resize={panelResize("tmux")}
             targets={tmuxTargets}
             activePaneId={activeLeaf?.paneId ?? null}
             preferredPaneId={tmuxPaneId}
@@ -3391,6 +3431,7 @@ export const App: React.FC = () => {
         )}
         {historyOpen && (
           <HistoryPanel
+            resize={panelResize("history")}
             hasActivePane={Boolean(activeLeaf)}
             activeKey={activeLeaf ? historyKeyOf(activeLeaf.session) : null}
             activeLabel={activeLeaf ? tabTitle(activeLeaf) : ""}

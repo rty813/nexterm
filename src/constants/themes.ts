@@ -204,13 +204,20 @@ function scheme(
   return { id, name, isLight, guiBg, guiPanel, guiFg, accent, termBg, termFg, cursorLocal, cursorRemote, ansi: ansi as ThemeDefinition["ansi"] };
 }
 
-export function applyThemeCssVars(theme: ThemeDefinition): void {
+export function buildThemeCssVars(theme: ThemeDefinition): Record<string, string> {
   const light = theme.isLight;
-  const vars: Record<string, string> = {
+  // Window backdrop behind the floating panels. Light themes already define guiBg a step
+  // darker than guiPanel, so keep guiBg directly (letting custom themes reach pure white).
+  const bgBase = light ? theme.guiBg : `color-mix(in srgb, ${theme.guiBg} 60%, #000)`;
+  return {
     "--bg-app": theme.guiBg,
     "--bg-panel": theme.guiPanel,
-    // Window backdrop behind the floating panels: a step darker than the GUI background.
-    "--bg-base": `color-mix(in srgb, ${theme.guiBg} ${light ? 91 : 60}%, #000)`,
+    "--bg-base": bgBase,
+    // Main content canvas (SQL editor, result grid, file preview): dark themes recess into
+    // --bg-base, while light themes stay bright on guiPanel.
+    "--bg-canvas": light ? theme.guiPanel : bgBase,
+    // Subtle chrome surface inside panes (tab strips, table headers, editor gutters).
+    "--bg-surface": light ? theme.guiBg : theme.guiPanel,
     "--bg-elevated": light ? "#ffffff" : `color-mix(in srgb, ${theme.guiPanel} 94%, #fff)`,
     "--bg-hover": light ? "rgba(0, 0, 0, 0.05)" : "rgba(255, 255, 255, 0.06)",
     "--bg-active": light ? "rgba(0, 0, 0, 0.08)" : "rgba(255, 255, 255, 0.1)",
@@ -229,6 +236,11 @@ export function applyThemeCssVars(theme: ThemeDefinition): void {
       ? "0 0 0 1px rgba(0, 0, 0, 0.08), 0 12px 32px -8px rgba(0, 0, 0, 0.22)"
       : "0 0 0 1px rgba(0, 0, 0, 0.5), 0 16px 40px -8px rgba(0, 0, 0, 0.6)",
   };
+}
+
+export function applyThemeCssVars(theme: ThemeDefinition): void {
+  const light = theme.isLight;
+  const vars = buildThemeCssVars(theme);
   setThemeVars(vars, light);
   // Windows opened later paint their first frame in this theme (see applyCachedThemeVars).
   try {

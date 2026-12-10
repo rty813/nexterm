@@ -7,6 +7,7 @@ import type { AdbAppAction, AdbAppInfo, AdbProcessInfo } from "../types/domain";
 import { formatBytes } from "../utils/serverStats";
 import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import { useContextMenu } from "./ContextMenu";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 interface Target {
   paneId: string;
@@ -24,7 +25,8 @@ export const AdbDevicePanel: React.FC<{
   ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
   onToast: (message: string) => void;
   onClose: () => void;
-}> = ({ targets, paneId, onPane, ask, onToast, onClose }) => {
+  resize?: PanelResize;
+}> = ({ targets, paneId, onPane, ask, onToast, onClose, resize }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [tab, setTab] = useState<Tab>("apps");
@@ -161,6 +163,7 @@ export const AdbDevicePanel: React.FC<{
   return (
     <aside
       className={`side-panel adb-panel ${dragOver ? "drag-over" : ""}`}
+      style={resize ? { width: resize.width } : undefined}
       onDragOver={(e) => {
         if (tab === "apps") {
           e.preventDefault();
@@ -186,6 +189,7 @@ export const AdbDevicePanel: React.FC<{
         })().catch((err) => onToast(String(err)));
       }}
     >
+      {resize && <PanelResizeHandle {...resize} />}
       <div className="side-panel-header">
         <Boxes size={14} />
         <span>{t("adbPanel.title")}</span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_THEMES } from "../constants/themes";
+import { BUILTIN_THEMES, buildThemeCssVars } from "../constants/themes";
 import {
   backgroundCss,
   backgroundOf,
@@ -36,6 +36,30 @@ describe("built-in themes", () => {
   });
   it("mark light GUIs as light", () => {
     for (const t of BUILTIN_THEMES) expect(isLightColor(t.guiPanel), t.id).toBe(t.isLight);
+  });
+});
+
+describe("buildThemeCssVars", () => {
+  it("keeps light themes bright on canvas and lets custom themes be pure white", () => {
+    const gh = BUILTIN_THEMES.find((t) => t.id === "github-light")!;
+    const ghVars = buildThemeCssVars(gh);
+    expect(ghVars["--bg-base"]).toBe(gh.guiBg);
+    expect(ghVars["--bg-canvas"]).toBe(gh.guiPanel);
+    expect(ghVars["--bg-surface"]).toBe(gh.guiBg);
+
+    const allWhite = { ...gh, guiBg: "#ffffff", guiPanel: "#ffffff", termBg: "#ffffff" };
+    const whiteVars = buildThemeCssVars(allWhite);
+    expect(whiteVars["--bg-base"]).toBe("#ffffff");
+    expect(whiteVars["--bg-canvas"]).toBe("#ffffff");
+    expect(whiteVars["--bg-surface"]).toBe("#ffffff");
+  });
+
+  it("keeps dark themes recessed on canvas and panel on surface", () => {
+    const dark = BUILTIN_THEMES.find((t) => t.id === "dige-black")!;
+    const darkVars = buildThemeCssVars(dark);
+    expect(darkVars["--bg-base"]).toBe(`color-mix(in srgb, ${dark.guiBg} 60%, #000)`);
+    expect(darkVars["--bg-canvas"]).toBe(darkVars["--bg-base"]);
+    expect(darkVars["--bg-surface"]).toBe(dark.guiPanel);
   });
 });
 

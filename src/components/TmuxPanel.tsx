@@ -18,6 +18,7 @@ import {
   validSessionName,
   type TmuxListing,
 } from "../utils/tmux";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 export interface TmuxTarget {
   paneId: string;
@@ -42,7 +43,8 @@ export const TmuxPanel: React.FC<{
   onType: (paneId: string, line: string) => void;
   onOpenInNewTab: (paneId: string, startupCommand: string) => void;
   onClose: () => void;
-}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, onClose }) => {
+  resize?: PanelResize;
+}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, onClose, resize }) => {
   const { t } = useTranslation();
   const has = useCallback((id: string | null): id is string => Boolean(id && targets.some((x) => x.paneId === id)), [targets]);
 
@@ -174,7 +176,8 @@ export const TmuxPanel: React.FC<{
   const installed = listing?.installed !== false;
 
   return (
-    <aside className="side-panel tmux-panel">
+    <aside className="side-panel tmux-panel" style={resize ? { width: resize.width } : undefined}>
+      {resize && <PanelResizeHandle {...resize} />}
       <div className="side-panel-header">
         <Layers size={14} /> {t("tmux.title")}
         <span className="tmux-header-actions">
