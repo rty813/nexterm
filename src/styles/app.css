@@ -6950,15 +6950,6 @@ html.ctxmenu-host #root {
   position: relative;
   min-width: 240px;
 }
-.mirror-resize {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 5px;
-  cursor: ew-resize;
-  z-index: 5;
-}
 .mirror-target {
   display: flex;
   gap: 6px;

@@ -4,6 +4,7 @@ import { Copy, History, Play, Trash2, X } from "lucide-react";
 import { commandHistory } from "../utils/commandHistory";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 /** Docked list of the command history (WindTerm History pane): search, send, copy, delete. */
 export const HistoryPanel: React.FC<{
@@ -15,7 +16,8 @@ export const HistoryPanel: React.FC<{
   /** Type the command into the active pane; `run` adds Enter. */
   onInsert: (command: string, run: boolean) => void;
   onClose: () => void;
-}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, onClose }) => {
+  resize?: PanelResize;
+}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, onClose, resize }) => {
   const { t } = useTranslation();
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
@@ -31,7 +33,8 @@ export const HistoryPanel: React.FC<{
   }, [query, version, scoped, activeKey]);
 
   return (
-    <aside className="side-panel history-panel">
+    <aside className="side-panel history-panel" style={resize ? { width: resize.width } : undefined}>
+      {resize && <PanelResizeHandle {...resize} />}
       <div className="side-panel-header">
         <History size={14} /> {t("history.title")}
         <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Copy, Pause, Play, Plus, Save, Send, Square, Trash2, X } from "lucide-react";
 import type { SenderItem } from "../types/domain";
 import { joinPackets, parseHexPackets, withEol } from "../utils/hexSend";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 /** A pane the sender can type into. */
 export interface SenderTarget {
@@ -52,7 +53,8 @@ export const SenderPanel: React.FC<{
   /** Send raw text or bytes (no line ending added) to the given panes. */
   onSend: (paneIds: string[], data: string | Uint8Array) => void;
   onClose: () => void;
-}> = ({ items, targets, activePaneId, preferredPaneId, onChange, onSend, onClose }) => {
+  resize?: PanelResize;
+}> = ({ items, targets, activePaneId, preferredPaneId, onChange, onSend, onClose, resize }) => {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SenderItem>(() => items[0] ?? newSender());
   const [selected, setSelected] = useState<Set<string>>(() => new Set(preferredPaneId ? [preferredPaneId] : []));
@@ -157,7 +159,8 @@ export const SenderPanel: React.FC<{
     });
 
   return (
-    <aside className="side-panel sender-panel">
+    <aside className="side-panel sender-panel" style={resize ? { width: resize.width } : undefined}>
+      {resize && <PanelResizeHandle {...resize} />}
       <div className="side-panel-header">
         <Send size={14} /> {t("sender.title")}
         <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>

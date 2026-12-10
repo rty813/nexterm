@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRightLeft, Copy, Play, Save, Square, X } from "lucide-react";
 import { backend, isTauriRuntime, type TunnelStatus } from "../services/backend";
 import type { TunnelConfig } from "../types/domain";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 /** A connected SSH tab the panel can forward through. */
 export interface ForwardTarget {
@@ -45,7 +46,8 @@ export const PortForwardPanel: React.FC<{
   preferredPaneId: string | null;
   onClose: () => void;
   onSaveRule: (sessionId: string, rule: TunnelConfig) => void;
-}> = ({ targets, preferredPaneId, onClose, onSaveRule }) => {
+  resize?: PanelResize;
+}> = ({ targets, preferredPaneId, onClose, onSaveRule, resize }) => {
   const { t } = useTranslation();
   const [paneId, setPaneId] = useState<string | null>(null);
   const [running, setRunning] = useState<TunnelStatus[]>([]);
@@ -111,7 +113,8 @@ export const PortForwardPanel: React.FC<{
   const set = (patch: Partial<TunnelConfig>) => setDraft((d) => ({ ...d, ...patch }));
 
   return (
-    <aside className="side-panel forward-panel">
+    <aside className="side-panel forward-panel" style={resize ? { width: resize.width } : undefined}>
+      {resize && <PanelResizeHandle {...resize} />}
       <div className="side-panel-header">
         <ArrowRightLeft size={14} />
         <span>{t("forward.title")}</span>

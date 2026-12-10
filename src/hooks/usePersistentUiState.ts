@@ -25,6 +25,40 @@ export interface UiState {
   monitorAlerts: MonitorAlertSettings;
   portForwardOpen: boolean;
   tmuxOpen: boolean;
+  /** Widths of the other docked panels (dragged on their left edge); missing = the panel's default. */
+  panelWidths: Partial<Record<PanelKey, number>>;
+}
+
+/** Docked right-hand panels with a draggable width (the server monitor keeps `monitorWidth`). */
+export type PanelKey = "sftp" | "sender" | "history" | "forward" | "tmux" | "adb" | "mirror";
+
+export const PANEL_WIDTH_LIMITS: Record<PanelKey, { def: number; min: number; max: number }> = {
+  sftp: { def: 400, min: 300, max: 900 },
+  sender: { def: 330, min: 260, max: 720 },
+  history: { def: 330, min: 260, max: 720 },
+  forward: { def: 330, min: 260, max: 720 },
+  tmux: { def: 330, min: 260, max: 720 },
+  adb: { def: 330, min: 260, max: 720 },
+  mirror: { def: 360, min: 240, max: 900 },
+};
+
+/** Clamps a panel width into that panel's range; anything unusable falls back to its default. */
+export function clampPanelWidth(key: PanelKey, n: unknown): number {
+  const { def, min, max } = PANEL_WIDTH_LIMITS[key];
+  const width = Number(n);
+  if (!Number.isFinite(width) || width <= 0) return def;
+  return Math.min(max, Math.max(min, Math.round(width)));
+}
+
+/** Keeps the known panels with a usable saved width. */
+export function normalizePanelWidths(src: unknown): Partial<Record<PanelKey, number>> {
+  const out: Partial<Record<PanelKey, number>> = {};
+  if (!src || typeof src !== "object") return out;
+  for (const key of Object.keys(PANEL_WIDTH_LIMITS) as PanelKey[]) {
+    const v = (src as Record<string, unknown>)[key];
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) out[key] = clampPanelWidth(key, v);
+  }
+  return out;
 }
 
 export const MONITOR_WIDTH_MIN = 260;
@@ -65,6 +99,7 @@ export const UI_DEFAULTS: UiState = {
   monitorAlerts: MONITOR_ALERT_DEFAULTS,
   portForwardOpen: false,
   tmuxOpen: false,
+  panelWidths: {},
 };
 
 /** Merges saved ui_state.json over the current state, keeping only well-typed values. */
@@ -73,7 +108,7 @@ export function mergeUiState(cur: UiState, saved: unknown): UiState {
   const src = saved as Record<string, unknown>;
   const next = { ...cur };
   for (const key of Object.keys(UI_DEFAULTS) as (keyof UiState)[]) {
-    if (key === "sidebarWidth" || key === "quickBarRows" || key === "monitorWidth" || key === "monitorIntervalMs" || key === "monitorAlerts") continue;
+    if (key === "sidebarWidth" || key === "quickBarRows" || key === "monitorWidth" || key === "monitorIntervalMs" || key === "monitorAlerts" || key === "panelWidths") continue;
     if (typeof src[key] === "boolean") (next as Record<string, unknown>)[key] = src[key];
   }
   const width = Number(src.sidebarWidth);
@@ -82,6 +117,7 @@ export function mergeUiState(cur: UiState, saved: unknown): UiState {
   if (src.monitorWidth != null) next.monitorWidth = clampMonitorWidth(src.monitorWidth);
   if (src.monitorIntervalMs != null) next.monitorIntervalMs = normalizeMonitorInterval(src.monitorIntervalMs);
   if (src.monitorAlerts != null) next.monitorAlerts = normalizeMonitorAlerts(src.monitorAlerts);
+  if (src.panelWidths != null) next.panelWidths = normalizePanelWidths(src.panelWidths);
   return next;
 }
 
@@ -131,5 +167,7 @@ export function usePersistentUiState(persist: boolean) {
     setMonitorAlerts: set("monitorAlerts"),
     setPortForwardOpen: set("portForwardOpen"),
     setTmuxOpen: set("tmuxOpen"),
+    setPanelWidth: (key: PanelKey, width: number) =>
+      setUi((cur) => ({ ...cur, panelWidths: { ...cur.panelWidths, [key]: clampPanelWidth(key, width) } })),
   };
 }

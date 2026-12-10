@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 import { downloadDir as systemDownloadDir } from "@tauri-apps/api/path";
 import {
   ArrowLeft,
@@ -178,7 +179,9 @@ export const SftpPanel: React.FC<{
   embedded?: boolean;
   /** Bumped when the embedded pane reconnects: list again. */
   reloadKey?: number;
-}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose, embedded, reloadKey }) => {
+  /** Draggable width when docked (not embedded). */
+  resize?: PanelResize;
+}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose, embedded, reloadKey, resize }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
 
@@ -870,7 +873,13 @@ export const SftpPanel: React.FC<{
   const totalSpeed = transfers.reduce((n, x) => n + (x.state === "running" ? x.speed : 0), 0);
 
   return (
-    <aside className={`side-panel sftp-panel ${embedded ? "sftp-embedded" : ""}`} onKeyDown={onKeyDown} tabIndex={-1}>
+    <aside
+      className={`side-panel sftp-panel ${embedded ? "sftp-embedded" : ""}`}
+      style={resize && !embedded ? { width: resize.width } : undefined}
+      onKeyDown={onKeyDown}
+      tabIndex={-1}
+    >
+      {resize && !embedded && <PanelResizeHandle {...resize} />}
       {!embedded && (
       <div className="side-panel-header">
         <HardDrive size={14} /> {t("sftp.title")}

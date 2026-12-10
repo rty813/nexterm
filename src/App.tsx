@@ -103,7 +103,8 @@ import { paneCwd } from "./utils/paneCwd";
 import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
-import { usePersistentUiState } from "./hooks/usePersistentUiState";
+import { PANEL_WIDTH_LIMITS, clampPanelWidth, usePersistentUiState, type PanelKey } from "./hooks/usePersistentUiState";
+import type { PanelResize } from "./components/PanelResizeHandle";
 import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
@@ -233,6 +234,7 @@ export const App: React.FC = () => {
     setFilesOpen,
     setMonitorOpen,
     setMonitorWidth,
+    setPanelWidth,
     setMonitorIntervalMs,
     setMonitorAlerts,
     setPortForwardOpen,
@@ -240,6 +242,12 @@ export const App: React.FC = () => {
   } = usePersistentUiState(currentWindowLabel() === "main");
   const { sidebarOpen, sidebarWidth, senderOpen, historyOpen, filesOpen, monitorOpen, portForwardOpen, tmuxOpen } = ui;
   const monitorWidth = ui.monitorWidth;
+  const panelResize = (key: PanelKey): PanelResize => ({
+    width: ui.panelWidths[key] ?? PANEL_WIDTH_LIMITS[key].def,
+    onChange: (w) => setPanelWidth(key, w),
+    clamp: (w) => clampPanelWidth(key, w),
+    defaultWidth: PANEL_WIDTH_LIMITS[key].def,
+  });
   // With no quick commands the bar stays out of the way, unless asked for (to add one).
   const [quickBarAsked, setQuickBarAsked] = useState(false);
   const quickBarOpen = ui.quickBarOpen && (allQuickCommands.length > 0 || quickBarAsked);
@@ -3318,6 +3326,7 @@ export const App: React.FC = () => {
         )}
         {mirrorPaneId && (
           <AdbScreenPanel
+            resize={panelResize("mirror")}
             targets={mirrorTargets}
             paneId={mirrorPaneId}
             onPane={setMirrorPaneId}
@@ -3330,6 +3339,7 @@ export const App: React.FC = () => {
         )}
         {adbPanelPaneId && (
           <AdbDevicePanel
+            resize={panelResize("adb")}
             targets={adbTargets}
             paneId={adbPanelPaneId}
             onPane={setAdbPanelPaneId}
@@ -3340,6 +3350,7 @@ export const App: React.FC = () => {
         )}
         {portForwardOpen && (
           <PortForwardPanel
+            resize={panelResize("forward")}
             targets={forwardTargets}
             preferredPaneId={
               forwardPaneId && forwardTargets.some((x) => x.paneId === forwardPaneId)
@@ -3357,6 +3368,7 @@ export const App: React.FC = () => {
         )}
         {senderOpen && (
           <SenderPanel
+            resize={panelResize("sender")}
             items={senders}
             targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
             activePaneId={activeLeaf?.paneId ?? null}
@@ -3377,6 +3389,7 @@ export const App: React.FC = () => {
         )}
         {filesOpen && (
           <SftpPanel
+            resize={panelResize("sftp")}
             targets={sftpTargets}
             preferredPaneId={
               filesPaneId && sftpTargets.some((x) => x.paneId === filesPaneId)
@@ -3404,6 +3417,7 @@ export const App: React.FC = () => {
         )}
         {tmuxOpen && (
           <TmuxPanel
+            resize={panelResize("tmux")}
             targets={tmuxTargets}
             activePaneId={activeLeaf?.paneId ?? null}
             preferredPaneId={tmuxPaneId}
@@ -3417,6 +3431,7 @@ export const App: React.FC = () => {
         )}
         {historyOpen && (
           <HistoryPanel
+            resize={panelResize("history")}
             hasActivePane={Boolean(activeLeaf)}
             activeKey={activeLeaf ? historyKeyOf(activeLeaf.session) : null}
             activeLabel={activeLeaf ? tabTitle(activeLeaf) : ""}

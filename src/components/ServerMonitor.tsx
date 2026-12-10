@@ -23,6 +23,7 @@ import { LoginsView, PortsView, ServicesView, SignalDialog } from "./ServerMonit
 import { GpuView } from "./ServerMonitorGpu";
 import { level, Meter, pct } from "./ServerMonitorMeter";
 import { TrendStrip } from "./TrendChart";
+import { PanelResizeHandle } from "./PanelResizeHandle";
 import { groupThermal, keyThermal, THERMAL_CRIT, THERMAL_WARN, type ThermalReading } from "../utils/serverStatsExtra";
 import { confirmAsk } from "../utils/confirm";
 import { MONITOR_ALERT_CHOICES, type MonitorAlertSettings } from "../utils/monitorAlerts";
@@ -745,24 +746,6 @@ export const ServerMonitorPanel: React.FC<{
   const [paneId, setPaneId] = useState<string | null>(preferredPaneId);
   const [tab, setTab] = useState<MonitorTab>("overview");
 
-  // Drag the left edge to resize the panel (the panel is docked right, so a
-  // leftwards drag grows it). The width is owned by App so it persists.
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = width;
-    const onMove = (ev: PointerEvent) => onWidthChange(clampMonitorWidth(startW + (startX - ev.clientX)));
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    document.body.style.cursor = "ew-resize";
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
   useEffect(() => {
     if (preferredPaneId && targets.some((x) => x.paneId === preferredPaneId)) setPaneId(preferredPaneId);
     // Only when the preferred pane changes (the target list is rebuilt every render).
@@ -772,12 +755,7 @@ export const ServerMonitorPanel: React.FC<{
 
   return (
     <aside className="side-panel monitor-panel" style={{ width }}>
-      <div
-        className="panel-resize"
-        onPointerDown={startResize}
-        onDoubleClick={() => onWidthChange(MONITOR_WIDTH_DEFAULT)}
-        title={t("monitor.resizeHint")}
-      />
+      <PanelResizeHandle width={width} onChange={onWidthChange} clamp={clampMonitorWidth} defaultWidth={MONITOR_WIDTH_DEFAULT} />
       <div className="side-panel-header">
         <Activity size={14} />
         <span>{t("monitor.title")}</span>

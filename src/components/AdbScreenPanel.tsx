@@ -21,6 +21,7 @@ import { adb, mirrorOptions, type MirrorQuality } from "../services/adb";
 import { backend } from "../services/backend";
 import type { MirrorInput, MirrorRecordResult } from "../types/domain";
 import { KEYCODE, avcCodecString, fitBox, joinBytes, keycodeFor, metaState, parseMirrorPacket, textFor, toDevice } from "../utils/adbScreen";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 interface Target {
   /** A device by serial (sidebar), not through an open pane. */
@@ -45,7 +46,8 @@ export const AdbScreenPanel: React.FC<{
   onPane: (paneId: string) => void;
   onToast: (message: string) => void;
   onClose: () => void;
-}> = ({ targets, paneId, onPane, onToast, onClose }) => {
+  resize: PanelResize;
+}> = ({ targets, paneId, onPane, onToast, onClose, resize }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [phase, setPhase] = useState<Phase>({ kind: "starting" });
@@ -55,7 +57,7 @@ export const AdbScreenPanel: React.FC<{
   const [area, setArea] = useState({ w: 0, h: 0 });
   const [deviceName, setDeviceName] = useState("");
   const [screenOff, setScreenOff] = useState(false);
-  const [width, setWidth] = useState(360);
+  const width = resize.width;
   /** Recording since (ms), null when not recording. */
   const [recording, setRecording] = useState<number | null>(null);
   const recordingRef = useRef(recording);
@@ -325,22 +327,9 @@ export const AdbScreenPanel: React.FC<{
     }
   };
 
-  // Drag the left edge to resize the panel.
-  const startResize = (e: React.PointerEvent) => {
-    const startX = e.clientX;
-    const startW = width;
-    const move = (ev: PointerEvent) => setWidth(Math.max(240, Math.min(900, startW + (startX - ev.clientX))));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   return (
     <aside className="side-panel mirror-panel" style={{ width }}>
-      <div className="mirror-resize" onPointerDown={startResize} />
+      <PanelResizeHandle {...resize} />
       <div className="side-panel-header">
         <Smartphone size={14} />
         <span title={deviceName}>{deviceName || t("mirror.title")}</span>
