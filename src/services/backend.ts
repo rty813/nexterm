@@ -984,6 +984,87 @@ export const backend = {
     return invoke<string>("server_stats_sample", { instanceId });
   },
 
+  /** Raw process list of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts). */
+  async serverStatsProcesses(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_processes", { instanceId });
+  },
+
+  /** Raw Docker container / stats / image snapshot of the SSH host behind a pane. */
+  async serverStatsDocker(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_docker", { instanceId });
+  },
+
+  /** Signal or renice one process on the SSH / ADB host behind a pane. */
+  async serverStatsProcessAction(
+    instanceId: string,
+    pid: number,
+    action: "signal" | "nice",
+    value: string
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_process_action", { instanceId, pid, action, value });
+  },
+
+  /** Listening ports with their owning process on the SSH host behind a pane. */
+  async serverStatsPorts(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_ports", { instanceId });
+  },
+
+  /** systemd service units of the SSH host behind a pane. */
+  async serverStatsServices(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_services", { instanceId });
+  },
+
+  /** One systemd action (start / stop / restart / reload / enable / disable / status). */
+  async serverStatsServiceAction(instanceId: string, unit: string, action: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_service_action", { instanceId, unit, action });
+  },
+
+  /** NVIDIA GPU cards and compute processes of the SSH host behind a pane. */
+  async serverStatsGpu(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_gpu", { instanceId });
+  },
+
+  /** Logged-in users and recent logins of the SSH host behind a pane. */
+  async serverStatsLogins(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_logins", { instanceId });
+  },
+
+  /** Docker Compose projects (with their containers) of the SSH host behind a pane. */
+  async serverStatsCompose(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_compose", { instanceId });
+  },
+
+  /** One Compose operation (up / down / restart / pull …) on a project; `config` = comma separated compose files. */
+  async serverStatsComposeAction(
+    instanceId: string,
+    project: string,
+    config: string,
+    action: string
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_compose_action", { instanceId, project, config, action });
+  },
+
+  /** One Docker operation (start / stop / rm / prune …) on the SSH host behind a pane. */
+  async serverStatsDockerAction(
+    instanceId: string,
+    kind: string,
+    target: string,
+    force = false
+  ): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_docker_action", { instanceId, kind, target, force });
+  },
+
   // ------------------------------------------------------------ SFTP file browser / transfer queue
 
   /** Connect a file manager pane (protocol "files"); failures also arrive as `terminal-state`. */

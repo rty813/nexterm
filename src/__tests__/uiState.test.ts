@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UI_DEFAULTS, mergeUiState } from "../hooks/usePersistentUiState";
+import { UI_DEFAULTS, clampMonitorWidth, mergeUiState, normalizeMonitorInterval } from "../hooks/usePersistentUiState";
 
 describe("mergeUiState", () => {
   it("restores side panels left open", () => {
@@ -31,5 +31,23 @@ describe("mergeUiState", () => {
     expect(mergeUiState(UI_DEFAULTS, { quickBarRows: 3 }).quickBarRows).toBe(3);
     expect(mergeUiState(UI_DEFAULTS, { quickBarRows: 50 }).quickBarRows).toBe(8);
     expect(mergeUiState(UI_DEFAULTS, { quickBarRows: "2" }).quickBarRows).toBe(1);
+  });
+
+  it("restores the monitor panel width within limits", () => {
+    expect(mergeUiState(UI_DEFAULTS, { monitorWidth: 420 }).monitorWidth).toBe(420);
+    expect(mergeUiState(UI_DEFAULTS, { monitorWidth: 9999 }).monitorWidth).toBe(640);
+    expect(mergeUiState(UI_DEFAULTS, { monitorWidth: 40 }).monitorWidth).toBe(260);
+    expect(mergeUiState(UI_DEFAULTS, {}).monitorWidth).toBe(330);
+    expect(clampMonitorWidth("nope")).toBe(330);
+    expect(clampMonitorWidth(-1)).toBe(330);
+  });
+
+  it("keeps a valid monitor refresh interval and falls back to 3s otherwise", () => {
+    expect(UI_DEFAULTS.monitorIntervalMs).toBe(3000);
+    expect(mergeUiState(UI_DEFAULTS, { monitorIntervalMs: 5000 }).monitorIntervalMs).toBe(5000);
+    expect(mergeUiState(UI_DEFAULTS, { monitorIntervalMs: 0 }).monitorIntervalMs).toBe(0);
+    expect(mergeUiState(UI_DEFAULTS, { monitorIntervalMs: 1234 }).monitorIntervalMs).toBe(3000);
+    expect(normalizeMonitorInterval("x")).toBe(3000);
+    expect(clampMonitorWidth(400.6)).toBe(401);
   });
 });

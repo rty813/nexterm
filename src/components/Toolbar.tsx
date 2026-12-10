@@ -65,6 +65,7 @@ interface ToolbarProps {
   portForwardOpen: boolean;
   onTogglePortForward: () => void;
   monitorOpen: boolean;
+  monitorAlertLevel?: "" | "warn" | "crit";
   onToggleMonitor: () => void;
   senderOpen: boolean;
   onToggleSender: () => void;
@@ -114,6 +115,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   portForwardOpen,
   onTogglePortForward,
   monitorOpen,
+  monitorAlertLevel = "",
   onToggleMonitor,
   senderOpen,
   onToggleSender,
@@ -439,7 +441,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         {show("monitor") && (
           <button
             type="button"
-            className={`icon-btn ${monitorOpen ? "active" : ""}`}
+            className={`icon-btn ${monitorOpen ? "active" : ""}${monitorAlertLevel ? ` mon-alert-${monitorAlertLevel}` : ""}`}
             onClick={onToggleMonitor}
             title={tip(t("monitor.title"), "view.serverMonitor")}
           >

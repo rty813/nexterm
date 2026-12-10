@@ -104,6 +104,7 @@ import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
+import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
 import {
@@ -231,10 +232,14 @@ export const App: React.FC = () => {
     setHistoryOpen,
     setFilesOpen,
     setMonitorOpen,
+    setMonitorWidth,
+    setMonitorIntervalMs,
+    setMonitorAlerts,
     setPortForwardOpen,
     setTmuxOpen,
   } = usePersistentUiState(currentWindowLabel() === "main");
   const { sidebarOpen, sidebarWidth, senderOpen, historyOpen, filesOpen, monitorOpen, portForwardOpen, tmuxOpen } = ui;
+  const monitorWidth = ui.monitorWidth;
   // With no quick commands the bar stays out of the way, unless asked for (to add one).
   const [quickBarAsked, setQuickBarAsked] = useState(false);
   const quickBarOpen = ui.quickBarOpen && (allQuickCommands.length > 0 || quickBarAsked);
@@ -961,6 +966,13 @@ export const App: React.FC = () => {
     .filter((l) => l.session.protocol === "adb" && !isLogcatSession(l.session) && l.status === "connected")
     .map((l) => ({ paneId: l.paneId, title: tabTitle(l), summary: sessionTargetSummary(l.session), remote: Boolean(l.session.adb?.via) }));
   const monitorTargets = [...forwardTargets, ...adbTargets];
+  const alertTarget =
+    monitorTargets.find((x) => x.paneId === activeLeaf?.paneId) ?? monitorTargets[0] ?? null;
+  const monitorAlertLevel = useMonitorAlerts(
+    alertTarget?.paneId ?? null,
+    alertTarget?.title ?? "",
+    ui.monitorAlerts,
+  );
   const mirrorTargets = [
     ...adbTargets,
     ...(mirrorSerial ? [{ paneId: `serial:${mirrorSerial.serial}`, title: mirrorSerial.label, summary: mirrorSerial.serial, serial: mirrorSerial.serial }] : []),
@@ -3130,6 +3142,7 @@ export const App: React.FC = () => {
             portForwardOpen={portForwardOpen}
             onTogglePortForward={() => setPortForwardOpen((v) => !v)}
             monitorOpen={monitorOpen}
+            monitorAlertLevel={monitorAlertLevel}
             onToggleMonitor={() => setMonitorOpen((v) => !v)}
             senderOpen={senderOpen}
             onToggleSender={() => {
@@ -3295,6 +3308,12 @@ export const App: React.FC = () => {
                 : null
             }
             onClose={() => setMonitorOpen(false)}
+            width={monitorWidth}
+            onWidthChange={setMonitorWidth}
+          intervalMs={ui.monitorIntervalMs}
+          onIntervalChange={setMonitorIntervalMs}
+          alerts={ui.monitorAlerts}
+          onAlertsChange={setMonitorAlerts}
           />
         )}
         {mirrorPaneId && (

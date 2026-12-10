@@ -1384,6 +1384,150 @@ async fn server_stats_sample(ctx: State<'_, AppContext>, instance_id: String) ->
     crate::server_stats::sample(&link).await.map_err(|e| format!("{:#}", e))
 }
 
+/// Raw process listing of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts).
+#[tauri::command]
+async fn server_stats_processes(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return crate::server_stats::processes_adb(&device).await.map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::processes(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Raw Docker container / stats / image snapshot of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_docker(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@docker_status not_installed\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::docker(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Listening ports (with owning process) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_ports(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@ports_mode none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::ports(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// systemd service units of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_services(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@systemd none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::services(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// One systemd action (start / stop / restart / reload / enable / disable / status) on a service.
+#[tauri::command]
+async fn server_stats_service_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    unit: String,
+    action: String,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持服务操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::service_action(&link, &unit, &action)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_gpu(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@gpu_status none\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::gpu(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Logged-in users and recent logins of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_logins(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@who\n@@last\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::logins(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// Docker Compose projects (with their containers) of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_compose(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Ok("@@compose_status not_installed\n@@end\n".to_string());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::compose(&link).await.map_err(|e| format!("{:#}", e))
+}
+
+/// One Compose operation (up / down / restart / pull …) on a project of the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_compose_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    project: String,
+    config: String,
+    action: String,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持 Compose 操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::compose_action(&link, &project, &config, &action)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// Process control (signal / nice) on the SSH / ADB host behind a pane. The arguments are
+/// validated in `server_stats` before they reach a shell.
+#[tauri::command]
+async fn server_stats_process_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    pid: u32,
+    action: String,
+    value: String,
+) -> Result<String, String> {
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return crate::server_stats::process_action_adb(&device, pid, &action, &value)
+            .await
+            .map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::process_action(&link, pid, &action, &value)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
+/// One Docker operation (start / stop / rm / prune …) on the SSH host behind a pane.
+#[tauri::command]
+async fn server_stats_docker_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    kind: String,
+    target: String,
+    force: bool,
+) -> Result<String, String> {
+    if ctx.connections.adb_device(&instance_id).is_ok() {
+        return Err("ADB 设备不支持 Docker 操作".into());
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    crate::server_stats::docker_action(&link, &kind, &target, force)
+        .await
+        .map_err(|e| format!("{:#}", e))
+}
+
 /// Open a file manager pane (`files/`). Failures also reach the pane as `terminal-state`.
 #[tauri::command]
 async fn files_connect(
@@ -2364,6 +2508,17 @@ pub fn run() {
             tunnel_start,
             tunnel_stop,
             server_stats_sample,
+            server_stats_processes,
+            server_stats_docker,
+            server_stats_process_action,
+            server_stats_docker_action,
+            server_stats_ports,
+            server_stats_services,
+            server_stats_service_action,
+            server_stats_logins,
+            server_stats_gpu,
+            server_stats_compose,
+            server_stats_compose_action,
             zmodem_cancel,
             zmodem_answer,
             zmodem_stage_chunk,
