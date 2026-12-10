@@ -7641,7 +7641,7 @@ html.ctxmenu-host #root {
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 28px;
+  height: 36px;
   padding: 0;
   border: none;
   background: none;
@@ -7684,7 +7684,7 @@ html.ctxmenu-host #root {
 }
 .mtr-plot {
   position: relative;
-  height: 24px;
+  height: 32px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .mtr-plot svg {
@@ -7819,11 +7819,8 @@ html.ctxmenu-host #root {
   height: 8px;
   margin-right: 4px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--tc, var(--accent));
   vertical-align: baseline;
-}
-.tc-swatch.alt {
-  background: var(--success);
 }
 .tc-wrap {
   position: relative;
@@ -7853,18 +7850,22 @@ html.ctxmenu-host #root {
   font-size: 9.5px;
   font-variant-numeric: tabular-nums;
 }
+/* Fill comes from the per-chart gradient (`fill` attribute), so no `fill` here. */
 .tc-area {
-  fill: color-mix(in srgb, var(--accent) 16%, transparent);
   stroke: none;
+}
+.tc-stop {
+  stop-color: var(--tc, var(--accent));
+  stop-opacity: 0.42;
+}
+.tc-stop.end {
+  stop-opacity: 0.03;
 }
 .tc-line {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--tc, var(--accent));
   stroke-width: 1.5;
   stroke-linejoin: round;
-}
-.tc-line.alt {
-  stroke: var(--success);
 }
 .tc-cross {
   stroke: var(--fg-muted);
@@ -7872,12 +7873,9 @@ html.ctxmenu-host #root {
   stroke-dasharray: 3 3;
 }
 .tc-dot {
-  fill: var(--accent);
+  fill: var(--tc, var(--accent));
   stroke: var(--bg-app);
   stroke-width: 1.5;
-}
-.tc-dot.alt {
-  fill: var(--success);
 }
 .tc-tip {
   position: absolute;

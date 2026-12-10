@@ -6,9 +6,12 @@ export interface TrendSeries {
   key: string;
   label: string;
   values: (number | null)[];
-  /** Second colour, used for the upload / write side of a pair. */
-  alt?: boolean;
+  /** CSS colour of the line, fill and swatch; defaults to the accent colour. */
+  color?: string;
 }
+
+/** Sets `--tc`, which the line, area gradient, dot and swatch styles read. */
+const tone = (s: TrendSeries) => ({ "--tc": s.color ?? "var(--accent)" }) as React.CSSProperties;
 
 let chartSeq = 0;
 
@@ -25,6 +28,50 @@ function fmtTime(ms: number): string {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Line and closed area (down to `base`) for one series; missing samples split both into runs. */
+function seriesPaths(
+  values: (number | null)[],
+  xAt: (i: number) => number | null,
+  yOf: (v: number) => number,
+  base: number,
+): { line: string; area: string } {
+  let line = "";
+  let area = "";
+  let run = "";
+  let firstX = 0;
+  let lastX = 0;
+  const flush = () => {
+    if (run) area += `M${firstX.toFixed(2)},${base} L${run}L${lastX.toFixed(2)},${base} Z `;
+    run = "";
+  };
+  values.forEach((v, i) => {
+    const x = v == null ? null : xAt(i);
+    if (v == null || x == null) {
+      flush();
+      return;
+    }
+    const pt = `${x.toFixed(2)},${yOf(v).toFixed(2)} `;
+    line += `${run ? "L" : "M"}${pt}`;
+    if (!run) firstX = x;
+    run += pt;
+    lastX = x;
+  });
+  flush();
+  return { line: line.trim(), area: area.trim() };
+}
+
+/** Vertical fade under each series' line, in that series' colour. */
+const AreaGradients: React.FC<{ id: string; series: TrendSeries[] }> = ({ id, series }) => (
+  <>
+    {series.map((s, i) => (
+      <linearGradient key={s.key} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1" style={tone(s)}>
+        <stop offset="0" className="tc-stop" />
+        <stop offset="1" className="tc-stop end" />
+      </linearGradient>
+    ))}
+  </>
+);
 
 /**
  * Large line chart with labelled axes: wheel zoom (around the cursor), drag to pan, double click
@@ -86,25 +133,7 @@ export const TrendChart: React.FC<{
   const xOf = (time: number) => left + ((time - from) / span) * pw;
   const yOf = (v: number) => topM + ph - clamp(v / top, 0, 1) * ph;
 
-  const pathOf = (values: (number | null)[], close: boolean): string => {
-    let d = "";
-    let started = false;
-    let lastX = 0;
-    let firstX = 0;
-    values.forEach((v, i) => {
-      if (v == null || at[i] == null) {
-        started = false;
-        return;
-      }
-      const x = xOf(at[i]);
-      if (!started) firstX = x;
-      d += `${started ? "L" : "M"}${x.toFixed(1)},${yOf(v).toFixed(1)} `;
-      started = true;
-      lastX = x;
-    });
-    if (close && d) d += `L${lastX.toFixed(1)},${topM + ph} L${firstX.toFixed(1)},${topM + ph} Z`;
-    return d.trim();
-  };
+  const paths = series.map((s) => seriesPaths(s.values, (i) => (at[i] == null ? null : xOf(at[i])), yOf, topM + ph));
 
   // Geometry for the native wheel listener (React's onWheel is passive and cannot preventDefault).
   const geo = useRef({ left, pw, from, span, full, tmin, tmax, n });
@@ -201,6 +230,7 @@ export const TrendChart: React.FC<{
           <clipPath id={clipId}>
             <rect x={left} y={topM} width={pw} height={ph} />
           </clipPath>
+          <AreaGradients id={clipId} series={series} />
         </defs>
         {yTicks.map((v, i) => (
           <g key={i}>
@@ -222,9 +252,11 @@ export const TrendChart: React.FC<{
           </text>
         ))}
         <g clipPath={`url(#${clipId})`}>
-          {series[0] && <path className="tc-area" d={pathOf(series[0].values, true)} />}
-          {series.map((s) => (
-            <path key={s.key} className={`tc-line${s.alt ? " alt" : ""}`} d={pathOf(s.values, false)} />
+          {series.map((s, i) => (
+            <path key={s.key} className="tc-area" fill={`url(#${clipId}-${i})`} d={paths[i].area} />
+          ))}
+          {series.map((s, i) => (
+            <path key={s.key} className="tc-line" style={tone(s)} d={paths[i].line} />
           ))}
         </g>
         {hover != null && (
@@ -233,7 +265,7 @@ export const TrendChart: React.FC<{
             {series.map((s) => {
               const v = s.values[hover];
               return v == null ? null : (
-                <circle key={s.key} className={`tc-dot${s.alt ? " alt" : ""}`} cx={hoverX} cy={yOf(v)} r={3.5} />
+                <circle key={s.key} className="tc-dot" style={tone(s)} cx={hoverX} cy={yOf(v)} r={3.5} />
               );
             })}
           </g>
@@ -244,7 +276,7 @@ export const TrendChart: React.FC<{
           <div className="tc-tip-time">{fmtTime(at[hover])}</div>
           {series.map((s) => (
             <div key={s.key} className="tc-tip-row">
-              <span className={`tc-swatch${s.alt ? " alt" : ""}`} />
+              <span className="tc-swatch" style={tone(s)} />
               {s.label}
               <b className="mono">{s.values[hover] == null ? "-" : fmt(s.values[hover] as number)}</b>
             </div>
@@ -265,7 +297,7 @@ const Legend: React.FC<{ series: TrendSeries[] }> = ({ series }) =>
     <span className="tc-legend">
       {series.map((s) => (
         <span key={s.key}>
-          <span className={`tc-swatch${s.alt ? " alt" : ""}`} />
+          <span className="tc-swatch" style={tone(s)} />
           {s.label}
         </span>
       ))}
@@ -331,7 +363,7 @@ export const TrendDialog: React.FC<{
               {stats.map(({ s, last, min, avg, max: mx }) => (
                 <tr key={s.key}>
                   <td>
-                    <span className={`tc-swatch${s.alt ? " alt" : ""}`} />
+                    <span className="tc-swatch" style={tone(s)} />
                     {s.label}
                   </td>
                   <td className="mono">{f(last)}</td>
@@ -364,6 +396,7 @@ export const TrendStrip: React.FC<{ at: number[]; rows: TrendRow[] }> = ({ at, r
   const { t } = useTranslation();
   const [hover, setHover] = useState<number | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const gradId = useRef(`ts${++chartSeq}`).current;
   const plotRef = useRef<HTMLDivElement>(null);
   const n = at.length;
   const from = at[0] ?? 0;
@@ -389,6 +422,9 @@ export const TrendStrip: React.FC<{ at: number[]; rows: TrendRow[] }> = ({ at, r
         {rows.map((row, ri) => {
           const peak = Math.max(0, ...row.series.flatMap((s) => s.values.map((v) => v ?? 0)));
           const top = row.max ?? niceCeil(peak * 1.08);
+          const yOf = (v: number) => 100 - clamp(v / top, 0, 1) * 100;
+          const paths = row.series.map((s) => seriesPaths(s.values, (i) => (at[i] == null ? null : xOf(at[i])), yOf, 100));
+          const rowGrad = `${gradId}-${ri}`;
           return (
             <button
               key={row.key}
@@ -403,13 +439,16 @@ export const TrendStrip: React.FC<{ at: number[]; rows: TrendRow[] }> = ({ at, r
               </span>
               <div className="mtr-plot" ref={ri === 0 ? plotRef : undefined}>
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <defs>
+                    <AreaGradients id={rowGrad} series={row.series} />
+                  </defs>
                   <line className="tc-grid" x1={0} x2={100} y1={50} y2={50} />
-                  {row.series.map((s) => {
-                    const pts = s.values
-                      .map((v, i) => (v == null ? null : `${xOf(at[i]).toFixed(2)},${(100 - clamp(v / top, 0, 1) * 100).toFixed(2)}`))
-                      .filter((p): p is string => p != null);
-                    return <polyline key={s.key} className={`tc-line${s.alt ? " alt" : ""}`} points={pts.join(" ")} />;
-                  })}
+                  {row.series.map((s, i) => (
+                    <path key={s.key} className="tc-area" fill={`url(#${rowGrad}-${i})`} d={paths[i].area} />
+                  ))}
+                  {row.series.map((s, i) => (
+                    <path key={s.key} className="tc-line" style={tone(s)} d={paths[i].line} />
+                  ))}
                 </svg>
                 {cursor != null && <span className="mtr-cursor" style={{ left: `${cursorX}%` }} />}
               </div>
@@ -418,7 +457,7 @@ export const TrendStrip: React.FC<{ at: number[]; rows: TrendRow[] }> = ({ at, r
                   const v = s.values[cursor ?? n - 1];
                   return (
                     <span key={s.key} title={s.label}>
-                      {row.series.length > 1 && <span className={`tc-swatch${s.alt ? " alt" : ""}`} />}
+                      {row.series.length > 1 && <span className="tc-swatch" style={tone(s)} />}
                       {v == null ? "-" : row.fmt(v)}
                     </span>
                   );

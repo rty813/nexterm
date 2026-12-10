@@ -108,6 +108,16 @@ const ThermalSection: React.FC<{ readings: ThermalReading[] }> = ({ readings }) 
 
 const TRENDS_KEY = "nexterm.monitor.trends";
 
+/** One hue per metric so neighbouring rows of the trend strip are told apart at a glance. */
+const TREND_COLORS = {
+  cpu: "#3b9eff",
+  mem: "#a371f7",
+  rx: "#1fb5c9",
+  tx: "#2fbf71",
+  read: "#f08c2e",
+  write: "#e5577a",
+};
+
 const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[] }> = ({ s, stale, history }) => {
   const { t } = useTranslation();
   const [coresOpen, setCoresOpen] = useState(false);
@@ -195,22 +205,22 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
                   title: t("monitor.trendCpu"),
                   max: 100,
                   fmt: fmtPct,
-                  series: [{ key: "cpu", label: t("monitor.trendCpu"), values: history.map((h) => h.cpu) }],
+                  series: [{ key: "cpu", label: t("monitor.trendCpu"), values: history.map((h) => h.cpu), color: TREND_COLORS.cpu }],
                 },
                 {
                   key: "mem",
                   title: t("monitor.trendMem"),
                   max: 100,
                   fmt: fmtPct,
-                  series: [{ key: "mem", label: t("monitor.trendMem"), values: history.map((h) => h.mem) }],
+                  series: [{ key: "mem", label: t("monitor.trendMem"), values: history.map((h) => h.mem), color: TREND_COLORS.mem }],
                 },
                 {
                   key: "net",
                   title: t("monitor.trendNet"),
                   fmt: fmtRate,
                   series: [
-                    { key: "rx", label: t("monitor.trendRx"), values: history.map((h) => h.rx) },
-                    { key: "tx", label: t("monitor.trendTx"), values: history.map((h) => h.tx), alt: true },
+                    { key: "rx", label: t("monitor.trendRx"), values: history.map((h) => h.rx), color: TREND_COLORS.rx },
+                    { key: "tx", label: t("monitor.trendTx"), values: history.map((h) => h.tx), color: TREND_COLORS.tx },
                   ],
                 },
                 {
@@ -218,8 +228,8 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
                   title: t("monitor.trendDisk"),
                   fmt: fmtRate,
                   series: [
-                    { key: "dr", label: t("monitor.trendRead"), values: history.map((h) => h.diskRead) },
-                    { key: "dw", label: t("monitor.trendWrite"), values: history.map((h) => h.diskWrite), alt: true },
+                    { key: "dr", label: t("monitor.trendRead"), values: history.map((h) => h.diskRead), color: TREND_COLORS.read },
+                    { key: "dw", label: t("monitor.trendWrite"), values: history.map((h) => h.diskWrite), color: TREND_COLORS.write },
                   ],
                 },
               ]}
