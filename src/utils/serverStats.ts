@@ -568,6 +568,23 @@ export function filterAndSortProcesses(
 }
 
 /** Reverse a sorted list (the UI toggles ascending / descending on the same key). */
+/** Lower bounds of heat levels 1-5 for a process' CPU (% of one core, as ps reports it). */
+const CPU_HEAT = [0.5, 5, 20, 50, 90];
+/** Lower bounds of heat levels 1-5 for a process' memory (% of total RAM). */
+const MEM_HEAT = [0.5, 2, 5, 15, 40];
+
+/**
+ * Heat level 0-5 used to shade a process' CPU / memory cell (like Task Manager). CPU is per core,
+ * so one process spinning a whole core is already the hottest level on a many-core server.
+ */
+export function processHeat(kind: "cpu" | "mem", value: number | null): number {
+  if (value == null || !Number.isFinite(value)) return 0;
+  const steps = kind === "cpu" ? CPU_HEAT : MEM_HEAT;
+  let level = 0;
+  while (level < steps.length && value >= steps[level]) level++;
+  return level;
+}
+
 export function sortProcesses(
   procs: ServerProcess[],
   query: string,

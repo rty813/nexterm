@@ -15,6 +15,7 @@ import {
   type ProcessSortKey,
   type ServerProcess,
   type ServerStats,
+  processHeat,
 } from "../utils/serverStats";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { DockerView } from "./ServerMonitorDocker";
@@ -611,8 +612,8 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
                           {p.name}
                         </td>
                       )}
-                      <td className="mono">{p.cpu != null ? `${p.cpu.toFixed(1)}%` : "-"}</td>
-                      <td className="mono">
+                      <td className={`mono heat-${processHeat("cpu", p.cpu)}`}>{p.cpu != null ? `${p.cpu.toFixed(1)}%` : "-"}</td>
+                      <td className={`mono heat-${processHeat("mem", p.mem)}`}>
                         {p.rss != null ? formatBytes(p.rss) : p.mem != null ? `${p.mem.toFixed(1)}%` : "-"}
                       </td>
                     </tr>

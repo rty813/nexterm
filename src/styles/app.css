@@ -5953,6 +5953,26 @@ html.ctxmenu-host #root {
 .mon-wrap {
   word-break: break-all;
 }
+/* CPU / memory cells shaded by load (utils/serverStats.ts processHeat), like Task Manager. */
+.mon-proc-table td[class*="heat-"] {
+  --heat: var(--warning);
+}
+.mon-proc-table td.heat-1 {
+  background: color-mix(in srgb, var(--heat) 8%, transparent);
+}
+.mon-proc-table td.heat-2 {
+  background: color-mix(in srgb, var(--heat) 16%, transparent);
+}
+.mon-proc-table td.heat-3 {
+  background: color-mix(in srgb, var(--heat) 26%, transparent);
+}
+.mon-proc-table td.heat-4 {
+  background: color-mix(in srgb, var(--heat) 38%, transparent);
+}
+.mon-proc-table td.heat-5 {
+  --heat: var(--danger);
+  background: color-mix(in srgb, var(--heat) 40%, transparent);
+}
 /* Selected row in the process table (clicked; drives the action bar below). */
 .mon-proc-row.selected {
   background: var(--bg-selected);

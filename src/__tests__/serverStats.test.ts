@@ -4,6 +4,7 @@ import {
   filterAndSortProcesses,
   flattenProcessTree,
   sortProcesses,
+  processHeat,
   filterDockerContainers,
   filterDockerImages,
   filterDockerNetworks,
@@ -370,5 +371,19 @@ describe("process sort direction and tree", () => {
   it("treats orphans and self-parented processes as roots without looping", () => {
     const odd = [mk(5, 5, 0), mk(6, 99, 0)];
     expect(flattenProcessTree(odd).map((r) => r.proc.pid).sort()).toEqual([5, 6]);
+  });
+});
+
+describe("processHeat", () => {
+  it("maps CPU (per core) and memory share to levels 0-5", () => {
+    expect(processHeat("cpu", null)).toBe(0);
+    expect(processHeat("cpu", 0.2)).toBe(0);
+    expect(processHeat("cpu", 0.5)).toBe(1);
+    expect(processHeat("cpu", 12)).toBe(2);
+    expect(processHeat("cpu", 99)).toBe(5);
+    expect(processHeat("cpu", 400)).toBe(5);
+    expect(processHeat("mem", 3)).toBe(2);
+    expect(processHeat("mem", 20)).toBe(4);
+    expect(processHeat("mem", Number.NaN)).toBe(0);
   });
 });
