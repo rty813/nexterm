@@ -220,8 +220,8 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
                   title: t("monitor.trendNet"),
                   fmt: fmtRate,
                   series: [
-                    { key: "rx", label: t("monitor.trendRx"), values: history.map((h) => h.rx), color: TREND_COLORS.rx },
-                    { key: "tx", label: t("monitor.trendTx"), values: history.map((h) => h.tx), color: TREND_COLORS.tx },
+                    { key: "rx", label: t("monitor.trendRx"), values: history.map((h) => h.rx), color: TREND_COLORS.rx, mark: "↓" },
+                    { key: "tx", label: t("monitor.trendTx"), values: history.map((h) => h.tx), color: TREND_COLORS.tx, mark: "↑" },
                   ],
                 },
                 {
@@ -229,8 +229,8 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
                   title: t("monitor.trendDisk"),
                   fmt: fmtRate,
                   series: [
-                    { key: "dr", label: t("monitor.trendRead"), values: history.map((h) => h.diskRead), color: TREND_COLORS.read },
-                    { key: "dw", label: t("monitor.trendWrite"), values: history.map((h) => h.diskWrite), color: TREND_COLORS.write },
+                    { key: "dr", label: t("monitor.trendRead"), values: history.map((h) => h.diskRead), color: TREND_COLORS.read, mark: t("monitor.trendReadMark") },
+                    { key: "dw", label: t("monitor.trendWrite"), values: history.map((h) => h.diskWrite), color: TREND_COLORS.write, mark: t("monitor.trendWriteMark") },
                   ],
                 },
               ]}

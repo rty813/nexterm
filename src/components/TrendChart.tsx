@@ -8,6 +8,8 @@ export interface TrendSeries {
   values: (number | null)[];
   /** CSS colour of the line, fill and swatch; defaults to the accent colour. */
   color?: string;
+  /** Short tag before the value in the compact strip (↓ / ↑, R / W), so a pair is told apart without hovering. */
+  mark?: string;
 }
 
 /** Sets `--tc`, which the line, area gradient, dot and swatch styles read. */
@@ -457,7 +459,12 @@ export const TrendStrip: React.FC<{ at: number[]; rows: TrendRow[] }> = ({ at, r
                   const v = s.values[cursor ?? n - 1];
                   return (
                     <span key={s.key} title={s.label}>
-                      {row.series.length > 1 && <span className="tc-swatch" style={tone(s)} />}
+                      {row.series.length > 1 && !s.mark && <span className="tc-swatch" style={tone(s)} />}
+                      {s.mark && (
+                        <span className="mtr-mark" style={tone(s)}>
+                          {s.mark}
+                        </span>
+                      )}
                       {v == null ? "-" : row.fmt(v)}
                     </span>
                   );

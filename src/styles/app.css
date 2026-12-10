@@ -7661,7 +7661,7 @@ html.ctxmenu-host #root {
 }
 .mtr-row {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) 82px;
+  grid-template-columns: 58px minmax(0, 1fr) 96px;
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -7701,6 +7701,12 @@ html.ctxmenu-host #root {
 .mtr-values {
   align-items: flex-end;
   font-size: 10px;
+}
+/* ↓ / ↑ or R / W before each value of a two-series row, in the series' colour. */
+.mtr-mark {
+  margin-right: 3px;
+  color: var(--tc, var(--accent));
+  font-weight: 600;
 }
 .mtr-values .tc-swatch {
   width: 6px;
