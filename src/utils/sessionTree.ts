@@ -85,6 +85,35 @@ export function sortSessionTree(
 }
 
 /**
+ * Saved session ids ranked by use, for the sidebar's "Recent" (last use) and "Frequent" (use
+ * count) sections. Ids missing from `sessions` (deleted ones) are dropped, as are entries whose
+ * ranking metric is 0. Ties fall back to the other metric, then to the session's place in
+ * `sessions`. `min` is the lowest use count kept (ignored for "recent", which only needs one).
+ */
+export function rankSessionsByUse(
+  sessions: Pick<SessionConfig, "id">[],
+  usage: SessionUsage = {},
+  mode: "recent" | "frequent" = "frequent",
+  limit = 5,
+  min = 1
+): string[] {
+  const index = new Map(sessions.map((s, i) => [s.id, i]));
+  const primary = (u: { count: number; lastUsed: number }) => (mode === "recent" ? u.lastUsed : u.count);
+  const secondary = (u: { count: number; lastUsed: number }) => (mode === "recent" ? u.count : u.lastUsed);
+  return Object.entries(usage)
+    .filter(([id, u]) => index.has(id) && primary(u) > 0 && (mode === "recent" || u.count >= min))
+    .sort((a, b) => {
+      const d = primary(b[1]) - primary(a[1]);
+      if (d !== 0) return d;
+      const d2 = secondary(b[1]) - secondary(a[1]);
+      if (d2 !== 0) return d2;
+      return (index.get(a[0]) ?? 0) - (index.get(b[0]) ?? 0);
+    })
+    .slice(0, limit)
+    .map(([id]) => id);
+}
+
+/**
  * Build WindTerm-compatible hierarchical folder tree where `session.group` uses `>` as path separator
  * (e.g. `"Production>CN-East>Gateways"`). Folders the user created (`folders[path].keep`) show
  * even when empty, unless filtering.

@@ -115,6 +115,7 @@ import {
   moveGroupSessions,
   movedGroupPath,
   parentGroup,
+  rankSessionsByUse,
   remapTargets,
   removeGroupSessions,
   removeTargets,
@@ -225,6 +226,7 @@ export const App: React.FC = () => {
     setQuickBarOpen,
     setQuickBarRows,
     setSidebarRecentOpen,
+    setSidebarFrequentOpen,
     setSenderOpen,
     setHistoryOpen,
     setFilesOpen,
@@ -541,11 +543,13 @@ export const App: React.FC = () => {
   const [sessionUsage, setSessionUsage] = useState<Record<string, { count: number; lastUsed: number }>>({});
   /** Saved sessions, most recently opened first. */
   const recentSessionIds = useMemo(
-    () =>
-      Object.entries(sessionUsage)
-        .filter(([id]) => sessions.some((s) => s.id === id))
-        .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
-        .map(([id]) => id),
+    () => rankSessionsByUse(sessions, sessionUsage, "recent", 5),
+    [sessionUsage, sessions]
+  );
+  /** Saved sessions opened most often first (the sidebar's "Frequent" section). */
+  const frequentSessionIds = useMemo(
+    // Twice or more: a session opened once is already under "Recent".
+    () => rankSessionsByUse(sessions, sessionUsage, "frequent", 5, 2),
     [sessionUsage, sessions]
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -3187,12 +3191,15 @@ export const App: React.FC = () => {
                 onFocusPluginSession={focusPluginSession}
                 openState={sessionOpenState}
                 recentIds={recentSessionIds}
+                frequentIds={frequentSessionIds}
                 quickHistory={quickHistory}
                 onQuickConnect={(raw) => handleQuickConnect(raw, false)}
                 onSaveQuickConnect={saveQuickConnect}
                 onForgetQuickConnect={forgetQuickConnect}
                 recentOpen={ui.sidebarRecentOpen}
                 onToggleRecent={() => setSidebarRecentOpen((v) => !v)}
+                frequentOpen={ui.sidebarFrequentOpen}
+                onToggleFrequent={() => setSidebarFrequentOpen((v) => !v)}
                 onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
                 onCreateSession={() =>
                   setSessionModalState({ open: true, editing: null })

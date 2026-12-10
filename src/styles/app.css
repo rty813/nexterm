@@ -4617,6 +4617,31 @@ html.ctxmenu-host #root {
 .recent-icon {
   color: var(--fg-muted);
 }
+/* "Frequent": the same rows ranked by use count, with how often each was opened. */
+.sidebar-section {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.frequent-icon {
+  color: var(--warning);
+}
+.session-row-uses {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* The action buttons take the badge's place while hovering. */
+.session-sidebar:not(.no-hover-actions) .tree-session-row:hover .session-row-uses {
+  display: none;
+}
 .quick-history-row .session-row-label {
   font-size: 12px;
 }

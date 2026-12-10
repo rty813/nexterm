@@ -8,8 +8,9 @@ export interface UiState {
   quickBarOpen: boolean;
   /** Rows of chips the quick bar shows (dragged on its top edge). */
   quickBarRows: number;
-  /** Collapsed sidebar sections ("recent", ...). */
+  /** Collapsed sidebar sections ("recent", "frequent", ...). */
   sidebarRecentOpen: boolean;
+  sidebarFrequentOpen: boolean;
   /** Side panels left open at exit, reopened on the next start. */
   senderOpen: boolean;
   historyOpen: boolean;
@@ -25,6 +26,7 @@ export const UI_DEFAULTS: UiState = {
   quickBarOpen: true,
   quickBarRows: 1,
   sidebarRecentOpen: true,
+  sidebarFrequentOpen: true,
   senderOpen: false,
   historyOpen: false,
   filesOpen: false,
@@ -84,6 +86,7 @@ export function usePersistentUiState(persist: boolean) {
     setQuickBarOpen: set("quickBarOpen"),
     setQuickBarRows: set("quickBarRows"),
     setSidebarRecentOpen: set("sidebarRecentOpen"),
+    setSidebarFrequentOpen: set("sidebarFrequentOpen"),
     setSenderOpen: set("senderOpen"),
     setHistoryOpen: set("historyOpen"),
     setFilesOpen: set("filesOpen"),
