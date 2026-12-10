@@ -6052,7 +6052,11 @@ html.ctxmenu-host #root {
 .title-tooltip {
   position: fixed;
   z-index: 100000;
-  max-width: 320px;
+  /* Size to the text, not to the space left between the pointer and the window edge;
+     otherwise a tip opened near the right edge is measured squeezed (one CJK char per line)
+     and then placed with that width. */
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
   padding: 4px 8px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-strong);
