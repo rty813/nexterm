@@ -81,10 +81,10 @@ const highlight = HighlightStyle.define([
 
 const theme = EditorView.theme({
   // --db-editor-bg / --db-gutter-bg / --db-selection-bg are only set under a terminal background image (db.css).
-  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--db-editor-bg, var(--bg-base))", color: "var(--fg-primary)" },
+  "&": { height: "100%", fontSize: "13px", backgroundColor: "var(--db-editor-bg, var(--bg-canvas))", color: "var(--fg-primary)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--fg-strong)" },
-  ".cm-gutters": { backgroundColor: "var(--db-gutter-bg, var(--bg-panel))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
+  ".cm-gutters": { backgroundColor: "var(--db-gutter-bg, var(--bg-surface))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
   ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--bg-hover)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--db-selection-bg, var(--bg-selected)) !important" },

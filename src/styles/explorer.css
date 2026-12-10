@@ -920,7 +920,7 @@
 .fx-pv {
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
-  background: var(--bg-base);
+  background: var(--bg-canvas);
   overflow: hidden;
   display: flex;
   flex-direction: column;

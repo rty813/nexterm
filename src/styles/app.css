@@ -3,6 +3,8 @@
   --bg-app: #1c1c1c;
   --bg-panel: #242424;
   --bg-base: #121212;
+  --bg-canvas: #121212;
+  --bg-surface: #242424;
   --bg-elevated: #2b2b2b;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-active: rgba(255, 255, 255, 0.1);
@@ -939,9 +941,9 @@ textarea {
    translucent tint of the panel colour so the layout stays readable, content areas only a light
    tint of the base colour. Anything sticky or floating keeps its opaque colour. */
 .has-term-bg {
-  --pane-bar: color-mix(in srgb, var(--bg-panel) 62%, transparent);
-  --pane-body: color-mix(in srgb, var(--bg-base) 42%, transparent);
-  --pane-tab-active: color-mix(in srgb, var(--bg-base) 58%, transparent);
+  --pane-bar: color-mix(in srgb, var(--bg-surface) 62%, transparent);
+  --pane-body: color-mix(in srgb, var(--bg-canvas) 42%, transparent);
+  --pane-tab-active: color-mix(in srgb, var(--bg-canvas) 58%, transparent);
 }
 .has-term-bg .fold-gutter {
   background: transparent;
