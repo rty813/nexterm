@@ -1,19 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Columns3, KeyRound, PanelRightOpen, Search, X } from "lucide-react";
-import type { Cell, DbColumn } from "../types/db";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Columns3, Copy, KeyRound, PanelRightOpen, Search, X } from "lucide-react";
+import type { Cell, DbColumn, HeaderColumnInfo } from "../types/db";
 import { cellKind, cellText, editText, parseEditInput } from "../utils/dbCell";
 import {
   ROW_HEIGHT,
   autoWidths,
   columnOffsets,
   dropIndex,
+  headHeight,
   inSelection,
   loadGridLayout,
   mergeOrder,
   moveFocus,
   moveItem,
   nearestMatch,
+  noteLine,
   rowsJson,
   saveGridLayout,
   searchCells,
@@ -94,6 +97,12 @@ interface DbResultGridProps {
   layoutKey?: string;
   /** Present: the search covers these rows (all pages) instead of the grid's rows. */
   searchSource?: GridSearchSource;
+  /** Present: hovering a header shows the column's type, comment and indexes (a table's grid). */
+  columnInfo?: Map<string, HeaderColumnInfo>;
+  /** Headers show the column comment on a second line (needs `columnInfo`). */
+  showNotes?: boolean;
+  /** Present: the header menu can turn the comments on and off. */
+  onShowNotes?: (on: boolean) => void;
 }
 
 const EMPTY_LAYOUT: Required<GridLayout> = { order: [], hidden: [], widths: {} };
@@ -104,7 +113,7 @@ function fullLayout(l: GridLayout): Required<GridLayout> {
 
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource, columnInfo, showNotes = false, onShowNotes,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -157,6 +166,9 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   );
   /** Columns the user can show or hide (not the ones the caller hides). */
   const choosable = useMemo(() => order.filter((n) => colIndex.has(n) && !hidden?.has(n)), [order, colIndex, hidden]);
+  const notesOn = Boolean(columnInfo) && showNotes;
+  /** Header height: a second line when comments are shown and a shown column has one. */
+  const head = headHeight(notesOn, shownCols.map(({ c }) => columnInfo?.get(c.name)?.comment));
 
   // Starting widths are measured once per column set, from the first rows.
   const auto = useMemo(() => {
@@ -209,7 +221,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  const range = visibleRange(vp.top, vp.height - ROW_HEIGHT, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
+  const range = visibleRange(vp.top, vp.height - head, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
   const total = offsets[offsets.length - 1];
 
   const scrollIntoView = (p: CellPos) => {
@@ -217,7 +229,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     if (!el) return;
     const top = p.row * ROW_HEIGHT;
     if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW_HEIGHT * 2 > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_HEIGHT * 2 - el.clientHeight;
+    else if (top + head + ROW_HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = top + head + ROW_HEIGHT - el.clientHeight;
     const x0 = offsets[p.col] ?? 0;
     const x1 = offsets[p.col + 1] ?? x0;
     if (x0 < el.scrollLeft) el.scrollLeft = x0;
@@ -236,7 +248,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     const go = (tries: number) => {
       const el = scroll.current;
       if (!el) return;
-      if (el.scrollHeight < (p.row + 2) * ROW_HEIGHT && tries < 10) requestAnimationFrame(() => go(tries + 1));
+      if (el.scrollHeight < head + (p.row + 1) * ROW_HEIGHT && tries < 10) requestAnimationFrame(() => go(tries + 1));
       else scrollIntoView(p);
     };
     go(0);
@@ -408,7 +420,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) onEdit(r, colAt(c), e.shiftKey ? null : "");
       return;
     }
-    const page = Math.max(1, Math.floor(vp.height / ROW_HEIGHT) - 1);
+    const page = Math.max(1, Math.floor((vp.height - head) / ROW_HEIGHT));
     const next = moveFocus(sel.focus, e.key, rowCount, shownCols.length, page, ctrl);
     if (next) {
       e.preventDefault();
@@ -477,6 +489,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   /** The header menu: sort, the caller's items, and the column's visibility and width. */
   const openHeaderMenu = (e: React.MouseEvent, name: string) => {
     e.preventDefault();
+    hideCard(0);
     const items: MenuItem[] = [];
     if (onSortSet) {
       const cur = sort.find(([n]) => n === name);
@@ -516,12 +529,35 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     if (layout.order.length || layout.hidden.length || Object.keys(layout.widths).length) {
       items.push({ label: t("db.grid.resetLayout"), onClick: () => changeLayout(() => EMPTY_LAYOUT) });
     }
+    if (columnInfo && onShowNotes) items.push({ type: "separator" }, { label: t("db.grid.showComments"), checked: showNotes, onClick: () => onShowNotes(!showNotes) });
     openMenu(e, items);
   };
 
   // ---- Column resize and drag (window listeners, read through refs).
   const resizing = useRef<{ name: string; x: number; w: number } | null>(null);
   const dragging = useRef<{ from: number; x: number; active: boolean; to: number } | null>(null);
+
+  // ---- Hover card of a header (name, type, comment, indexes): shown after a pause, kept while the pointer is on it.
+  const [card, setCard] = useState<{ name: string; x: number; y: number; above: number } | null>(null);
+  const cardTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(cardTimer.current), []);
+  const showCard = (name: string, el: HTMLElement) => {
+    window.clearTimeout(cardTimer.current);
+    if (resizing.current || dragging.current) return;
+    const open = () => {
+      if (resizing.current || dragging.current) return;
+      const r = el.getBoundingClientRect();
+      setCard({ name, x: r.left, y: r.bottom + 4, above: r.top - 4 });
+    };
+    // Moving from one header to the next switches the card at once.
+    if (card) open();
+    else cardTimer.current = window.setTimeout(open, 450);
+  };
+  const hideCard = (delay = 150) => {
+    window.clearTimeout(cardTimer.current);
+    if (delay) cardTimer.current = window.setTimeout(() => setCard(null), delay);
+    else setCard(null);
+  };
   const [dragView, setDragView] = useState<{ from: number; to: number } | null>(null);
   const geom = useRef({ offsets, gutter, shownCols, order });
   geom.current = { offsets, gutter, shownCols, order };
@@ -625,7 +661,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       <div
         key={r}
         className={`db-row ${st?.deleted ? "deleted" : ""} ${st?.inserted ? "inserted" : ""} ${r % 2 ? "odd" : ""}`}
-        style={{ top: (r + 1) * ROW_HEIGHT, width: total + gutter }}
+        style={{ top: head + r * ROW_HEIGHT, width: total + gutter }}
       >
         <div className="db-rownum" style={{ width: gutter }} onMouseDown={() => shownCols.length && setSel({ anchor: { row: r, col: 0 }, focus: { row: r, col: shownCols.length - 1 } })}>
           {onOpenRow && (
@@ -656,16 +692,17 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const hiddenCount = choosable.filter((n) => userHidden.has(n)).length;
 
   return (
-    <div ref={box} className="db-grid-box">
+    <div ref={box} className="db-grid-box" style={{ "--db-head-h": `${head}px` } as React.CSSProperties}>
       <div ref={scroll} className={`db-grid ${dragView ? "is-dragging" : ""}`} tabIndex={0} onKeyDown={onKeyDown} onScroll={(e) => {
         const el = e.currentTarget;
+        if (card) hideCard(0);
         setVp({ top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight });
       }}>
-        <div className="db-grid-canvas" style={{ height: (rowCount + 1) * ROW_HEIGHT, width: total + gutter }}>
-          <div className="db-head" style={{ width: total + gutter }}>
+        <div className="db-grid-canvas" style={{ height: head + rowCount * ROW_HEIGHT, width: total + gutter }}>
+          <div className="db-head" style={{ width: total + gutter, height: head }}>
             <div
               className="db-rownum db-corner"
-              style={{ width: gutter }}
+              style={{ width: gutter, height: head }}
               onMouseDown={() => rowCount && shownCols.length && setSel({ anchor: { row: 0, col: 0 }, focus: { row: rowCount - 1, col: shownCols.length - 1 } })}
             >
               {choosable.length > 0 && (
@@ -684,13 +721,17 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
               {shownCols.slice(range.cols[0], range.cols[1]).map(({ c }, k) => {
                 const ci = range.cols[0] + k;
                 const s = sort.findIndex(([name]) => name === c.name);
+                const note = notesOn ? noteLine(columnInfo?.get(c.name)?.comment ?? "") : "";
                 return (
                   <div
                     key={c.name}
                     className={`db-hcell ${dragView?.from === ci ? "dragging" : ""}`}
-                    style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci] }}
-                    title={`${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
+                    style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci], height: head }}
+                    title={columnInfo ? undefined : `${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
+                    onMouseEnter={columnInfo ? (e) => showCard(c.name, e.currentTarget) : undefined}
+                    onMouseLeave={columnInfo ? () => hideCard() : undefined}
                     onMouseDown={(e) => {
+                      hideCard(0);
                       if (e.button !== 0) return;
                       e.preventDefault();
                       scroll.current?.focus({ preventScroll: true });
@@ -699,10 +740,13 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                     onDoubleClick={() => onHeaderDoubleClick?.(c.name)}
                     onContextMenu={(e) => openHeaderMenu(e, c.name)}
                   >
-                    {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
-                    <span className="db-hname">{c.name}</span>
-                    {c.dbType && <span className={`db-htype k-${c.kind}`}>{c.dbType}</span>}
-                    {s >= 0 && (sort[s][1] ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+                    <span className="db-hline">
+                      {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
+                      <span className="db-hname">{c.name}</span>
+                      {c.dbType && <span className={`db-htype k-${c.kind}`}>{c.dbType}</span>}
+                      {s >= 0 && (sort[s][1] ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+                    </span>
+                    {note && <span className="db-hnote">{note}</span>}
                     <span
                       className="db-hresize"
                       title={t("db.grid.resizeTip")}
@@ -718,13 +762,14 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                       onMouseDown={(e) => {
                         e.stopPropagation();
                         e.preventDefault();
+                        hideCard(0);
                         resizing.current = { name: c.name, x: e.clientX, w: offsets[ci + 1] - offsets[ci] };
                       }}
                     />
                   </div>
                 );
               })}
-              {dragView && <div className="db-drop-mark" style={{ left: (offsets[dragView.to] ?? total) - 1, height: Math.min((rowCount + 1) * ROW_HEIGHT, vp.height) }} />}
+              {dragView && <div className="db-drop-mark" style={{ left: (offsets[dragView.to] ?? total) - 1, height: Math.min(head + rowCount * ROW_HEIGHT, vp.height) }} />}
             </div>
           </div>
           {rows}
@@ -732,6 +777,17 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         {rowCount === 0 && <div className="db-grid-empty">{emptyText ?? t("db.grid.empty")}</div>}
         {shownCols.length === 0 && columns.length > 0 && <div className="db-grid-empty">{t("db.grid.allHidden")}</div>}
       </div>
+
+      {card && columnInfo && (
+        <HeaderCard
+          name={card.name}
+          info={columnInfo.get(card.name)}
+          fallbackType={columns[colIndex.get(card.name) ?? -1]?.dbType ?? ""}
+          at={card}
+          onEnter={() => window.clearTimeout(cardTimer.current)}
+          onLeave={() => hideCard()}
+        />
+      )}
 
       {search.open && (
         <div className="db-grid-search terminal-search-bar" onMouseDown={(e) => e.stopPropagation()}>
@@ -858,6 +914,86 @@ const ColumnChooser: React.FC<{
         </button>
       </div>
     </div>
+  );
+};
+
+/** A header's hover card: the column's name, type, comment and indexes, with copy buttons (it stays while pointed at). */
+const HeaderCard: React.FC<{
+  name: string;
+  info?: HeaderColumnInfo;
+  fallbackType: string;
+  at: { x: number; y: number; above: number };
+  onEnter: () => void;
+  onLeave: () => void;
+}> = ({ name, info, fallbackType, at, onEnter, onLeave }) => {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: at.x, top: at.y, ready: false });
+  const [copied, setCopied] = useState<string | null>(null);
+  // Kept inside the window: shifted left at the right edge, above the header when there is no room below.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const left = Math.max(8, Math.min(at.x, window.innerWidth - w - 8));
+    const top = at.y + h > window.innerHeight - 8 ? Math.max(8, at.above - h) : at.y;
+    setPos({ left, top, ready: true });
+  }, [at.x, at.y, at.above, name]);
+  const copy = (key: string, text: string) => {
+    void backend.writeClipboard(text);
+    setCopied(key);
+    window.setTimeout(() => setCopied((k) => (k === key ? null : k)), 1200);
+  };
+  const type = info?.type || fallbackType;
+  const comment = info?.comment?.trim();
+  const copyBtn = (key: string, text: string) => (
+    <button type="button" className="db-hcard-copy" title={t("db.grid.copy")} onClick={() => copy(key, text)}>
+      {copied === key ? <Check size={12} /> : <Copy size={12} />}
+    </button>
+  );
+  return createPortal(
+    <div
+      ref={ref}
+      className="db-hcard"
+      style={{ left: pos.left, top: pos.top, visibility: pos.ready ? "visible" : "hidden" }}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
+    >
+      <span className="db-hcard-k">{t("db.grid.cardName")}</span>
+      <span className="db-hcard-v mono">{name}</span>
+      {copyBtn("name", name)}
+      {type && (
+        <>
+          <span className="db-hcard-k">{t("db.grid.cardType")}</span>
+          <span className="db-hcard-v mono db-hcard-type">{type}</span>
+          <span />
+        </>
+      )}
+      {comment && (
+        <>
+          <span className="db-hcard-k">{t("db.grid.cardComment")}</span>
+          <span className="db-hcard-v db-hcard-comment">{comment}</span>
+          {copyBtn("comment", comment)}
+        </>
+      )}
+      {info && info.indexes.length > 0 && (
+        <>
+          <span className="db-hcard-k">{t("db.grid.cardIndex")}</span>
+          <span className="db-hcard-v db-hcard-indexes">
+            {info.indexes.map((ix) => (
+              <span key={ix.name} className={`db-hcard-index is-${ix.role}`} title={ix.name}>
+                {ix.role === "primary" ? <KeyRound size={11} /> : <span className="db-hcard-hash">#</span>}
+                {t(`db.grid.index_${ix.role}`)}
+                {ix.columns.length > 1 && <span className="db-hcard-cols mono">({ix.columns.join(", ")})</span>}
+              </span>
+            ))}
+          </span>
+          <span />
+        </>
+      )}
+    </div>,
+    document.body
   );
 };
 

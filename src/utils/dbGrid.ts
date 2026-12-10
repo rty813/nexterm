@@ -210,6 +210,52 @@ export function nearestMatch(matches: CellPos[], from: CellPos | null): number {
   return i < 0 ? 0 : i;
 }
 
+/** Height of the grid header with a second line for column comments. */
+export const NOTE_HEAD_HEIGHT = 38;
+
+/** The header's height: taller only when comments are on and some shown column has one. */
+export function headHeight(showNotes: boolean, comments: (string | undefined)[]): number {
+  return showNotes && comments.some((c) => c && c.trim()) ? NOTE_HEAD_HEIGHT : ROW_HEIGHT;
+}
+
+/** A comment on one header line (line breaks and runs of spaces collapsed). */
+export function noteLine(comment: string): string {
+  return comment.replace(/\s+/g, " ").trim();
+}
+
+export type IndexRole = "primary" | "unique" | "index";
+
+/** The indexes a column is part of; a composite index lists its columns. */
+export function columnIndexes(
+  name: string,
+  indexes: { name: string; columns: string[]; unique: boolean; primary: boolean }[]
+): { name: string; role: IndexRole; columns: string[] }[] {
+  const rank: Record<IndexRole, number> = { primary: 0, unique: 1, index: 2 };
+  return indexes
+    .filter((ix) => ix.columns.includes(name))
+    .map((ix) => ({ name: ix.name, role: (ix.primary ? "primary" : ix.unique ? "unique" : "index") as IndexRole, columns: ix.columns }))
+    .sort((a, b) => rank[a.role] - rank[b.role]);
+}
+
+const NOTES_KEY = "nexterm.db.headerComments";
+
+/** Whether table headers show column comments (per viewer, on by default). */
+export function loadHeaderNotes(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+  try {
+    return storage.getItem(NOTES_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function saveHeaderNotes(on: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
+  try {
+    storage.setItem(NOTES_KEY, on ? "1" : "0");
+  } catch {
+    // Not remembered.
+  }
+}
+
 /** What the user changed about a grid's columns (kept per table in localStorage, not synced). */
 export interface GridLayout {
   order?: string[];

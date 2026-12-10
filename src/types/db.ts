@@ -19,6 +19,14 @@ export interface DbColumn {
   kind: ColKind;
 }
 
+/** What a table grid knows about a column beyond the result set (header comment, hover card). */
+export interface HeaderColumnInfo {
+  /** The declared type (`varchar(255)`, `int unsigned`). */
+  type: string;
+  comment?: string;
+  indexes: { name: string; role: "primary" | "unique" | "index"; columns: string[] }[];
+}
+
 export interface ResultSet {
   columns: DbColumn[];
   rows: Cell[][];
