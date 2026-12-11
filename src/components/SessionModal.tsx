@@ -335,7 +335,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       term: term.trim() || "xterm-256color",
       keepAliveSecs: Number(keepAliveSecs) || 0,
       startupCommand: startupCommand.trim() || undefined,
-      sftpCommand: protocol === "ssh" && sftpCommand.trim() ? sftpCommand.trim() : undefined,
+      sftpCommand: (protocol === "ssh" || (isFiles && filesCfg.backend === "sftp")) && sftpCommand.trim() ? sftpCommand.trim() : undefined,
       env: ENV_PROTOCOLS.includes(protocol) && parsedEnv.vars.length ? parsedEnv.vars : undefined,
       workingDir: workingDir.trim() || undefined,
       shellCommand: shellCommand.trim() || undefined,
@@ -1023,6 +1023,20 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   <div className="form-grid-2">
                     <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
                   </div>
+                )}
+                {isFiles && filesCfg.backend === "sftp" && (
+                  <label className="field">
+                    <span>{t("sessionModal.sftpCmd")}</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      spellCheck={false}
+                      placeholder="sudo /usr/lib/openssh/sftp-server"
+                      value={sftpCommand}
+                      onChange={(e) => setSftpCommand(e.target.value)}
+                    />
+                    <p className="adv-hint field-hint-inline">{t("sessionModal.sftpCmdTip")}</p>
+                  </label>
                 )}
 
                 {(protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && (
