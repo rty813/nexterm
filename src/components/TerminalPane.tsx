@@ -369,6 +369,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
   const [awaitingPassword, setAwaitingPassword] =
     useState<boolean>(needsInitialPassword);
+  const leafStatusRef = useRef(leaf.status);
+  leafStatusRef.current = leaf.status;
+  const awaitingPasswordRef = useRef(awaitingPassword);
+  awaitingPasswordRef.current = awaitingPassword;
   /** Waiting for the plugin that opened this tab to hand over its password (the plugin's name). */
   const [waitingPlugin, setWaitingPlugin] = useState<string | null>(null);
   const [passwordInput, setPasswordInput] = useState<string>("");
@@ -972,6 +976,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
 
     let aiHintAt = 0;
     const inputDisp = term.onData((data) => {
+      // A dead session: Enter reconnects (nothing is listening for input anyway).
+      if (data === "\r" && (leafStatusRef.current === "disconnected" || leafStatusRef.current === "error") && !awaitingPasswordRef.current) {
+        onReconnectPaneRef.current(leaf.paneId);
+        return;
+      }
       quietUntil.current = Math.max(quietUntil.current, Date.now() + 800);
       const w = watchRef.current;
       if (w?.phase === "waiting" && data.includes("\r")) {

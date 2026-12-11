@@ -297,6 +297,67 @@ fn entry(path: String, name: String, meta: &Metadata) -> RemoteEntry {
     }
 }
 
+/// A folder on this computer, for the local side of the two-pane file manager. An empty path
+/// lists the drives (Windows) or `/`. Entries that cannot be read are skipped.
+pub fn list_local(path: &str) -> Result<LocalListing> {
+    let path = path.trim();
+    if path.is_empty() {
+        #[cfg(windows)]
+        {
+            let entries = (b'A'..=b'Z')
+                .filter_map(|c| {
+                    let root = format!("{}:\\", c as char);
+                    Path::new(&root).exists().then(|| local_entry(root.clone(), root, "dir", 0, None))
+                })
+                .collect();
+            return Ok(LocalListing { path: String::new(), entries });
+        }
+        #[cfg(not(windows))]
+        return list_local("/");
+    }
+    let canonical = std::fs::canonicalize(path).with_context(|| format!("无法打开 {}", path))?;
+    let mut shown = canonical.to_string_lossy().into_owned();
+    if let Some(rest) = shown.strip_prefix("\\?\\") {
+        shown = rest.to_string();
+    }
+    let mut entries = Vec::new();
+    for item in std::fs::read_dir(&canonical).with_context(|| format!("无法列出 {}", shown))? {
+        let Ok(item) = item else { continue };
+        // `metadata` follows links, so a link to a folder opens like a folder.
+        let Ok(meta) = std::fs::metadata(item.path()) else { continue };
+        let kind = if meta.is_dir() { "dir" } else if meta.is_file() { "file" } else { "other" };
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        let name = item.file_name().to_string_lossy().into_owned();
+        entries.push(local_entry(item.path().to_string_lossy().into_owned(), name, kind, meta.len(), mtime));
+    }
+    Ok(LocalListing { path: shown, entries })
+}
+
+fn local_entry(path: String, name: String, kind: &str, size: u64, mtime: Option<u64>) -> RemoteEntry {
+    RemoteEntry {
+        name,
+        path,
+        kind: kind.into(),
+        link_dir: false,
+        link_target: None,
+        size: if kind == "dir" { 0 } else { size },
+        mtime,
+        atime: None,
+        mode: None,
+        uid: None,
+        gid: None,
+        user: None,
+        group: None,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalListing {
+    pub path: String,
+    pub entries: Vec<RemoteEntry>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {

@@ -1634,6 +1634,15 @@ fn reveal_path(path: String) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Lists a folder on this computer (empty path = drives), for the local pane of the file manager.
+#[tauri::command]
+async fn local_list_dir(path: String) -> Result<sftp::LocalListing, String> {
+    tauri::async_runtime::spawn_blocking(move || sftp::list_local(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{:#}", e))
+}
+
 /// Open a local file with its default program. Files that would run when opened (scripts,
 /// programs …, e.g. a downloaded `.sh` or `.bat`) are shown in Explorer instead: the user
 /// starts those themselves. Returns whether it was only shown.
@@ -2584,6 +2593,7 @@ pub fn run() {
             transfer_answer,
             transfer_remove,
             reveal_path,
+            local_list_dir,
             open_local_path,
             history_info,
             history_lines,

@@ -92,6 +92,10 @@ const FILES_EN: typeof FILES_ZH = {
 };
 
 const EXPLORER_ZH = {
+  local: "本地",
+  drives: "此电脑（驱动器）",
+  uploadShort: "上传",
+  uploadSelected: "上传选中的项目到右侧当前文件夹",
   forward: "前进",
   search: "搜索当前文件夹",
   upload: "上传",
@@ -126,6 +130,10 @@ const EXPLORER_ZH = {
 };
 
 const EXPLORER_EN: typeof EXPLORER_ZH = {
+  local: "Local",
+  drives: "This PC (drives)",
+  uploadShort: "Upload",
+  uploadSelected: "Upload the selection to the folder on the right",
   forward: "Forward",
   search: "Search this folder",
   upload: "Upload",

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_FILES } from "./utils/filesSession";
 import { useTranslation } from "react-i18next";
 import { Download, Folder, Minimize2 } from "lucide-react";
 import { applyThemeCssVars, BUILTIN_THEMES } from "./constants/themes";
@@ -3222,6 +3223,16 @@ export const App: React.FC = () => {
                 frequentOpen={ui.sidebarFrequentOpen}
                 onToggleFrequent={() => setSidebarFrequentOpen((v) => !v)}
                 onOpenInSplit={(s) => openSessionInSplit(s, "horizontal")}
+                onOpenFilesTab={(s) =>
+                  openSessionInNewTab({
+                    ...s,
+                    id: uid("files"),
+                    protocol: "files",
+                    files: { ...DEFAULT_FILES, backend: "sftp" },
+                    port: s.port || 22,
+                    label: s.label || s.host,
+                  })
+                }
                 onCreateSession={() =>
                   setSessionModalState({ open: true, editing: null })
                 }

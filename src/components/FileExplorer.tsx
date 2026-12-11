@@ -54,6 +54,7 @@ import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { PermissionEditor, ROW_DRAG, TransferRow, collectDrop, isFileDrag, joinLocal, localName, type DropItem } from "./SftpPanel";
 import { browserCaps } from "../utils/filesSession";
+import { LOCAL_DRAG, LocalFilePane, REMOTE_DRAG, type LocalDragItem } from "./LocalFilePane";
 import { fileKind, typeLabel, type FileKind } from "../utils/fileTypes";
 import {
   baseName,
@@ -166,6 +167,8 @@ export interface FileExplorerProps {
   reloadKey: number;
   /** Extra buttons at the right end of the toolbar (open SSH terminal). */
   toolbarExtra?: React.ReactNode;
+  /** Show this computer's folders beside the server's (SFTP / SCP sessions). */
+  dualPane?: boolean;
 }
 
 /**
@@ -187,6 +190,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onPreview,
   reloadKey,
   toolbarExtra,
+  dualPane,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -210,6 +214,14 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [props, setProps] = useState<{ entries: RemoteEntry[]; mode: string } | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
+  const [localWidth, setLocalWidth] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem("nexterm.explorer.localWidth"));
+      return n >= 240 ? n : 400;
+    } catch {
+      return 400;
+    }
+  });
   const [staging, setStaging] = useState<{ done: number; total: number } | null>(null);
   const [transfers, setTransfers] = useState<TransferInfo[]>([]);
   const [edits, setEdits] = useState<SftpEditInfo[]>([]);
@@ -422,6 +434,29 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       }))
     );
     showQueue("transfers");
+  };
+
+  /** Rows dragged from the local pane (or its Upload button) go to the folder shown here. */
+  const uploadFromLocal = (paths: string[], dir = cwd) => {
+    if (!connected) return onToast(t("sftp.notConnected"));
+    void uploadPaths(paths, dir).catch(fail);
+  };
+
+  /** Rows dragged from the server's list onto the local pane. */
+  const downloadInto = (items: LocalDragItem[], dir: string) => {
+    void backend
+      .transferEnqueue(
+        items.map((e) => ({
+          instanceId: paneId,
+          direction: "download" as const,
+          localPath: joinLocal(dir, localName(e.name)),
+          remotePath: e.path,
+          isDir: e.isDir,
+          options: options(),
+        }))
+      )
+      .then(() => showQueue("transfers"))
+      .catch(fail);
   };
 
   const uploadFiles = async () => uploadPaths(await backend.pickFiles(t("sftp.uploadFiles")));
@@ -808,13 +843,14 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const dropProps = (dir: string) => ({
     onDragEnter: (e: React.DragEvent) => {
-      if (!isFileDrag(e) && !e.dataTransfer.types.includes(ROW_DRAG)) return;
+      if (!isFileDrag(e) && !e.dataTransfer.types.includes(ROW_DRAG) && !e.dataTransfer.types.includes(LOCAL_DRAG)) return;
       e.preventDefault();
       e.stopPropagation();
       setDropOver(dir);
     },
     onDragOver: (e: React.DragEvent) => {
-      const files = isFileDrag(e);
+      const local = e.dataTransfer.types.includes(LOCAL_DRAG);
+      const files = isFileDrag(e) || local;
       if (!files && !e.dataTransfer.types.includes(ROW_DRAG)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -826,6 +862,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       e.stopPropagation();
       setDropOver(null);
       if (!connected) return onToast(t("sftp.notConnected"));
+      const localRows = e.dataTransfer.getData(LOCAL_DRAG);
+      if (localRows) return uploadFromLocal((JSON.parse(localRows) as LocalDragItem[]).map((x) => x.path), dir);
       const rows = e.dataTransfer.getData(ROW_DRAG);
       if (rows) return void moveInto(JSON.parse(rows) as string[], dir);
       if (isFileDrag(e)) void uploadDropped(e.dataTransfer, dir);
@@ -853,7 +891,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const dragStart = (ev: React.DragEvent, e: RemoteEntry) => {
     const paths = selected.has(e.path) ? selectedEntries.map((x) => x.path) : [e.path];
     ev.dataTransfer.setData(ROW_DRAG, JSON.stringify(paths));
-    ev.dataTransfer.effectAllowed = "move";
+    const items: LocalDragItem[] = (selected.has(e.path) ? selectedEntries : [e]).map((x) => ({ name: x.name, path: x.path, isDir: isDirLike(x) }));
+    ev.dataTransfer.setData(REMOTE_DRAG, JSON.stringify(items));
+    ev.dataTransfer.effectAllowed = "copyMove";
   };
 
   /** Drag a column's right edge to resize it. */
@@ -971,7 +1011,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     return () => window.clearTimeout(timer);
   }, [loading]);
 
-  return (
+  const explorer = (
     <div className="fx" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="fx-toolbar">
         <div className="fx-nav-btns">
@@ -1467,6 +1507,40 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           </div>
         </div>
       )}
+    </div>
+  );
+
+  if (!dualPane) return explorer;
+
+  const startResize = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    const x0 = ev.clientX;
+    const w0 = localWidth;
+    let w = w0;
+    const move = (m: MouseEvent) => {
+      w = Math.max(240, Math.min(w0 + m.clientX - x0, window.innerWidth - 480));
+      setLocalWidth(w);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      try {
+        localStorage.setItem("nexterm.explorer.localWidth", String(Math.round(w)));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  return (
+    <div className="fx-dual">
+      <div className="fx-dual-local" style={{ width: localWidth }}>
+        <LocalFilePane fallbackDir={settings.downloadDir || ""} connected={connected} onUpload={(paths) => uploadFromLocal(paths)} onDownloadDrop={downloadInto} onError={fail} />
+      </div>
+      <div className="fx-dual-split" onMouseDown={startResize} />
+      {explorer}
     </div>
   );
 };

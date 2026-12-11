@@ -1216,6 +1216,12 @@ export const backend = {
     await invoke("reveal_path", { path });
   },
 
+  /** A folder on this computer (empty path = drives), for the local pane of the file manager. */
+  async localListDir(path: string): Promise<{ path: string; entries: RemoteEntry[] }> {
+    if (!isTauriRuntime()) return { path: "", entries: [] };
+    return invoke("local_list_dir", { path });
+  },
+
   /** Opens a local file; true when it would run (script, program) and was only shown in Explorer. */
   async openLocalPath(path: string): Promise<boolean> {
     if (!isTauriRuntime()) return false;
