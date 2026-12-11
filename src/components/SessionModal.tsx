@@ -128,6 +128,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [startupCommand, setStartupCommand] = useState(
     initial?.startupCommand ?? ""
   );
+  const [sftpCommand, setSftpCommand] = useState(initial?.sftpCommand ?? "");
   const [envText, setEnvText] = useState(() => formatEnvText(initial?.env));
   const parsedEnv = parseEnvText(envText);
   const [workingDir, setWorkingDir] = useState(initial?.workingDir ?? "");
@@ -334,6 +335,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       term: term.trim() || "xterm-256color",
       keepAliveSecs: Number(keepAliveSecs) || 0,
       startupCommand: startupCommand.trim() || undefined,
+      sftpCommand: protocol === "ssh" && sftpCommand.trim() ? sftpCommand.trim() : undefined,
       env: ENV_PROTOCOLS.includes(protocol) && parsedEnv.vars.length ? parsedEnv.vars : undefined,
       workingDir: workingDir.trim() || undefined,
       shellCommand: shellCommand.trim() || undefined,
@@ -400,7 +402,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   // Options most sessions never touch stay folded, unless this session uses them.
   const [moreOpen, setMoreOpen] = useState(
     () =>
-      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
+      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.sftpCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
       (initial?.term ?? "xterm-256color") !== "xterm-256color"
   );
 
@@ -1116,6 +1118,20 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                       onChange={(e) => setStartupCommand(e.target.value)}
                     />
                   </label>
+                  {protocol === "ssh" && (
+                    <label className="field">
+                      <span>{t("sessionModal.sftpCmd")}</span>
+                      <input
+                        type="text"
+                        className="text-input"
+                        spellCheck={false}
+                        placeholder="sudo /usr/lib/openssh/sftp-server"
+                        value={sftpCommand}
+                        onChange={(e) => setSftpCommand(e.target.value)}
+                      />
+                      <p className="adv-hint field-hint-inline">{t("sessionModal.sftpCmdTip")}</p>
+                    </label>
+                  )}
                 </div>
 
                 {ENV_PROTOCOLS.includes(protocol) && (

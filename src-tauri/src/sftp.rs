@@ -97,6 +97,8 @@ pub async fn fs(instance_id: &str, link: &SshLink) -> Result<Fs> {
     }
     match session(instance_id, link).await {
         Ok(s) => Ok(Fs::Sftp(s)),
+        // A custom SFTP command that fails is an error to show, not a reason for shell mode.
+        Err(e) if link.has_sftp_command() => Err(e),
         Err(e) => {
             // The connection works (it runs the shell), so the subsystem is what is missing.
             if crate::scp::shell_home(link).await.is_err() {
