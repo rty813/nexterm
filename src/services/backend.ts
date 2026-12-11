@@ -1222,6 +1222,12 @@ export const backend = {
     return invoke("local_list_dir", { path });
   },
 
+  /** User's well-known folders (Desktop, Documents, Downloads, …). */
+  async localKnownDirs(): Promise<{ key: string; path: string }[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke("local_known_dirs");
+  },
+
   /** Opens a local file; true when it would run (script, program) and was only shown in Explorer. */
   async openLocalPath(path: string): Promise<boolean> {
     if (!isTauriRuntime()) return false;

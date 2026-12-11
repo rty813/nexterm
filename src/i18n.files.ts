@@ -93,9 +93,11 @@ const FILES_EN: typeof FILES_ZH = {
 
 const EXPLORER_ZH = {
   local: "本地",
-  drives: "此电脑（驱动器）",
+  drives: "此电脑",
   uploadShort: "上传",
   uploadSelected: "上传选中的项目到右侧当前文件夹",
+  emptyFolder: "此文件夹为空",
+  knownDir: { desktop: "桌面", documents: "文档", downloads: "下载", pictures: "图片", music: "音乐", videos: "视频", home: "主目录" },
   forward: "前进",
   search: "搜索当前文件夹",
   upload: "上传",
@@ -122,7 +124,6 @@ const EXPLORER_ZH = {
   previewPartial: "只显示了开头部分，点“预览”查看全部",
   treeError: "无法打开",
   noBookmarks: "点地址栏右侧的 ☆ 收藏当前文件夹",
-  emptyFolder: "此文件夹为空",
   navPane: "导航窗格",
   queuePane: "传输列表",
   hideQueue: "隐藏传输列表",
@@ -131,9 +132,11 @@ const EXPLORER_ZH = {
 
 const EXPLORER_EN: typeof EXPLORER_ZH = {
   local: "Local",
-  drives: "This PC (drives)",
+  drives: "This PC",
   uploadShort: "Upload",
   uploadSelected: "Upload the selection to the folder on the right",
+  emptyFolder: "This folder is empty",
+  knownDir: { desktop: "Desktop", documents: "Documents", downloads: "Downloads", pictures: "Pictures", music: "Music", videos: "Videos", home: "Home" },
   forward: "Forward",
   search: "Search this folder",
   upload: "Upload",
@@ -160,7 +163,6 @@ const EXPLORER_EN: typeof EXPLORER_ZH = {
   previewPartial: "Only the beginning is shown: click Preview for all of it",
   treeError: "Can't open",
   noBookmarks: "Click the ☆ in the address bar to bookmark this folder",
-  emptyFolder: "This folder is empty",
   navPane: "Navigation pane",
   queuePane: "Transfer list",
   hideQueue: "Hide the transfer list",

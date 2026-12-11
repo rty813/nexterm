@@ -1643,6 +1643,12 @@ async fn local_list_dir(path: String) -> Result<sftp::LocalListing, String> {
         .map_err(|e| format!("{:#}", e))
 }
 
+/// Returns the user's well-known folders (Desktop, Documents, Downloads, …).
+#[tauri::command]
+fn local_known_dirs() -> Vec<sftp::KnownDir> {
+    sftp::known_dirs()
+}
+
 /// Open a local file with its default program. Files that would run when opened (scripts,
 /// programs …, e.g. a downloaded `.sh` or `.bat`) are shown in Explorer instead: the user
 /// starts those themselves. Returns whether it was only shown.
@@ -2594,6 +2600,7 @@ pub fn run() {
             transfer_remove,
             reveal_path,
             local_list_dir,
+            local_known_dirs,
             open_local_path,
             history_info,
             history_lines,

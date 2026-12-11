@@ -31,6 +31,7 @@ import {
   FolderPlus,
   FolderUp,
   LayoutGrid,
+  Columns2,
   PanelRight,
   Link2,
   List,
@@ -167,7 +168,7 @@ export interface FileExplorerProps {
   reloadKey: number;
   /** Extra buttons at the right end of the toolbar (open SSH terminal). */
   toolbarExtra?: React.ReactNode;
-  /** Show this computer's folders beside the server's (SFTP / SCP sessions). */
+  /** This session can show this computer's folders beside the server's (SFTP / SCP). */
   dualPane?: boolean;
 }
 
@@ -222,6 +223,24 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       return 400;
     }
   });
+  const [dualOpen, setDualOpen] = useState(() => {
+    try {
+      return localStorage.getItem("nexterm.explorer.dualPane") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleDual = () => {
+    setDualOpen((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("nexterm.explorer.dualPane", next ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  };
   const [staging, setStaging] = useState<{ done: number; total: number } | null>(null);
   const [transfers, setTransfers] = useState<TransferInfo[]>([]);
   const [edits, setEdits] = useState<SftpEditInfo[]>([]);
@@ -1136,6 +1155,16 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             <LayoutGrid size={15} />
           </button>
         </div>
+        {dualPane && (
+          <button
+            type="button"
+            className={`fx-cmd fx-cmd-icon ${dualOpen ? "active" : ""}`}
+            title={t("explorer.dualPane")}
+            onClick={toggleDual}
+          >
+            <Columns2 size={15} />
+          </button>
+        )}
         <button
           type="button"
           className={`fx-cmd fx-cmd-icon ${view.detailsOpen ? "active" : ""}`}
@@ -1510,7 +1539,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     </div>
   );
 
-  if (!dualPane) return explorer;
+  if (!dualPane || !dualOpen) return explorer;
 
   const startResize = (ev: React.MouseEvent) => {
     ev.preventDefault();
