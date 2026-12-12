@@ -70,7 +70,11 @@ fn project_index_reaches_older_directories_and_hydrates_only_selected_keys() {
     ]);
     let page = f.run(json!({"op":"list","index":true,"limit":2000}));
     assert_eq!(page["total"], 126);
-    assert_eq!(page["sessions"][125], json!({"app":"codex","id":"000","cwd":"/older"}));
+    let old = &page["sessions"][125];
+    assert_eq!(old["id"], "000");
+    assert_eq!(old["cwd"], "/older");
+    assert_eq!(old["app"], "codex");
+    assert!(old["updated"].as_i64().unwrap() > 0);
     assert!(page["sessions"][0].get("title").is_none());
     let older = f.run(json!({"op":"list","ids":[["codex","000"]]}));
     assert_eq!(older["total"], 1);
@@ -78,6 +82,32 @@ fn project_index_reaches_older_directories_and_hydrates_only_selected_keys() {
     let searched = f.run(json!({"op":"list","index":true,"q":"older"}));
     assert_eq!(searched["total"], 1);
     assert_eq!(searched["sessions"][0]["cwd"], "/older");
+}
+
+#[test]
+fn index_groups_linked_worktrees_and_preserves_cwd_and_explicit_continuations() {
+    let f = Fixture::new(App::Claude);
+    let root = f.dir.path().join("nexterm");
+    let tree = f.dir.path().join("goblin");
+    let nested = tree.join("src");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(tree.join(".git"), "gitdir: ../nexterm/.git/worktrees/goblin\n").unwrap();
+    f.file("projects/demo/a.jsonl", &[
+        json!({"type":"user","cwd":nested,"message":{"content":"first"}}),
+        json!({"type":"continued-in","continuedInSessionId":"b"}),
+    ]);
+    f.file("projects/demo/b.jsonl", &[
+        json!({"type":"user","cwd":root.join("lib"),"message":{"content":"next"}})
+    ]);
+    let page = f.run(json!({"op":"list","index":true,"q":"nexterm"}));
+    assert_eq!(page["total"],2);
+    let rows = page["sessions"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row["projectRoot"]==json!(root)));
+    let a = rows.iter().find(|row|row["id"]=="a").unwrap();
+    assert_eq!(a["continuedIn"], "b");
+    assert_eq!(a["worktree"], json!(tree));
+    assert_eq!(a["cwd"],json!(nested));
 }
 
 #[test]

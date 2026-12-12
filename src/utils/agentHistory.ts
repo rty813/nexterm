@@ -25,7 +25,12 @@ export interface HistoryMessage {
   name?: string;
   time?: number;
 }
-export type HistoryRef = Pick<Conversation,"app"|"id"|"cwd">;
+export type HistoryRef = Pick<Conversation,"app"|"id"|"cwd"> & {
+  updated?: number; // Absent on older nodes.
+  projectRoot?: string;
+  worktree?: string;
+  continuedIn?: string;
+};
 export type HistoryRequest =
   | { op: "list"; q?: string; fullText?: boolean; offset?: number; limit?: number; app?:AgentApp; id?:string; shellPid?:number; index?:boolean; ids?:[AgentApp,string][] }
   | { op: "messages"; app: AgentApp; id: string; q?: string; offset?: number; limit?: number };
@@ -124,7 +129,9 @@ export function validateHistoryPage(page: unknown, op: HistoryRequest["op"], ind
   const data = page as Record<string,unknown>;
   if (op === "list") {
     if (Number.isSafeInteger(data?.total) && Array.isArray(data.sessions) && (data.total as number)>=data.sessions.length && data.sessions.every(s =>
-      valid(s, ["app","id","cwd"], [], []) && ["codex","claude","agy","opencode"].includes(s.app) &&
+      valid(s, ["app","id","cwd"], ["projectRoot","worktree","continuedIn"], ["updated"]) &&
+      (s.updated == null || (s.updated >= 0 && s.updated <= 8640000000000000)) &&
+      ["codex","claude","agy","opencode"].includes(s.app) &&
       (index || (valid(s, ["title"], ["model","effort","branch","parentId","quota"], ["input","output","speed","used","window"]) &&
       Number.isFinite(s.updated))))) return;
   } else if (typeof data?.more === "boolean" && Array.isArray(data.messages) && data.messages.every(m =>

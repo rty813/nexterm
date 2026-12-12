@@ -113,13 +113,29 @@ class AgentSources(unittest.TestCase):
         os.utime(self.root / old, (1000000000, 1000000000))
         page = self.query(op="list", index=True, limit=2000)
         self.assertEqual(page["total"], 126)
-        self.assertEqual(page["sessions"][-1], dict(app="codex", id=sid, cwd="/older"))
+        self.assertEqual(page["sessions"][-1], dict(app="codex", id=sid, cwd="/older", updated=1000000000000))
         keys = [[r["app"], r["id"]] for r in page["sessions"][20:40]]
         batch = self.query(op="list", ids=keys, limit=20)
         self.assertEqual(batch["total"], 20)
         self.assertEqual([[r["app"], r["id"]] for r in batch["sessions"]], keys)
         self.assertEqual(self.query(op="list", index=True, q="older title")["total"], 1)
         self.assertEqual(self.query(op="list", ids=[["codex", sid]])["sessions"][0]["title"], "older title")
+
+    def test_linked_project_and_continuation(self):
+        root = self.root / "nexterm"
+        tree = self.root / "goblin"
+        (root / ".git").mkdir(parents=True)
+        tree.mkdir()
+        (tree / ".git").write_text("gitdir: ../nexterm/.git/worktrees/goblin\n")
+        self.write(".claude/projects/tmp/a.jsonl",
+                   dict(type="user", cwd=str(tree / "src"), message=dict(content="first")),
+                   {"type":"continued-in","continuedInSessionId":"b"})
+        self.write(".claude/projects/tmp/b.jsonl", dict(type="user", cwd=str(root / "src"), message=dict(content="next")))
+        page = self.query(op="list", index=True, q="nexterm")
+        self.assertEqual(page["total"], 2)
+        self.assertTrue(all(r["projectRoot"] == str(root) for r in page["sessions"]))
+        old = next(r for r in page["sessions"] if r["id"] == "a")
+        self.assertEqual((old["continuedIn"],old["cwd"],old["worktree"]), ("b", str(tree/"src"),str(tree)))
 
     def test_readers(self):
         sid = "12345678-1234-1234-1234-123456789123"

@@ -17,7 +17,8 @@ describe("mergeUiState", () => {
     expect(next.panelWidths.agent).toBe(410);
     expect(clampPanelWidth("agent", 100)).toBe(260);
     expect(clampPanelWidth("agent", 2000)).toBe(640);
-    expect(mergeUiState(UI_DEFAULTS, {}).agentTasks).toBe(true);
+    expect(mergeUiState(UI_DEFAULTS, {}).agentTasks).toBe(false);
+    expect(mergeUiState(UI_DEFAULTS, {agentTasks:true}).agentTasks).toBe(true);
   });
 
   it("keeps defaults for files written before panels were saved", () => {

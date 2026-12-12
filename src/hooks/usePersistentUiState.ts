@@ -103,7 +103,7 @@ export const UI_DEFAULTS: UiState = {
   portForwardOpen: false,
   tmuxOpen: false,
   agentOpen: false,
-  agentTasks: true,
+  agentTasks: false,
   panelWidths: {},
 };
 

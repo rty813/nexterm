@@ -1,29 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { historyFolders, type HistoryFolder } from "../utils/agentTree";
-import { PROJECT_PAGE, ProjectHistory } from "../utils/agentProjects";
+import { AgentHistoryList } from "./AgentHistoryList";
 import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
-import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Bot, Columns2, Copy, Folder, GitFork, ListFilter, RefreshCw, Search, Star, Terminal, X } from "lucide-react";
-import { backend, isTauriRuntime } from "../services/backend";
+import { ArrowLeft, ArrowRight, Bot, Columns2, Copy, GitFork, Terminal, X } from "lucide-react";
+import { backend } from "../services/backend";
 import type { TerminalLeafNode } from "../types/domain";
 import { agentDisplayName, type AgentStatus } from "../utils/agentStatus";
-import { findOpenPane, historyKey, orderedTasks, taskOrder, resumeCommand, type AgentApp, type Conversation, type HistoryMessage, type HistoryRef, type HistorySource } from "../utils/agentHistory";
+import { findOpenPane, historyKey, orderedTasks, taskOrder, resumeCommand, type AgentApp, type Conversation, type HistoryMessage, type HistorySource } from "../utils/agentHistory";
 import type {OtherTask} from "../hooks/useAgentTasks";
 import { tabTitle } from "../utils/layout";
 import { Usage } from "./AgentStatusBar";
 import { sourceKey as paneSourceKey } from "../utils/agentHistory";
 import { Link2 } from "lucide-react";
 
-type Mark = {star?:boolean; archive?:boolean};
-type Marks = Record<string, Mark>;
-const storageKey = "nexterm.agent.marks.v1";
-const loadMarks = ():Marks => {
-  try { return JSON.parse(localStorage.getItem(storageKey) || "{}") || {}; } catch { return {}; }
-};
 const stamp = (ms: number) => new Date(ms).toLocaleString(undefined, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"});
 function useDelay(value: string) {
   const [v, set] = useState(value);
@@ -59,6 +51,7 @@ type Props = {
   leaves:TerminalLeafNode[];
   states:Record<string,AgentStatus>;
   initial:string;
+  searchFocus?:number;
   tasks:boolean;
   setTasks:(tasks:boolean)=>void;
   resize: PanelResize;
@@ -141,101 +134,35 @@ function Reader({source, item, active, running, launch, refresh}:{
   </section>;
 }
 
-function ProjectRows({items,open,history,renderEntry}:{
-  items:HistoryRef[]; open:boolean; history:ProjectHistory; renderEntry:(item:Conversation)=>React.ReactNode;
-}) {
-  const {t}=useTranslation();
-  const [limit,setLimit]=useState(PROJECT_PAGE);
-  const [retry,setRetry]=useState(0);
-  const [phase,setPhase]=useState<"busy"|"ready"|"error">("busy");
-  const page=useMemo(()=>items.slice(0,limit),[items,limit]);
-  useEffect(()=>{
-    if (!open) return;
-    let active=true;
-    setPhase("busy");
-    void history.load(page,()=>active).then(()=>{
-      if (active) setPhase("ready");
-    }).catch(()=>{if (active) setPhase("error");});
-    return ()=>{active=false;};
-  },[history,open,page,retry]);
-  if (!open) return null;
-  const loaded=page.flatMap(row=>history.cached(row) ?? []);
-  return <>
-    {loaded.map(renderEntry)}
-    {phase==="busy" && <p>{t("hub.loading")}</p>}
-    {phase==="error" && <button className="hub-btn hub-more" onClick={()=>setRetry(n=>n+1)}>{t("hub.pageFailed")} · {t("hub.retry")}</button>}
-    {phase==="ready" && loaded.length<page.length && <p>{t("hub.changed")}</p>}
-    {phase==="ready" && limit<items.length &&
-      <button className="hub-btn hub-more" onClick={()=>setLimit(n=>n+PROJECT_PAGE)}>
-        {t("hub.more")} · {page.length}/{items.length}
-      </button>}
-  </>;
-}
-
-export default function AgentHub({sources, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close, link}:Props) {
+export default function AgentHub({sources, searchFocus, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close, link}:Props) {
   const {t} = useTranslation();
-  const [sourceKey, setSource] = useState(initial);
-  const source = sources.find(s => s.key === sourceKey);
-  const target = source?.target;
-  const [query, setQuery] = useState("");
-  const q = useDelay(query);
-  const [full, setFull] = useState(false);
-  const [group, setGroup] = useState(true);
-  const [filter, setFilter] = useState<"all"|"stars"|"archive">("all");
-  const [marks, setMarks] = useState<Marks>(loadMarks);
+  const [reset,setReset] = useState(0);
   const [detail,setDetail] = useState<{item: Conversation;source:HistorySource}>();
-  const [expandAll,setExpandAll] = useState<boolean>();
-  const [toggles,setToggles] = useState<Record<string,boolean>>({});
   const [lookupError,setLookupError] = useState("");
   const [looking,setLooking] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
   const selection = detail && historyKey(detail.source,detail.item);
-  const [index,setIndex]=useState<{history:ProjectHistory;rows:HistoryRef[]}>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [now, setNow] = useState(Date.now);
   const list = [...orderedTasks(leaves,states).map(({leaf,status})=>({paneId:leaf.paneId,title:tabTitle(leaf),status})),...peers]
     .sort((a,b)=>taskOrder(a.status,b.status));
-  const history=useMemo(()=>new ProjectHistory(request=>backend.agentHistory(target!,request)),
-    [target,sourceKey,q,full,refresh,tasks]);
-
-  useEffect(() => {
-
-    const onStorage = () => setMarks(loadMarks());
-    window.addEventListener("storage",onStorage);
-    return () => window.removeEventListener("storage",onStorage);
-  },[]);
+  useEffect(()=>{if (searchFocus) setDetail(undefined);},[searchFocus]);
   useEffect(() => {
     if (!tasks) return;
     const id = window.setInterval(()=>setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   },[tasks]);
   useEffect(() => {
-    if (tasks || !target) return;
-    let alive = true;
-    setBusy(true); setError("");
-    setIndex(undefined);
-    if (!isTauriRuntime()) {setBusy(false);setError(t("hub.browser"));return;}
-    void history.index(q,full,()=>alive).then(rows=>{
-      if (alive) setIndex({history,rows});
-    }).catch(e=>{if(alive)setError(String(e));}).finally(()=>{if(alive)setBusy(false);});
-    return () => {alive=false;};
-  },[tasks,target,q,full,history,t]);
-  useEffect(() => {
     if (!detail) return;
     const prior = document.activeElement;
     dialog.current?.focus();
     return () => { if (prior instanceof HTMLElement && prior.isConnected) prior.focus({preventScroll:true}); };
   }, [detail]);
-  useEffect(() => { setToggles({}); setExpandAll(undefined); },[sourceKey,q,filter]);
   useEffect(()=>{
     if(!request) return;
     const {source:targetSource,status} = request;
     setLookupError("");
-    setSource(targetSource.key);
-    setQuery("");
-    if (!status.sessionId) { setLooking(false);setTasks(false);setFilter("all");setGroup(true);consume();return; }
+    if (!status.sessionId) { setLooking(false); setTasks(false); setReset(n=>n+1); consume(); return; }
     let alive = true;
     setLooking(true);
     void backend.agentHistory<{sessions:Conversation[]}>(targetSource.target,{op:"list",app:status.app as AgentApp,id:status.sessionId,limit:1})
@@ -248,46 +175,6 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
       .finally(()=>{ if(alive) {setLooking(false);consume();} });
     return ()=>{alive=false;};
   },[request,t]);
-  const mark = (key:string, field:keyof Mark) => {
-    const next = loadMarks();
-    next[key] = {...next[key], [field]:!next[key]?.[field]};
-    if (!next[key].archive && !next[key].star) delete next[key];
-    localStorage.setItem(storageKey, JSON.stringify(next));
-    setMarks(next);
-  };
-  const visible = useMemo(()=>index?.history===history ? index.rows.filter(r=>{
-    if (!source) return false;
-    const m = marks[historyKey(source,r)];
-    return filter === "archive" ? m?.archive : !m?.archive && (filter === "all" || m?.star);
-  }) : [],[index,history,sourceKey,filter,marks]);
-  const folders = useMemo(()=>historyFolders(visible,t("hub.unknownDir")),[visible,t]);
-  const renderEntry = (item:Conversation) => {
-    if (!source) return null;
-    const key = historyKey(source,item);
-    const m = marks[key];
-    return <div key={key} className={"hub-row"+(selection===key?" chosen":"")}>
-      <button className="hub-entry" title={item.title+"\n"+item.cwd} onClick={()=>setDetail({item,source})}>
-        <b>{item.title || item.id}</b>
-        <small>{agentDisplayName(item.app)} · {stamp(item.updated)} {item.branch && " · "+item.branch}</small>
-      </button>
-      <button className={"icon-btn"+(m?.star?" starred":"")} title={t(m?.star?"hub.unstar":"hub.star")} onClick={()=>mark(key,"star")}><Star size={13}/></button>
-      <button className="icon-btn" title={t(m?.archive?"hub.archived":"hub.putAway")} onClick={()=>mark(key,"archive")}>{m?.archive?<ArchiveRestore size={13}/>:<Archive size={13}/>}</button>
-    </div>;
-  };
-  const isExpanded = (node:HistoryFolder) => toggles[node.key] ?? expandAll ?? (!!q || folders.length === 1);
-  const setAll = (open:boolean) => {setToggles({});setExpandAll(open);};
-  const renderFolder = (node:HistoryFolder) => {
-    const expanded = isExpanded(node);
-    return <div key={node.key} className="hub-branch">
-      <button type="button" className="hub-group" title={node.path} aria-expanded={expanded}
-        onClick={()=>setToggles(prev=>({...prev,[node.key]:!expanded}))}>
-        <ChevronRight size={13}/><Folder size={14}/><span>{node.path}</span><small>{node.items.length}</small>
-      </button>
-      <div className="hub-children" hidden={!expanded}>
-        <ProjectRows items={node.items} open={expanded} history={history} renderEntry={renderEntry}/>
-      </div>
-    </div>;
-  };
   const bound = detail && sources.find(s=>s.key===detail.source.key);
   const active = detail && bound && findOpenPane(leaves,states,bound,detail.item);
   const current = leaves.find(l=>l.paneId===activeId);
@@ -307,7 +194,7 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
       </div>
       {looking && <div className="side-panel-empty">{t("hub.loading")}</div>}
       {lookupError && <button className="hub-error" onClick={()=>setLookupError("")}>{lookupError} ×</button>}
-      {tasks ? <div className="hub-tasks">
+      {tasks && <div className="hub-tasks">
         {!list.length && <p>{t("hub.emptyTasks")}</p>}
         {list.map(({paneId,title,status:s})=><button key={paneId} aria-current={paneId===activeId} onClick={()=>jump(paneId)} title={[s.title,title,s.cwd].filter(Boolean).join("\n")}>
           <span className={"hub-state is-"+s.state}>{t("agent.state."+s.state)}{s.kind && " · "+t("agent.kind."+s.kind,s.kind)}</span>
@@ -316,42 +203,11 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
           <span className="hub-task-host">{s.title ? title : t("hub.untitled")}</span>
           <small>{t("hub.ago",{seconds:Math.max(0,Math.floor((now-s.since)/1000))})}</small><ArrowRight size={15}/>
         </button>)}
-      </div> : <div className="hub-body">
-        <aside>
-          <header>
-            <div className="hub-line">
-              <select className="text-input" aria-label={t("hub.source")} value={sourceKey} onChange={e=>setSource(e.target.value)}>
-                {!source && <option value={sourceKey} disabled>{t("hub.offline")}</option>}
-                {sources.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}
-              </select>
-              <button className="icon-btn" title={t("hub.refresh")} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={14}/></button>
-            </div>
-            {source?.leaf && <small>{t("hub.remote")}</small>}
-            <div className="hub-line">
-              <Search size={14}/>
-              <input type="search" value={query} className="text-input" placeholder={t("hub.search")} onChange={e=>setQuery(e.target.value)}/>
-              {group && <>
-                <button type="button" className="icon-btn" title={t("hub.expand")} aria-label={t("hub.expand")}
-                  disabled={folders.every(isExpanded)} onClick={()=>setAll(true)}><ChevronsUpDown size={15}/></button>
-                <button type="button" className="icon-btn" title={t("hub.collapse")} aria-label={t("hub.collapse")}
-                  disabled={!folders.some(isExpanded)} onClick={()=>setAll(false)}><ChevronsDownUp size={15}/></button>
-              </>}
-              <button className={"icon-btn"+(group?" active":"")} title={t(group?"hub.groupRecent":"hub.grouped")} onClick={()=>setGroup(!group)}><ListFilter size={15}/></button>
-            </div>
-            <label title={t("hub.hint")}><input type="checkbox" checked={full} onChange={e=>setFull(e.target.checked)}/>{t("hub.full")}</label>
-            <div className="hub-line hub-filters">
-              {(["all","stars","archive"] as const).map(k=><button key={k} className={filter===k?"selected":""} onClick={()=>setFilter(k)}>{t("hub."+k)}</button>)}
-            </div>
-          </header>
-          <div className="hub-list" key={JSON.stringify([target,q,full,filter,refresh,group])}>
-            {!source ? <p>{t("hub.offline")}</p> : error ? <p className="hub-error">{error}</p> : <>
-              {group ? folders.map(renderFolder) : !!visible.length && <ProjectRows items={visible} open history={history} renderEntry={renderEntry}/>}
-              {!busy && !visible.length && <p>{t("hub.empty")}</p>}
-              {busy && <p>{t("hub.loading")}</p>}
-            </>}
-          </div>
-        </aside>
       </div>}
+      <AgentHistoryList key={reset} sources={sources} initial={initial} enabled={!tasks} activeId={activeId}
+        activeStatus={activeId ? states[activeId] : undefined} activeDir={current?.session.workingDir}
+        focus={searchFocus} selection={selection} open={(item,source)=>setDetail({item,source})}
+        refresh={refresh} reload={()=>setRefresh(n=>n+1)}/>
       {detail && createPortal(<div className="modal-backdrop hub-backdrop"
         onMouseDown={e=>{if(e.target===e.currentTarget)setDetail(undefined);}}
         onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();setDetail(undefined);}}}>

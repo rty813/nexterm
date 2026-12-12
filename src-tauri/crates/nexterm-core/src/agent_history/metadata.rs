@@ -130,6 +130,7 @@ impl Session {
             updated: 0,
             branch: None,
             parent_id: None,
+            continued_in: None,
             model: None,
             effort: None,
             used: None,
@@ -169,6 +170,11 @@ impl Session {
 
     pub(super) fn observe(&mut self, v: &Value) {
         let kind = v["type"].as_str().unwrap_or_default();
+        if self.app == App::Claude && kind == "continued-in" {
+            if let Some(next) = text(v, &["/continuedInSessionId"]).filter(|s| valid_id(s)) {
+                self.continued_in = Some(next.to_owned());
+            }
+        }
         self.updated = self.updated.max(time(v).unwrap_or_default());
         let payload = v.get("payload").unwrap_or(v);
         let meta = match self.app {
@@ -466,7 +472,7 @@ impl Session {
                 })+
             }
         }
-        fill!(branch, parent_id, model, effort, used, window, input, output, speed, quota);
+        fill!(branch, parent_id, continued_in, model, effort, used, window, input, output, speed, quota);
     }
 }
 

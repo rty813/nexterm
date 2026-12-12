@@ -1847,6 +1847,12 @@ export const App: React.FC = () => {
       case "view.history":
         setHistoryOpen((v) => !v);
         return true;
+      case "view.agentHistory":
+        setHubRequest(undefined);
+        setAgentOpen(true);
+        setAgentTasks(false);
+        setHistoryFocus(n=>n+1);
+        return true;
       case "view.files":
         setFilesPaneId(null);
         setFilesOpen((v) => !v);
@@ -2028,7 +2034,8 @@ export const App: React.FC = () => {
   const [tabMarks, setTabMarks] = useState<Record<string, TabMark>>({});
   const [agentStates, setAgentStates] = useState<Record<string, AgentStatus>>({});
   const [hubRequest,setHubRequest] = useState<{source:import("./utils/agentHistory").HistorySource;status:AgentStatus}>();
-  const closeAgentPanel = () => { setAgentOpen(false); setHubRequest(undefined); };
+  const [historyFocus,setHistoryFocus] = useState(0);
+  const closeAgentPanel = () => { setAgentOpen(false); setHubRequest(undefined); setHistoryFocus(0); };
   const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
   const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
   const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
@@ -3378,6 +3385,7 @@ export const App: React.FC = () => {
 
         {ui.agentOpen && !nativeFullscreen && !locked && <React.Suspense fallback={null}>
           <AgentHub sources={sources} leaves={agentLeaves} states={live.tasks} initial={currentSource?.key ?? "local"}
+            searchFocus={historyFocus}
             link={(paneId,item)=>setAgentStates(prev=>{
               const s=prev[paneId];
               if (!s || s.sessionId || s.app!==item.app) return prev;

@@ -58,6 +58,10 @@ def lines(path, brief):
 
 def blocks(row, meta):
     kind = row.get("type")
+    if meta["app"] == "claude" and kind == "continued-in":
+        target = row.get("continuedInSessionId")
+        if isinstance(target, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,256}", target):
+            meta["continuedIn"] = target
     if row.get("isMeta") or row.get("synthetic") or row.get("thought") or re.search("think|reason|thought", str(kind),re.I):
         return
     if meta["app"] == "claude":
@@ -341,6 +345,32 @@ def read(meta, path, oc, brief):
                 yield role, text(p), ""
 
 
+def project_for(cwd):
+    """Read local Git markers only. Keep the original cwd for resume."""
+    path = Path(cwd)
+    if not path.is_absolute() or cwd.startswith(("//", "\\\\")) or "\0" in cwd:
+        return {}
+    try:
+        for folder in (path, *list(path.parents)[:63]):
+            marker = folder / ".git"
+            if marker.is_symlink():
+                break
+            if marker.is_dir():
+                return dict(projectRoot=str(folder))
+            if marker.is_file() and marker.stat().st_size <= 4096:
+                with marker.open("rb") as f:
+                    line = f.read(4097).decode("utf8").strip()
+                if not line.startswith("gitdir: "):
+                    break
+                target = Path(os.path.normpath(str(folder / line[8:])))
+                if target.parent.name == "worktrees" and target.parent.parent.name == ".git":
+                    return dict(projectRoot=str(target.parent.parent.parent), worktree=str(folder))
+                return dict(projectRoot=str(folder))
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return {}
+
+
 def query(req):
     details = req["op"] == "messages"
     index = req.get("index", False)
@@ -349,6 +379,7 @@ def query(req):
     brief = not details and not (q and req.get("fullText"))
     offset, limit = req.get("offset", 0), req.get("limit", 20)
     sessions = {}
+    projects = {}
     live = None
     if "shellPid" in req:
         if details or req.get("app") != "codex":
@@ -400,6 +431,11 @@ def query(req):
                     del meta[key]
             meta["title"] = str(meta.get("title") or meta["id"])[:240]
             meta["cwd"] = str(meta.get("cwd") or "")[:4096]
+            if index:
+                cwd = meta["cwd"]
+                if cwd not in projects:
+                    projects[cwd] = project_for(cwd)
+                meta.update(projects[cwd])
             try:
                 meta["updated"] = int(meta.get("updated") or 0)
             except (TypeError, ValueError):
@@ -419,7 +455,7 @@ def query(req):
     page, size = [], 0
     for row in rows[offset:offset+limit]:
         if index:
-            row = {k: row[k] for k in ("app", "id", "cwd")}
+            row = {k: row[k] for k in ("app", "id", "cwd", "updated", "projectRoot", "worktree", "continuedIn") if k in row}
         size += len(json.dumps(row, separators=(",", ":"))) + 1
         if size > 512 * 1024:
             break

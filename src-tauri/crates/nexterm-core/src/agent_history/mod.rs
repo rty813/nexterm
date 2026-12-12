@@ -4,6 +4,7 @@ mod catalog;
 mod jsonl;
 mod messages;
 mod metadata;
+mod project;
 mod sqlite;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,8 @@ struct Session {
     branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    continued_in: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +167,7 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
                 }
             }
             let catalog = lock().scan(homes, app);
+            let mut projects = project::Projects::default();
             let mut entries: Vec<_> = catalog
                 .into_values()
                 .filter(|entry| {
@@ -186,6 +190,7 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
                         ]
                         .iter()
                         .any(|v| v.to_lowercase().contains(&q))
+                        || (index && projects.root(&s.cwd).is_some_and(|root| root.to_lowercase().contains(&q)))
                         // A zero-sized internal page stops at the first match.
                         || (full_text && entry.source.read(s.app, &s.id, &q, 0, 0).is_ok_and(|page| page.more))
                 })
@@ -205,11 +210,15 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
                 .skip(offset.unwrap_or(0))
                 .take(limit.unwrap_or(50).clamp(1, max))
             {
-                // Project discovery only needs identity and directory. Titles and
-                // usage are requested by ID when the user expands a project.
+                // Keep titles, usage and transcripts out of the navigation index.
                 let s = entry.session;
                 let row = if index {
-                    json!({"app":s.app, "id":s.id, "cwd":s.cwd})
+                    let mut row = json!({"app":s.app, "id":s.id, "cwd":s.cwd, "updated":s.updated});
+                    if let Some(next) = s.continued_in {
+                        row["continuedIn"] = Value::String(next);
+                    }
+                    projects.annotate(&s.cwd, &mut row);
+                    row
                 } else {
                     serde_json::to_value(s).unwrap()
                 };
