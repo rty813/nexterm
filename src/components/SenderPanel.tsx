@@ -100,6 +100,12 @@ export const SenderPanel: React.FC<{
   const run = async (item: SenderItem) => {
     const ids = resolveTargets(item);
     if (!ids.length || !item.text) return;
+    // While hidden a running sender must never redirect later lines to a newly focused terminal.
+    const send = (data: string | Uint8Array) => {
+      const live = ids.filter(id => targetsRef.current.some(target => target.paneId === id));
+      if (live.length) onSend(live, data);
+      else stopRef.current = true;
+    };
     const eol = EOL[item.eol];
     // Text: one string per line. Hex: one packet of raw bytes per non-blank line.
     let lines: string[] | Uint8Array[];
@@ -124,14 +130,14 @@ export const SenderPanel: React.FC<{
           setRunning({ id: item.id, round, line: i + 1, paused: pauseRef.current });
           await sleep(0);
           if (stopRef.current) break;
-          onSend(resolveTargets(item), one(lines[i]));
+          send(one(lines[i]));
           if (i < lines.length - 1) await sleep(item.lineDelay);
         }
       } else {
         setRunning({ id: item.id, round, line: lines.length, paused: false });
-        onSend(ids, all());
+        send(all());
       }
-      if (round < rounds) await sleep(Math.max(0, item.interval));
+      if (round < rounds) await sleep(Math.max(1, item.interval));
     }
     setRunning(null);
   };

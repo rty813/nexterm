@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addPanels, availableLayout, defaultSidebarLayout, findPanel, hidePanel, isPanelVisible, movePanel,
-  resizeGroups, restoreSidebarLayout, setSideWidth, showPanel, toggleGroup, togglePanel, toggleSide,
+  resizeGroups, restoreSidebarLayout, swapGroups, togglePinned, setSideWidth, showPanel, toggleGroup, togglePanel, toggleSide,
   type SidebarLayout,
 } from "../utils/sidebarLayout";
 
@@ -148,6 +148,32 @@ describe("sidebar layout", () => {
     expect(restored.right.width).toBe(220);
     expect(all(restored).sort()).toEqual([...builtins, plugin].sort());
     expect(restoreSidebarLayout({ version: 55 })).toEqual(defaultSidebarLayout());
+  });
+
+  it("returns to the displaced panel after moving an icon out of a stack", () => {
+    let layout = showPanel(defaultSidebarLayout(), "monitor");
+    layout = movePanel(layout, "sessions", "right", "right", "inside");
+    layout = movePanel(restoreSidebarLayout(layout), "sessions", "left", "left", "inside");
+    expect(isPanelVisible(layout, "monitor")).toBe(true);
+    expect(isPanelVisible(layout, "mirror")).toBe(false);
+  });
+
+  it("keeps manually pinned device tools across restarts", () => {
+    const layout = togglePinned(hidePanel(defaultSidebarLayout(), "adb"), "adb");
+    expect(layout.hidden).not.toContain("adb");
+    expect(restoreSidebarLayout(layout).pinned).toEqual(["adb"]);
+    expect(togglePinned(layout, "adb").pinned).toEqual([]);
+    expect(togglePinned(layout, "sessions")).toBe(layout);
+  });
+
+  it("can move a whole group without losing its size, tabs, or folded state", () => {
+    const two = movePanel(defaultSidebarLayout(), "files", "left", "left", "after");
+    const [a, b] = two.left.groups;
+    const sized = toggleGroup(resizeGroups(two, "left", a.id, b.id, 0.7), "left", b.id);
+    const moved = swapGroups(sized, "left", b.id, a.id);
+    expect(moved.left.groups).toEqual([...sized.left.groups].reverse());
+    expect(restoreSidebarLayout(moved)).toEqual(moved);
+    expect(swapGroups(moved, "left", a.id, "gone")).toBe(moved);
   });
 
   it("ignores stale drops and resizes", () => {

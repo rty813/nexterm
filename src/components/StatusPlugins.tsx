@@ -215,7 +215,7 @@ export function PluginViews({location}: {location: DockedViewLocation}) {
   </section>;
 }
 
-export function PluginActivity() {
+export function usePluginActivity() {
   usePluginPlatform();
   const { t } = useTranslation();
   const views = plugins.entries.flatMap(entry => (entry.bundle.manifest.contributes.views ?? []).flatMap(view => (view.location === "tab" || view.location === "panel") && plugins.runtimes.has(entry.bundle.manifest.id) && !entry.hidden.includes(view.id) ? [{entry, view, location: view.location}] : []));

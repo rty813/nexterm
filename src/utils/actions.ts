@@ -11,6 +11,9 @@ export interface ActionDef {
 export const ACTIONS: ActionDef[] = [
   { id: "view.commandPalette", group: "view", defaultKey: "Ctrl+Shift+Space" },
   { id: "view.toggleSidebar", group: "view", defaultKey: "Ctrl+Shift+B" },
+  { id: "view.toggleLeftSidebar", group: "view", defaultKey: "" },
+  { id: "view.toggleRightSidebar", group: "view", defaultKey: "" },
+  { id: "view.resetSidebars", group: "view", defaultKey: "" },
   { id: "view.toggleQuickBar", group: "view", defaultKey: "" },
   { id: "view.quickCommands", group: "view", defaultKey: "" },
   { id: "view.focusMode", group: "view", defaultKey: "F11" },

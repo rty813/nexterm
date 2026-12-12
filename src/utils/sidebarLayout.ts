@@ -4,6 +4,8 @@ export interface SidebarGroup {
   id: string;
   panels: string[];
   active: string;
+  /** Most recently displaced tab, used when the active panel is moved out. */
+  previous?: string;
   /** Relative height, shared with the new group when this one splits. */
   weight: number;
   collapsed: boolean;
@@ -20,6 +22,7 @@ export interface SidebarLayout {
   left: SidebarSide;
   right: SidebarSide;
   hidden: string[];
+  pinned: string[];
 }
 
 const sides = ["left", "right"] as const;
@@ -42,6 +45,7 @@ export function defaultSidebarLayout(): SidebarLayout {
     left: { open: true, width: defaultWidth.left, groups: [group("left", [...defaults.left])] },
     right: { open: false, width: defaultWidth.right, groups: [group("right", [...defaults.right])] },
     hidden: [],
+    pinned: [],
   };
 }
 
@@ -91,13 +95,18 @@ export function restoreSidebarLayout(saved: unknown): SidebarLayout {
       const savedActive = typeof g.active === "string" && panels.includes(g.active) ? g.active : panels[0];
       const active = hidden.has(savedActive) ? panels.find((p) => !hidden.has(p)) ?? savedActive : savedActive;
       const weight = typeof g.weight === "number" && Number.isFinite(g.weight) && g.weight > 0 && g.weight <= 1e6 ? g.weight : 1;
-      groups.push({ id, panels, active, weight, collapsed: g.collapsed === true });
+      const previous = typeof g.previous === "string" && panels.includes(g.previous) && g.previous !== active
+        ? g.previous : undefined;
+      groups.push({ id, panels, active, previous, weight, collapsed: g.collapsed === true });
     }
     layout[side] = {
       groups,
       open: typeof dock.open === "boolean" ? dock.open : layout[side].open,
       width: widthOf(side, dock.width),
     };
+  }
+  if (Array.isArray(src.pinned)) {
+    layout.pinned = [...new Set(src.pinned.filter(isDevicePanel))];
   }
   layout.hidden = [...hidden].filter((id) => placed.has(id));
   return addPanels(layout, [...defaults.left, ...defaults.right]);
@@ -127,6 +136,16 @@ export function findPanel(layout: SidebarLayout, id: string): { side: Side; grou
 export function isPanelVisible(layout: SidebarLayout, id: string): boolean {
   const found = findPanel(layout, id);
   return !!found && layout[found.side].open && !found.group.collapsed && found.group.active === id && !layout.hidden.includes(id);
+}
+
+export function isDevicePanel(id: string): boolean {
+  return id === "mirror" || id === "adb";
+}
+
+export function togglePinned(layout: SidebarLayout, id: string): SidebarLayout {
+  if (!isDevicePanel(id)) return layout;
+  if (layout.pinned.includes(id)) return { ...layout, pinned: layout.pinned.filter(p => p !== id) };
+  return { ...layout, hidden: layout.hidden.filter(p => p !== id), pinned: [...layout.pinned, id] };
 }
 
 /** Never persist the projection. Plugins may register late or be disabled for a session. */
@@ -163,7 +182,9 @@ export function showPanel(layout: SidebarLayout, id: string): SidebarLayout {
   const found = findPanel(layout, id);
   if (!found) return layout;
   const { side } = found;
-  const groups = layout[side].groups.map((g) => g === found.group ? { ...g, active: id, collapsed: false } : g);
+  const groups = layout[side].groups.map(g => g === found.group
+    ? { ...g, active: id, previous: g.active === id ? g.previous : g.active, collapsed: false }
+    : g);
   return updateSide({ ...layout, hidden: layout.hidden.filter((p) => p !== id) }, side, { open: true, groups });
 }
 
@@ -195,6 +216,7 @@ export function togglePanel(layout: SidebarLayout, id: string): SidebarLayout {
 /** Keep the icon's slot when hiding it. Prefer its next neighbour, then the previous one. */
 function replacement(g: SidebarGroup, id: string, hidden: string[]): string {
   if (id !== g.active) return g.active;
+  if (g.previous && g.panels.includes(g.previous) && !hidden.includes(g.previous)) return g.previous;
   const i = g.panels.indexOf(id);
   return [...g.panels.slice(i + 1), ...g.panels.slice(0, i).reverse()].find((p) => !hidden.includes(p)) ?? id;
 }
@@ -204,7 +226,9 @@ export function hidePanel(layout: SidebarLayout, id: string): SidebarLayout {
   if (!found || layout.hidden.includes(id)) return layout;
   const hidden = [...layout.hidden, id];
   const { side } = found;
-  const groups = layout[side].groups.map((g) => g === found.group ? { ...g, active: replacement(g, id, hidden) } : g);
+  const groups = layout[side].groups.map(g => g === found.group
+    ? { ...g, active: replacement(g, id, hidden), previous: g.active === id || g.previous === id ? undefined : g.previous }
+    : g);
   return updateSide({ ...layout, hidden }, side, {
     groups, open: layout[side].open && groups.some((g) => !hidden.includes(g.active)),
   });
@@ -237,7 +261,10 @@ export function movePanel(
   }
 
   const active = replacement(from, id, layout.hidden);
-  const trimmed = { ...from, panels: remaining, active: active === id ? remaining[0] : active };
+  const trimmed = {
+    ...from, panels: remaining, active: active === id ? remaining[0] : active,
+    previous: from.active === id || from.previous === id ? undefined : from.previous,
+  };
   const original = layout[source.side].groups;
   const sourceGroups = original.flatMap((g) => g !== from ? [g] : remaining.length ? [trimmed] : []);
   // When a whole stack leaves the dock, return its space to an adjacent stack.
@@ -256,7 +283,7 @@ export function movePanel(
     const panels = [...target.panels];
     panels.splice(gap, 0, id);
     const merged = !remaining.length && source.side === side;
-    groups[at] = { ...target, active: id, panels, collapsed: false, weight: target.weight + (merged ? from.weight : 0) };
+    groups[at] = { ...target, active: id, previous: target.active, panels, collapsed: false, weight: target.weight + (merged ? from.weight : 0) };
   } else {
     const singleton = !remaining.length;
     const newId = singleton ? from.id : nextId(new Set(layout.left.groups.concat(layout.right.groups).map((g) => g.id)));
@@ -272,6 +299,16 @@ export function movePanel(
     groups.splice(target ? at + Number(position === "after") : 0, 0, added);
   }
   return updateSide({ ...next, hidden: layout.hidden.filter((p) => p !== id) }, side, { open: true, groups });
+}
+
+/** Reorder complete stacks without changing their selected panels or relative heights. */
+export function swapGroups(layout: SidebarLayout, side: Side, firstId: string, secondId: string): SidebarLayout {
+  const groups = [...layout[side].groups];
+  const a = groups.findIndex(g => g.id === firstId);
+  const b = groups.findIndex(g => g.id === secondId);
+  if (a < 0 || b < 0 || a === b) return layout;
+  [groups[a], groups[b]] = [groups[b], groups[a]];
+  return updateSide(layout, side, { groups });
 }
 
 export function setSideWidth(layout: SidebarLayout, side: Side, width: number): SidebarLayout {
