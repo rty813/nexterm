@@ -20,3 +20,4 @@ if status is-interactive; and not set -q __wt_si
     end
 end
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$fish_pid"

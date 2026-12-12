@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import runpy
 from pathlib import Path
 
 SCRIPT = (Path(__file__).resolve().parent.parent / "src-tauri/src/agent_remote.py").read_bytes()
@@ -53,6 +54,53 @@ class AgentSources(unittest.TestCase):
         self.assertEqual(result["sessions"][0]["used"], 75890)
         self.assertEqual(result["sessions"][0]["parentId"], "parent")
         self.assertEqual(self.query(op="list", app="codex", id="missing")["total"], 0)
+
+    def test_paginated_rollout_keeps_first_uuid_and_index_title(self):
+        sid = "12345678-1234-1234-1234-123456789123"
+        suffix = "bbbbbbbb-aaaa-cccc-dddd-eeeeeeeeeeee"
+        self.write(".codex/session_index.jsonl", dict(id=sid, thread_name="saved title"))
+        self.write(".codex/sessions/rollout-test-" + sid + "_" + suffix + ".jsonl",
+                   dict(type="session_meta", payload=dict(id=sid, cwd="/work")),
+                   dict(type="event_msg", payload=dict(type="user_message", message="prompt")),
+                   dict(type="event_msg", payload=dict(type="token_count", info=dict(
+                        model_context_window=475000, last_token_usage=dict(total_tokens=49189)))))
+        item = self.query(op="list", app="codex", id=sid)["sessions"][0]
+        self.assertEqual((item["title"], item["window"], item["used"]), ("saved title", 475000, 49189))
+        self.assertEqual(self.query(op="list", app="codex", id=suffix)["total"], 0)
+        self.assertEqual(self.query(op="messages", app="codex", id=sid)["messages"][0]["text"], "prompt")
+        self.write(".claude/projects/demo/test.jsonl",
+                   dict(type="ai-title", aiTitle="fixture"),
+                   dict(type="assistant", message=dict(usage=dict(context_window_size=200000, input_tokens=30000))))
+        self.assertEqual(self.query(op="list", app="claude")["sessions"][0]["title"], "fixture")
+        self.assertEqual(self.query(op="list", app="claude")["sessions"][0]["window"], 200000)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs Linux file descriptor symlinks")
+    def test_only_unique_foreground_rollout_is_used(self):
+        scope = runpy.run_path(str(Path(__file__).resolve().parent.parent / "src-tauri/src/agent_remote.py"))
+        foreground = scope["foreground_rollout"]
+        foreground.__globals__["CODEX"] = self.root / ".codex"
+        proc = self.root / "proc"
+        for pid, name, group, children in [(11, "fish", 11, "12 15"), (12, "node", 12, "13"),
+                                          (13, "codex", 12, ""), (15, "codex", 15, "")]:
+            d = proc / str(pid)
+            (d / "fd").mkdir(parents=True)
+            task = d / "task" / str(pid)
+            task.mkdir(parents=True)
+            (task / "children").write_text(children)
+            (d / "stat").write_text(f"{pid} ({name}) S 1 {group} 11 34819 12")
+            (d / "comm").write_text(name)
+        folder = self.root / ".codex/sessions"
+        folder.mkdir(parents=True)
+        first, second = folder / "rollout-a.jsonl", folder / "rollout-b.jsonl"
+        first.touch()
+        second.touch()
+        (proc / "13/fd/1").symlink_to(first)
+        (proc / "15/fd/2").symlink_to(second)
+        self.assertEqual(foreground(11, proc), first)
+        self.assertIsNone(foreground("11", proc))
+        self.assertIsNone(foreground(12, proc))
+        (proc / "13/fd/2").symlink_to(second)
+        self.assertIsNone(foreground(11, proc))
 
     def test_readers(self):
         sid = "12345678-1234-1234-1234-123456789123"

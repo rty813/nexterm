@@ -33,6 +33,9 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       const doc = JSON.parse(mergeClaudeSettings("{}", true, true));
       const command = doc.hooks.PreToolUse[0].hooks[0].command.replace("(Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nexterm/agent-state.ps1')", `'${path.replaceAll("'", "''")}'`);
       const result = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], env, '{"tool_name":"AskUserQuestion","session_id":"x-123"}');
+      const context = await run("cmd.exe", ["/d", "/s", "/c", '"'+command.replace("PreToolUse","ContextWindow")+'"'],env,
+        JSON.stringify({context_window:{context_window_size:1000000,current_usage:{input_tokens:200,cache_read_input_tokens:150,cache_creation_input_tokens:30}}}));
+      expect(context.out.trim()).toBe("Context: 380 / 1000000");
       expect(result, result.err).toMatchObject({ code: 0 });
       expect(requests, JSON.stringify(result)).toHaveLength(1);
       expect(new URL(requests[0], "http://localhost").searchParams.get("state")).toBe("blocked");
@@ -73,6 +76,8 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       expect(command.length).toBeGreaterThan(32767);
       const install = await call(prefix + command);
       expect(install, install.err).toMatchObject({ code: 0 });
+      const line = await call(prefix + `printf '%s' '{"context_window":{"context_window_size":200000,"current_usage":{"input_tokens":125,"cache_creation_input_tokens":25}}}' | sh "$HOME/.nexterm/agent-state.sh" claude ContextWindow`);
+      expect(line.out.trim()).toBe("Context: 150 / 200000");
       const after = parseRemoteRead((await call(prefix + REMOTE_READ)).out);
       expect(hookStatus(after).claude).toBe("installed");
       expect(JSON.parse(after.claudeSettings).model).toBe("keep");

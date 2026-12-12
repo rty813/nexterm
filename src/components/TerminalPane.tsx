@@ -192,6 +192,7 @@ export interface PaneExtras {
   onInjectShellIntegration: (paneId: string) => void;
   /** Install (or remove) the agent status hooks on this SSH session's host. */
   onAgentHooks: (leaf: TerminalLeafNode, install: boolean) => void;
+  onClaudeContext: (leaf:TerminalLeafNode)=>void;
   /** Hook install status on the session's host (cached; fresh re-reads it). */
   agentHookStatus: (leaf: TerminalLeafNode, fresh?: boolean) => Promise<HookStatus | null>;
   /** Panes waiting to notify when their current (or next) command finishes. */
@@ -337,8 +338,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const trackerRef = useRef<CommandTracker | null>(null);
+  const shellPid = useRef<number>();
   // A dropped / reconnected connection runs nothing.
   useEffect(() => {
+    if (leaf.status === "disconnected" || leaf.status === "error") shellPid.current = undefined;
     if (leaf.status !== "connected") trackerRef.current?.reset();
   }, [leaf.status]);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -719,6 +722,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       tracker.onEnter(text);
     };
     const osc633Disp = term.parser.registerOscHandler(633, (data) => {
+      const pid = data.match(/^P;NextermShellPid=([1-9]\d{0,6})$/);
+      if (pid && +pid[1] > 1 && +pid[1] <= 4194304) shellPid.current = +pid[1];
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data, 633);
       trackAgentShell(data);
@@ -749,7 +754,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       agentScanPaused = p.state === "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
-        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, shellPid:shellPid.current, source: "hook", since: Date.now() }
       );
       return true;
     });
@@ -778,6 +783,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       }
       const prev = extrasRef.current.agentStates[leaf.paneId];
       const publish = (status:AgentStatus) => {
+        if (shellPid.current && status.shellPid !== shellPid.current) status = {...status,shellPid:shellPid.current};
         const next = settingsRef.current.agentScreenDetect === false ? status : withFooter(status, lines);
         if (next !== prev) extrasRef.current.onAgentState(leaf.paneId,next);
       };
@@ -1626,6 +1632,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             ...(hooks?.outdated ? [{ label: t("agent.outdatedHint"), disabled: true }] : []),
             { type: "separator" as const },
             { label: hooksOn ? t("agent.reinstallRemote") : t("agent.installRemote"), onClick: () => extras.onAgentHooks(leaf, true) },
+            { label: t("hub.contextLine"), disabled: !!hooks && hooks.claude!=="installed", onClick:()=>extras.onClaudeContext(leaf) },
             { label: t("agent.uninstallRemote"), disabled: Boolean(hooks) && !hooksOn, onClick: () => extras.onAgentHooks(leaf, false) },
             {
               label: t("agent.recheck"),

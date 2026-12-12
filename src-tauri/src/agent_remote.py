@@ -60,6 +60,17 @@ def blocks(row, meta):
     kind = row.get("type")
     if row.get("isMeta") or row.get("synthetic") or row.get("thought") or re.search("think|reason|thought", str(kind),re.I):
         return
+    if meta["app"] == "claude":
+        msg = row.get("message") or {}
+        for source in (row, msg, msg.get("usage") if isinstance(msg, dict) else None):
+            if not isinstance(source, dict):
+                continue
+            context = source.get("context_window") or {}
+            for size in (source.get("contextWindow"), source.get("context_window_size"),
+                         context.get("context_window_size") if isinstance(context, dict) else context):
+                if type(size) is int and size > 0:
+                    meta["window"] = size
+                    break
     if kind == "session_meta":
         p = row["payload"]
         meta.update(id=p["id"], cwd=p.get("cwd", ""), branch=(p.get("git") or {}).get("branch"))
@@ -109,7 +120,7 @@ def blocks(row, meta):
             meta["cwd"] = row["cwd"]
         if row.get("gitBranch"):
             meta["branch"] = row["gitBranch"]
-        if p.get("model"):
+        if p.get("model") and p["model"] != "<synthetic>":
             meta["model"] = p["model"]
         u = p.get("usage") or {}
         if u:
@@ -126,6 +137,8 @@ def blocks(row, meta):
                 yield kind, text(part), ""
     elif kind == "custom-title":
         meta["title"] = row.get("customTitle")
+    elif kind == "ai-title" and row.get("aiTitle"):
+        meta["title"] = row["aiTitle"]
     elif meta["app"] == "agy":
         tag = str(kind or row.get("source") or row.get("role")).lower()
         if row.get("model"):
@@ -151,22 +164,80 @@ def database(path):
     return conn
 
 
-def candidates(app, exact=None):
+UUID = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+ROLLOUT = re.compile(r"-(" + UUID + r")(?:_" + UUID + r")?$")
+
+
+def codex_id(path):
+    match = ROLLOUT.search(path.stem)
+    return match.group(1) if match else path.stem[-36:]
+
+
+def foreground_rollout(shell_pid, proc=Path("/proc")):
+    """Follow only this shell's foreground job, including the npm launcher.
+    Never guess from a host's most recent session or from the cwd alone."""
+    if type(shell_pid) is not int or not 1 < shell_pid <= 4194304:
+        return None
+
+    def fields(p):
+        return (p / "stat").read_text().rsplit(") ", 1)[1].split()
+
+    shell = proc / str(shell_pid)
+    try:
+        if shell.stat().st_uid != os.getuid() or (shell / "comm").read_text().strip() not in ("bash", "zsh", "fish", "sh"):
+            return None
+        group, session, tty, fg = fields(shell)[2:6]
+        if tty == "0" or fg == group or not fg.isdigit() or int(fg) < 2:
+            return None
+        pending = [(shell, 0)]
+        files = set()
+        visited = set()
+        while pending and len(visited) < 64:
+            p, depth = pending.pop()
+            if p in visited or depth > 8:
+                continue
+            visited.add(p)
+            try:
+                if depth:
+                    if p.stat().st_uid != os.getuid() or fields(p)[2:6] != [fg, session, tty, fg]:
+                        continue
+                    if (p / "comm").read_text().strip() == "codex":
+                        for fd in (p / "fd").iterdir():
+                            try:
+                                path = Path(os.readlink(fd))
+                            except OSError:
+                                continue
+                            if path.match("rollout-*.jsonl") and allowed(path, CODEX / "sessions"):
+                                files.add(path)
+                        continue
+                children = (p / "task" / p.name / "children").read_text().split()
+                pending.extend((proc / child, depth + 1) for child in children[:64] if child.isdigit())
+            except (OSError, IndexError, ValueError):
+                continue
+        if len(files) == 1 and not pending and fields(shell)[2:6] == [group, session, tty, fg]:
+            return files.pop()
+    except (OSError, AttributeError, IndexError, ValueError):
+        pass
+    return None
+
+
+def candidates(app, exact=None, live=None):
     if app in ("", "codex"):
         titles = {}
-        if not exact:
-            try:
-                for r in lines(CODEX / "session_index.jsonl", False):
+        try:
+            for r in lines(CODEX / "session_index.jsonl", False):
+                if not exact or r.get("id") == exact:
                     titles[r.get("id")] = r.get("thread_name")
-            except OSError:
-                pass
-        for root in (CODEX / "sessions", CODEX / "archived_sessions"):
-            for f in root.rglob("rollout-*.jsonl"):
-                if (not exact or f.stem.endswith(exact)) and allowed(f, root):
-                    sid = f.stem[-36:]
-                    if exact and sid != exact:
-                        continue
-                    yield dict(app="codex", id=sid, title=titles.get(sid)), f, None
+        except OSError:
+            pass
+        roots = (CODEX / "sessions", CODEX / "archived_sessions")
+        paths = [live] if live else (f for root in roots for f in root.rglob("rollout-*.jsonl"))
+        for f in paths:
+            sid = codex_id(f)
+            if exact and sid != exact:
+                continue
+            if any(allowed(f, root) for root in roots):
+                yield dict(app="codex", id=sid, title=titles.get(sid)), f, None
     if app in ("", "claude"):
         root = CLAUDE / "projects"
         for f in root.glob("*/*.jsonl"):
@@ -268,7 +339,14 @@ def query(req):
     brief = not details and not (q and req.get("fullText"))
     offset, limit = req.get("offset", 0), req.get("limit", 20)
     sessions = {}
-    for meta, path, oc in candidates(req.get("app") or "", req.get("id")):
+    live = None
+    if "shellPid" in req:
+        if details or req.get("app") != "codex":
+            raise ValueError("Invalid live query")
+        live = foreground_rollout(req["shellPid"])
+        if not live:
+            return dict(sessions=[], total=0)
+    for meta, path, oc in candidates(req.get("app") or "", req.get("id"), live):
         try:
             if req.get("id") and meta["id"] != req["id"]:
                 continue
@@ -293,6 +371,8 @@ def query(req):
                 hit = True
                 if details:
                     messages.append(dict(role=role, text=body[:24000] + ("\n[…]" if len(body) > 24000 else ""), name=str(name or "")[:160]))
+            if req.get("id") and meta["id"] != req["id"]:
+                continue
             if details:
                 if not path and not oc:
                     raise RuntimeError("No saved transcript")

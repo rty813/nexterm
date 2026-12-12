@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { historyTree, type HistoryFolder } from "../utils/agentTree";
+import { historyFolders, type HistoryFolder } from "../utils/agentTree";
 import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -14,6 +14,8 @@ import { findOpenPane, historyKey, orderedTasks, taskOrder, resumeCommand, type 
 import type {OtherTask} from "../hooks/useAgentTasks";
 import { tabTitle } from "../utils/layout";
 import { Usage } from "./AgentStatusBar";
+import { sourceKey as paneSourceKey } from "../utils/agentHistory";
+import { Link2 } from "lucide-react";
 
 type Mark = {star?:boolean; archive?:boolean};
 type Marks = Record<string, Mark>;
@@ -63,6 +65,7 @@ type Props = {
   request?: {source:HistorySource;status:AgentStatus};
   consume:()=>void;
   peers:OtherTask[];
+  link:(paneId:string,item:Conversation)=>void;
   jump:(paneId:string)=>void;
   launch:(item:Conversation, source:HistorySource, mode:Mode)=>void;
   close:()=>void;
@@ -137,7 +140,7 @@ function Reader({source, item, active, running, launch, refresh}:{
   </section>;
 }
 
-export default function AgentHub({sources, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close}:Props) {
+export default function AgentHub({sources, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close, link}:Props) {
   const {t} = useTranslation();
   const [sourceKey, setSource] = useState(initial);
   const source = sources.find(s => s.key === sourceKey);
@@ -210,7 +213,7 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
     setSource(targetSource.key);
     setPage(0);
     setQuery("");
-    if (!status.sessionId) { setTasks(false); consume(); return; }
+    if (!status.sessionId) { setLooking(false);setTasks(false);setFilter("all");setGroup(true);consume();return; }
     let alive = true;
     setLooking(true);
     void backend.agentHistory<{sessions:Conversation[]}>(targetSource.target,{op:"list",app:status.app as AgentApp,id:status.sessionId,limit:1})
@@ -235,7 +238,7 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
     const m = marks[historyKey(source,r)];
     return filter === "archive" ? m?.archive : !m?.archive && (filter === "all" || m?.star);
   });
-  const tree = useMemo(()=>historyTree(visible,t("hub.unknownDir")),[rows,sourceKey,filter,marks,group,t]);
+  const folders = useMemo(()=>historyFolders(visible,t("hub.unknownDir")),[rows,sourceKey,filter,marks,group,t]);
   const renderEntry = (item:Conversation) => {
     if (!source) return null;
     const key = historyKey(source,item);
@@ -249,21 +252,24 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
       <button className="icon-btn" title={t(m?.archive?"hub.archived":"hub.putAway")} onClick={()=>mark(key,"archive")}>{m?.archive?<ArchiveRestore size={13}/>:<Archive size={13}/>}</button>
     </div>;
   };
-  const renderFolder = (node:HistoryFolder,depth:number): ReactNode => {
-    const expanded = toggles[node.key] ?? expandAll ?? (!!q || tree.length === 1 && depth === 0);
+  const renderFolder = (node:HistoryFolder) => {
+    const expanded = toggles[node.key] ?? expandAll ?? (!!q || folders.length === 1);
     return <div key={node.key} className="hub-branch">
       <button type="button" className="hub-group" title={node.path} aria-expanded={expanded}
         onClick={()=>setToggles(prev=>({...prev,[node.key]:!expanded}))}>
-        <ChevronRight size={13}/><Folder size={14}/><span>{node.label}</span><small>{node.count}</small>
+        <ChevronRight size={13}/><Folder size={14}/><span>{node.path}</span><small>{node.items.length}</small>
       </button>
-      {expanded && <div className="hub-children" style={{paddingLeft:depth<5?10:0}}>
-        {node.children.map(child=>renderFolder(child,depth+1))}
+      {expanded && <div className="hub-children">
         {node.items.map(renderEntry)}
       </div>}
     </div>;
   };
   const bound = detail && sources.find(s=>s.key===detail.source.key);
   const active = detail && bound && findOpenPane(leaves,states,bound,detail.item);
+  const current = leaves.find(l=>l.paneId===activeId);
+  const canLink = current && bound && detail && current.status==="connected" &&
+    paneSourceKey(current.session)===bound.key && states[current.paneId]?.app===detail.item.app &&
+    !states[current.paneId].sessionId && !detail.item.parentId;
   const live = active ? states[active.paneId] : peers.find(p=>p.key===bound?.key && p.status.app===detail?.item.app && p.status.sessionId===detail?.item.id)?.status;
   return <aside className="side-panel agent-hub hub-dock" aria-label={t("hub.title")} style={{width:resize.width}}>
       <PanelResizeHandle {...resize}/>
@@ -279,9 +285,11 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
       {lookupError && <button className="hub-error" onClick={()=>setLookupError("")}>{lookupError} ×</button>}
       {tasks ? <div className="hub-tasks">
         {!list.length && <p>{t("hub.emptyTasks")}</p>}
-        {list.map(({paneId,title,status:s})=><button key={paneId} aria-current={paneId===activeId} onClick={()=>jump(paneId)} title={title}>
+        {list.map(({paneId,title,status:s})=><button key={paneId} aria-current={paneId===activeId} onClick={()=>jump(paneId)} title={[s.title,title,s.cwd].filter(Boolean).join("\n")}>
           <span className={"hub-state is-"+s.state}>{t("agent.state."+s.state)}{s.kind && " · "+t("agent.kind."+s.kind,s.kind)}</span>
-          <b>{agentDisplayName(s.app)}</b><span className="hub-task-name">{title}</span>
+          <b>{agentDisplayName(s.app)}</b><span className="hub-task-name">{s.title || title}</span>
+          <span className="hub-task-cwd">{s.cwd || t("hub.unknownDir")}</span>
+          <span className="hub-task-host">{s.title ? title : t("hub.untitled")}</span>
           <small>{t("hub.ago",{seconds:Math.max(0,Math.floor((now-s.since)/1000))})}</small><ArrowRight size={15}/>
         </button>)}
       </div> : <div className="hub-body">
@@ -310,7 +318,7 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
           </header>
           <div className="hub-list">
             {!source ? <p>{t("hub.offline")}</p> : error ? <p className="hub-error">{error}</p> : <>
-              {group ? tree.map(node=>renderFolder(node,0)) : visible.map(renderEntry)}
+              {group ? folders.map(renderFolder) : visible.map(renderEntry)}
               {!busy && !visible.length && <p>{t("hub.empty")}</p>}
               {busy ? <p>{t("hub.loading")}</p> : nextOffset>page && nextOffset<total && <button className="hub-btn" onClick={()=>setPage(nextOffset)}>{t("hub.more")} · {rows.length}/{total}</button>}
             </>}
@@ -322,6 +330,7 @@ export default function AgentHub({sources, leaves, states, initial, tasks, setTa
         onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();setDetail(undefined);}}}>
         <div ref={dialog} className="modal-panel agent-hub hub-detail" tabIndex={-1} role="dialog" aria-modal="true" aria-label={detail.item.title}>
           <div className="hub-top"><Bot size={17}/><strong>{detail.source.label}</strong>
+            {canLink && current && !live && <button className="hub-btn" onClick={()=>{link(current.paneId,detail.item);setDetail(undefined);}}><Link2 size={13}/>{t("hub.linkPane")}</button>}
             <button className="icon-btn" title={t("hub.close")} onClick={()=>setDetail(undefined)}><X size={16}/></button>
           </div>
           {bound ? <Reader key={selection} source={bound} item={detail.item} active={!!live} running={live?.state==="working"}

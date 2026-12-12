@@ -65,6 +65,7 @@ import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
 import { AgentStatusBar } from "./components/AgentStatusBar";
 import { useAgentTasks } from "./hooks/useAgentTasks";
+import { useAgentLive } from "./hooks/useAgentLive";
 import { mergeAgentStatus } from "./utils/agentUsage";
 import { findOpenPane, historySources, resumeConfig, sourceKey } from "./utils/agentHistory";
 import { Bot as HubIcon } from "lucide-react";
@@ -2031,13 +2032,14 @@ export const App: React.FC = () => {
   const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
   const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
   const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
-  const activeAgent = activeLeaf && agentStates[activeLeaf.paneId];
+  const live = useAgentLive(agentLeaves,sources,agentStates,activeLeaf?.paneId,locked);
+  const activeAgent = activeLeaf && live.tasks[activeLeaf.paneId];
   const jumpAgent = (id: string) => {
     setZoomedGroupId(null);
     activatePane(id);
     requestAnimationFrame(() => paneApis.current.get(id)?.focus());
   };
-  const {peers, focus:focusAgent} = useAgentTasks(agentLeaves,agentStates,locked,jumpAgent);
+  const {peers, focus:focusAgent} = useAgentTasks(agentLeaves,live.tasks,locked,jumpAgent);
   const allAgents = [...Object.values(agentStates),...peers.map(p=>p.status)];
   const waiting = allAgents.filter(s => ["blocked","done","error"].includes(s.state)).length;
   const running = allAgents.filter(s => s.state === "working").length;
@@ -2465,7 +2467,7 @@ export const App: React.FC = () => {
     return () => void un.then((f) => f());
   }, [onAgentState]);
 
-  const { agentHookStatus, agentHooks } = useAgentHooks(setToast);
+  const { agentHookStatus, agentHooks, claudeContext } = useAgentHooks(setToast);
 
   /** X / Y / ZModem from the pane menu. */
   const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => {
@@ -2600,6 +2602,7 @@ export const App: React.FC = () => {
     onAuthPrompt,
     onInjectShellIntegration: (paneId) => injectShellIntegration(paneId),
     onAgentHooks: (leaf, install) => void agentHooks(leaf, install),
+    onClaudeContext: (leaf) => void claudeContext(leaf),
     agentHookStatus: (leaf, fresh) => agentHookStatus(leaf, fresh),
     onToast: (message) => setToast(message),
     onAddOnekey: (paneId) => setCredentialsOpen({ paneId, name: findLeaf(wsRef.current.root, paneId)?.session.label ?? "" }),
@@ -3361,7 +3364,11 @@ export const App: React.FC = () => {
             />
           )}
           {!locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
-            <AgentStatusBar key={activeLeaf.paneId} paneId={activeLeaf.paneId} status={activeAgent} source={currentSource || undefined}
+            <AgentStatusBar key={activeLeaf.paneId} status={activeAgent} record={live.active} retry={live.canRetry?live.retry:undefined}
+              unlink={()=>setAgentStates(prev=>{
+                const s=prev[activeLeaf.paneId];
+                return s?.manual ? {...prev,[activeLeaf.paneId]:{...s,manual:undefined,sessionId:undefined}} : prev;
+              })}
               open={status=>{
                 setAgentOpen(true);
                 if (currentSource) setHubRequest({status,source:currentSource});
@@ -3370,12 +3377,17 @@ export const App: React.FC = () => {
         </main>
 
         {ui.agentOpen && !nativeFullscreen && !locked && <React.Suspense fallback={null}>
-          <AgentHub sources={sources} leaves={agentLeaves} states={agentStates} initial={currentSource?.key ?? "local"}
+          <AgentHub sources={sources} leaves={agentLeaves} states={live.tasks} initial={currentSource?.key ?? "local"}
+            link={(paneId,item)=>setAgentStates(prev=>{
+              const s=prev[paneId];
+              if (!s || s.sessionId || s.app!==item.app) return prev;
+              return {...prev,[paneId]:{...s,manual:true,sessionId:item.id}};
+            })}
             tasks={ui.agentTasks} setTasks={setAgentTasks} activeId={activeLeaf?.paneId} resize={panelResize("agent")}
             request={hubRequest} consume={()=>setHubRequest(undefined)} close={closeAgentPanel}
             peers={peers} jump={focusAgent}
             launch={(item, source, mode) => {
-              const open = findOpenPane(agentLeaves, agentStates, source, item);
+              const open = findOpenPane(agentLeaves, live.tasks, source, item);
               if (open && mode !== "fork") return jumpAgent(open.paneId);
               const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
               if (peer && mode !== "fork") return focusAgent(peer.paneId);
@@ -3583,6 +3595,7 @@ export const App: React.FC = () => {
           initialTab={settingsTab}
           sessions={sessions}
           onAgentHooksLocal={(install) => agentHooks(null, install)}
+          onClaudeContext={()=>claudeContext(null)}
           localHookStatus={() => agentHookStatus(null)}
           onTestNotification={() => void backend.showNotification(t("agent.notify.done", { app: "Claude Code" }), t("agent.testNotifyBody"), "test")}
           onInstallUpdate={(info) => void installUpdateRef.current(info)}

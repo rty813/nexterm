@@ -145,10 +145,13 @@ impl Session {
         let stem = path.file_stem()?.to_str()?;
         let id = match app {
             App::Agy => path.ancestors().nth(3)?.file_name()?.to_str()?,
-            App::Codex if stem.starts_with("rollout-") => stem
-                .get(stem.len().saturating_sub(36)..)
-                .filter(|s| uuid::Uuid::parse_str(s).is_ok())
-                .unwrap_or(stem),
+            App::Codex if stem.starts_with("rollout-") => {
+                // Paginated rollouts append a second UUID after the thread ID.
+                let base = stem.split_once('_').map_or(stem, |(base, _)| base);
+                base.get(base.len().saturating_sub(36)..)
+                    .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+                    .unwrap_or(stem)
+            }
             _ => stem,
         };
         let mut s = Self::new(app, id)?;
@@ -204,7 +207,7 @@ impl Session {
     fn fields(&mut self, v: &Value) {
         if let Some(s) = text(
             v,
-            &["/customTitle", "/thread_name", "/title", "/name_override"],
+            &["/customTitle", "/aiTitle", "/thread_name", "/title", "/name_override"],
         ) {
             self.title = clip(s, 512);
         }
@@ -298,8 +301,12 @@ impl Session {
                 "/contextWindowSize",
                 "/limit/context",
                 "/context_window/size",
+                "/context_window/context_window_size",
+                "/usage/context_window_size",
+                "/usage/contextWindow",
             ],
         )
+        .filter(|size| *size > 0)
         .or(self.window);
         let usage = v
             .pointer("/info/total_token_usage")

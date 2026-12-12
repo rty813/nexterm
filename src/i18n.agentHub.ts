@@ -1,4 +1,9 @@
 const zh = {
+  contextLine:"切换 Claude 上下文状态行", installFirst:"请先安装 Claude Code 状态 Hooks",
+  keepStatus:"已保留现有的 Claude 自定义状态行。", contextEnabled:"已启用 Claude 上下文状态行。重启 Claude Code 后生效，需开启屏幕检测。",
+  contextDisabled:"已移除 Nexterm 的 Claude 上下文状态行。重启 Claude Code 后生效。",
+  window:"最大上下文 {{max}} tokens", unknownWindow:"当前 CLI 未报告最大上下文", untitled:"暂无会话名称",
+  link:"选择会话关联", linkPane:"关联到当前终端", unlink:"解除手动关联",
   unknownDir:"未记录目录", expand:"展开全部目录", collapse:"折叠全部目录", notFound:"当前会话还没有可读的历史记录。",
   noSession:"尚未关联会话", pendingUsage:"等待用量数据", readFailed:"读取会话用量失败", retry:"重试", screen:"从终端界面读取",
   title:"Agent 工作台", chats:"会话记录", tasks:"任务中心", search:"搜索会话、目录、分支…", full:"搜索对话全文", hint:"全文搜索会按需读取该来源的历史文件",
@@ -13,6 +18,11 @@ const zh = {
   noDir:"记录缺少工作目录，将在默认目录启动。", grouped:"按目录分组", groupRecent:"按最近更新排序", role:"角色", earlier:"更早的任务", approvals:"MCP 审批",
 };
 const en: Record<keyof typeof zh, string> = {
+  contextLine:"Toggle Claude context status line", installFirst:"Install Claude Code status hooks first.",
+  keepStatus:"Kept the existing custom Claude status line.", contextEnabled:"Claude context status line enabled. Restart Claude Code with screen detection enabled.",
+  contextDisabled:"Removed the Nexterm Claude context status line. Restart Claude Code to apply.",
+  window:"Maximum context {{max}} tokens", unknownWindow:"The CLI has not reported its context limit", untitled:"Untitled conversation",
+  link:"Link a conversation", linkPane:"Link to current pane", unlink:"Remove manual link",
   unknownDir:"No directory", expand:"Expand all directories", collapse:"Collapse all directories", notFound:"No history available yet for this session.",
   noSession:"No linked session", pendingUsage:"Waiting for usage", readFailed:"Could not read usage", retry:"Retry", screen:"Read from terminal",
   title:"Agent workbench", chats:"Conversations", tasks:"Tasks", search:"Search titles, folders, branches…", full:"Full text", hint:"Reads history files from this source on demand",

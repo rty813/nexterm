@@ -482,6 +482,7 @@ mod tests {
         assert!(up.contains("d=/tmp/.nexterm-si-abc"));
         for body in [BASH, ZSH, FISH] {
             assert!(body.contains("printf '\\e]633;P;NextermShellIntegration=1\\a'"));
+            assert!(body.contains("633;P;NextermShellPid=%s"));
             assert!(!body.contains("\nNEXTERM_SI_EOF\n"));
         }
         assert!(loader_line("abc").starts_with(" sh /tmp/.nexterm-si-abc "));

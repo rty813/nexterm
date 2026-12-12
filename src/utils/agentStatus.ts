@@ -9,6 +9,10 @@ export type AgentState = "idle" | "working" | "blocked" | "done" | "error";
 
 export interface AgentStatus {
   sessionId?: string;
+  shellPid?: number;
+  manual?: boolean;
+  title?: string;
+  cwd?: string;
   footer?: import("./agentUsage").FooterUsage;
   state: AgentState;
   /** For blocked: "permission" | "question". */

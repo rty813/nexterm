@@ -33,3 +33,4 @@ if [[ $- == *i* && -z ${__wt_si-} ]]; then
   PROMPT_COMMAND="__wt_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 fi
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$$"

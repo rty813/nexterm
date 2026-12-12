@@ -18,7 +18,15 @@ pub fn validate(req: &Value) -> Result<(), String> {
     {
         return Err("Invalid Agent history request".into());
     }
-    if req["op"] == "messages" {
+    if let Some(pid) = req.get("shellPid") {
+        if req["op"] != "list" || req["app"] != "codex"
+            || !matches!(pid.as_u64(), Some(2..=4194304))
+            || ["q", "id", "offset", "fullText"].iter().any(|k| req.get(*k).is_some())
+        {
+            return Err("Invalid Agent shell".into());
+        }
+    }
+    if req["op"] == "messages" || req.get("id").is_some() {
         let id = req["id"].as_str().unwrap_or("");
         if !matches!(
             req["app"].as_str(),
@@ -88,6 +96,9 @@ mod tests {
             assert!(validate(&json!({"op":"messages","app":"codex","id":id})).is_err());
         }
         assert!(validate(&json!({"op":"messages","app":"codex","id":"thread-23"})).is_ok());
+        assert!(validate(&json!({"op":"list","app":"codex","shellPid":4321})).is_ok());
+        assert!(validate(&json!({"op":"list","app":"codex","shellPid":"42"})).is_err());
+        assert!(validate(&json!({"op":"list","app":"claude","shellPid":4321})).is_err());
         assert!(validate(&json!({"op":"resume"})).is_err());
         let v = transport_page(json!({"messages":[{"text":"示".repeat(400000)}]})).unwrap();
         assert!(v["messages"][0]["text"].as_str().unwrap().ends_with("[…]"));

@@ -19,6 +19,9 @@ pub async fn agent_history_query(
     request: Value,
 ) -> Result<Value, String> {
     agent_access::validate(&request)?;
+    if request.get("shellPid").is_some() && !source.starts_with("pane:") {
+        return Err("Live Agent lookup requires a terminal pane".into());
+    }
     if source == "local" {
         return agent_access::read(request).await;
     }

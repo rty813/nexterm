@@ -18,3 +18,4 @@ if [[ -o interactive && -z ${__wt_si-} ]]; then
   preexec_functions=(__wt_preexec ${preexec_functions:#__wt_preexec})
 fi
 printf '\e]633;P;NextermShellIntegration=1\a'
+printf '\e]633;P;NextermShellPid=%s\a' "$$"

@@ -122,6 +122,23 @@ fn codex_index_token_count_private_data_and_paging() {
 }
 
 #[test]
+fn paginated_codex_uses_thread_uuid_and_claude_reads_context_limit() {
+    let f = Fixture::new(App::Codex);
+    let id = "12345678-1234-1234-1234-123456789123";
+    let name = format!("sessions/rollout-test-{id}_eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee.jsonl");
+    f.file(&name, &[json!({"type":"turn_context","payload":{"model":"sample"}})]);
+    assert_eq!(f.list()["sessions"][0]["id"], id);
+    let f = Fixture::new(App::Claude);
+    f.file("projects/test/abc.jsonl", &[json!({"type":"ai-title","aiTitle":"fixture name"}),json!({"type":"assistant","message":{
+        "usage":{"input_tokens":50000,"context_window_size":200000}
+    }})]);
+    let page = f.list();
+    assert_eq!(page["sessions"][0]["title"], "fixture name");
+    assert_eq!(page["sessions"][0]["used"], 50000);
+    assert_eq!(page["sessions"][0]["window"], 200000);
+}
+
+#[test]
 fn claude_blocks_cache_updates_and_subagents() {
     let f = Fixture::new(App::Claude);
     let path=f.file("projects/-work/abc.jsonl",&[

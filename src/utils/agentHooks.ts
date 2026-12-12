@@ -23,6 +23,17 @@ if not o.get("agent_id") and re.fullmatch("[a-zA-Z0-9_-]{1,160}",s): print(s)' 2
 fi
 case "$app" in claude|codex|agy) ;; *) exit 0 ;; esac
 case "$event" in
+  ContextWindow)
+    [ "$app" = claude ] || exit 0
+    usage=$(printf '%s' "$input" | python3 -c 'import sys,json
+w=json.load(sys.stdin).get("context_window") or {}
+n=w.get("context_window_size")
+u=w.get("current_usage") or {}
+if type(n) is int and 0<n<=1000000000:
+ used=sum(u.get(k) or 0 for k in ("input_tokens","cache_creation_input_tokens","cache_read_input_tokens"))
+ if type(used) is int and 0<=used<=1000000000: print(str(used)+" / "+str(n))' 2>/dev/null)
+    if [ -n "$usage" ]; then printf 'Context: %s\\n' "$usage"; fi
+    exit 0 ;;
   SessionStart) state=idle ;;
   UserPromptSubmit|PostToolUse|SubagentStart|PreInvocation) state=working ;;
   PreToolUse)
@@ -86,6 +97,18 @@ $inputJson = [Console]::In.ReadToEnd()
 $kind = ''
 if ($app -notin 'claude', 'codex', 'agy') { exit 0 }
 switch ($eventName) {
+  'ContextWindow' {
+    try {
+      $w = ($inputJson | ConvertFrom-Json).context_window
+      $n = [long]$w.context_window_size
+      $u = $w.current_usage
+      $used = [long]$u.input_tokens + [long]$u.cache_creation_input_tokens + [long]$u.cache_read_input_tokens
+      if ($n -gt 0 -and $n -le 1000000000 -and $used -ge 0 -and $used -le 1000000000) {
+        [Console]::Out.WriteLine("Context: $used / $n")
+      }
+    } catch { }
+    exit 0
+  }
   'SessionStart' { $state = 'idle' }
   { $_ -in 'UserPromptSubmit', 'PostToolUse', 'SubagentStart', 'PreInvocation' } { $state = 'working' }
   'PreToolUse' { if ($inputJson -match 'AskUserQuestion|ExitPlanMode') { $state = 'blocked'; $kind = 'question' } else { $state = 'working' } }
@@ -207,8 +230,26 @@ function mergeHooks(text: string | null | undefined, file: string, app: string, 
   return `${JSON.stringify(next, null, 2)}\n`;
 }
 
-export const mergeClaudeSettings = (text: string | null | undefined, install: boolean, windows = false) =>
-  mergeHooks(text, "settings.json", "claude", CLAUDE_EVENTS, install, windows);
+const contextCommand = (windows:boolean) => hookCommand("claude","ContextWindow",windows);
+export function contextLineState(text:string|null|undefined): "missing"|"installed"|"custom" {
+  const line = parse(text,"settings.json").statusLine as {type?:string;command?:string}|undefined;
+  if (line == null) return "missing";
+  return line.type==="command" && [contextCommand(false),contextCommand(true)].includes(line.command || "") ? "installed" : "custom";
+}
+
+export function mergeContextLine(text:string|null|undefined, install:boolean, windows=false) {
+  const state=contextLineState(text);
+  if (state==="custom") return text!;
+  const doc=parse(text,"settings.json");
+  if (install) doc.statusLine={type:"command",command:contextCommand(windows)};
+  else delete doc.statusLine;
+  return JSON.stringify(doc,null,2)+"\n";
+}
+
+export function mergeClaudeSettings(text:string|null|undefined, install:boolean, windows=false) {
+  const merged=mergeHooks(text,"settings.json","claude",CLAUDE_EVENTS,install,windows);
+  return !install && contextLineState(merged)==="installed" ? mergeContextLine(merged,false,windows) : merged;
+}
 export const mergeCodexHooks = (text: string | null | undefined, install: boolean, windows = false) =>
   mergeHooks(text, "hooks.json", "codex", CODEX_EVENTS, install, windows);
 
@@ -377,6 +418,8 @@ for path,app in targets:
             hooks[event].append(group)
     if hooks: doc['hooks']=hooks
     else: doc.pop('hooks',None)
+    if app=='claude' and not c['install'] and (doc.get('statusLine') or {})=={'type':'command','command':'sh "$HOME/.nexterm/agent-state.sh" claude ContextWindow'}:
+        del doc['statusLine']
     changes.append((path,json.dumps(doc,ensure_ascii=False,indent=2)+'\\n'))
 agy=home/'.gemini'/'config'/'hooks.json'
 use_agy=agy_dir.is_dir() if c['install'] else agy.is_file()
