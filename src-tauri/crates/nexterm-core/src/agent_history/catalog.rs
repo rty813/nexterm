@@ -9,13 +9,18 @@ pub(super) type Homes = Vec<(App, PathBuf)>;
 type Catalog = HashMap<(App, String), Entry>;
 
 pub(super) fn homes() -> Homes {
-    let mut homes = Vec::new();
-    let home = dirs::home_dir();
-    let var = |key: &str| {
+    configured_homes(dirs::home_dir(), |key| {
         env::var_os(key)
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-    };
+    })
+}
+
+pub(super) fn configured_homes(
+    home: Option<PathBuf>,
+    var: impl Fn(&str) -> Option<PathBuf>,
+) -> Homes {
+    let mut homes = Vec::new();
     let default = |path: &str| home.as_ref().map(|h| h.join(path));
     let mut add = |app, path: Option<PathBuf>| {
         if let Some(path) = path {
@@ -41,13 +46,19 @@ pub(super) fn homes() -> Homes {
                 .or_else(|| default(".gemini/antigravity-cli")),
         );
     }
-    add(
-        App::Opencode,
-        var("OPENCODE_DATA_DIR")
-            .or_else(|| var("OPENCODE_HOME"))
-            .or_else(|| var("XDG_DATA_HOME").map(|p| p.join("opencode")))
-            .or_else(|| default(".local/share/opencode")),
-    );
+    let data = var("OPENCODE_DATA_DIR")
+        .or_else(|| var("OPENCODE_HOME"))
+        .or_else(|| var("XDG_DATA_HOME").map(|p| p.join("opencode")))
+        .or_else(|| default(".local/share/opencode"));
+    // OpenCode resolves a relative DB filename against its data directory.
+    // The override grants access to that file alone, never its siblings.
+    let store = match var("OPENCODE_DB_PATH") {
+        Some(path) if path == Path::new(":memory:") => None,
+        Some(path) if path.is_absolute() => Some(path),
+        Some(path) => data.map(|root| root.join(path)),
+        None => data.map(|root| root.join("opencode.db")),
+    };
+    add(App::Opencode, store);
     homes
 }
 
@@ -79,6 +90,15 @@ pub(super) fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
     path.starts_with(root).then_some(path)
 }
 
+fn canonical_home(app: App, path: &Path) -> Option<PathBuf> {
+    // OpenCode's root is one database file. Reject a file-level symlink
+    // while still allowing a configured data directory to be redirected.
+    if app == App::Opencode && !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    path.canonicalize().ok()
+}
+
 fn files(root: &Path, dir: &Path, depth: u8, ext: &str, visit: &mut impl FnMut(&Path)) {
     let Some(dir) = inside(root, dir) else { return };
     let Ok(entries) = fs::read_dir(dir) else {
@@ -105,9 +125,9 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn read(path: &Path) -> Option<Self> {
+    fn read(app: App, path: &Path) -> Option<Self> {
         let stat = fs::metadata(path).ok().filter(|m| m.is_file())?;
-        let wal = if path.extension().is_some_and(|x| x == "db") {
+        let wal = if app == App::Opencode || path.extension().is_some_and(|x| x == "db") {
             let mut name = path.as_os_str().to_os_string();
             name.push("-wal");
             fs::metadata(name)
@@ -151,14 +171,15 @@ impl Cache {
         if let Some(source) = self.sources.get(&key) {
             if let Some(path) = source.path() {
                 let in_home = homes.iter().any(|(a, home)| {
-                    *a == app && home.canonicalize().is_ok_and(|root| path.starts_with(root))
+                    *a == app
+                        && canonical_home(app, home).is_some_and(|root| path.starts_with(root))
                 });
                 if in_home
                     && path.canonicalize().as_deref().ok() == Some(path)
                     && self
                         .files
                         .get(&(app, path.to_owned()))
-                        .is_some_and(|file| Stamp::read(path).as_ref() == Some(&file.stamp))
+                        .is_some_and(|file| Stamp::read(app, path).as_ref() == Some(&file.stamp))
                 {
                     return Some(source.clone());
                 }
@@ -173,7 +194,7 @@ impl Cache {
         path: &Path,
         read: impl FnOnce(&Stamp) -> Option<Vec<Session>>,
     ) -> &[Session] {
-        let Some(stamp) = Stamp::read(path) else {
+        let Some(stamp) = Stamp::read(app, path) else {
             return &[];
         };
         let slot = self.files.entry((app, path.to_owned()));
@@ -203,21 +224,19 @@ impl Cache {
             if only.is_some_and(|a| a != *app) {
                 continue;
             }
-            let Ok(root) = path.canonicalize() else {
+            let Some(root) = canonical_home(*app, path) else {
                 continue;
             };
             match app {
                 App::Opencode => {
-                    if let Some(db) = inside(&root, &root.join("opencode.db")) {
-                        for s in self.load(*app, &db, |_| sqlite::sessions(&db, *app).ok()) {
-                            entries.insert(
-                                (*app, s.id.clone()),
-                                Entry {
-                                    session: s.clone(),
-                                    source: Source::OpenCode(db.clone()),
-                                },
-                            );
-                        }
+                    for s in self.load(*app, &root, |_| sqlite::sessions(&root, *app).ok()) {
+                        entries.insert(
+                            (*app, s.id.clone()),
+                            Entry {
+                                session: s.clone(),
+                                source: Source::OpenCode(root.clone()),
+                            },
+                        );
                     }
                 }
                 App::Agy => {
@@ -320,6 +339,7 @@ impl Cache {
         for name in [
             "metadata.json",
             "metadata_cache.json",
+            "cache/conversation_metadata.json",
             "conversation_summaries.json",
             "conversations/metadata.json",
             "conversations/conversation_summaries.db",

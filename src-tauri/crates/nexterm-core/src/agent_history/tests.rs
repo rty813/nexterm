@@ -15,7 +15,12 @@ struct Fixture {
 impl Fixture {
     fn new(app: App) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let homes = vec![(app, dir.path().to_owned())];
+        let root = if app == App::Opencode {
+            dir.path().join("opencode.db")
+        } else {
+            dir.path().to_owned()
+        };
+        let homes = vec![(app, root)];
         Self {
             dir,
             homes,
@@ -210,6 +215,123 @@ fn opencode_sqlite_wal_changes_and_parts() {
     db.execute("UPDATE session SET title='changed'", [])
         .unwrap();
     assert_eq!(f.list()["sessions"][0]["title"], "changed");
+}
+
+#[test]
+fn opencode_v2_and_v1_share_a_custom_database() {
+    let mut f = Fixture::new(App::Opencode);
+    let data = f.dir.path().join("opencode");
+    fs::create_dir_all(&data).unwrap();
+    let path = data.join("custom.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(r#"PRAGMA journal_mode=WAL;
+        CREATE TABLE session(id TEXT PRIMARY KEY,title TEXT,time_updated INTEGER);
+        CREATE TABLE message(id TEXT PRIMARY KEY,session_id TEXT,time_created INTEGER,data TEXT);
+        CREATE TABLE part(id TEXT PRIMARY KEY,message_id TEXT,time_created INTEGER,data TEXT);
+        INSERT INTO session VALUES('legacy','v1 history',1760000000000),('migrated','stale',1765000000000);
+        INSERT INTO message VALUES('old','legacy',1760000000000,'{"role":"user"}');
+        INSERT INTO part VALUES('a','old',1760000000001,'{"type":"text","text":"older prompt"}');
+        CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id TEXT,title TEXT,directory TEXT,
+            model TEXT,tokens_input INTEGER,tokens_output INTEGER,time_updated INTEGER);
+        CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,type TEXT,seq INTEGER,time_created INTEGER,data TEXT);
+        CREATE TABLE session_part(message_id TEXT,session_id TEXT,ordinal INTEGER,type TEXT,time_created INTEGER,data TEXT);
+        INSERT INTO session_v2 VALUES('migrated','legacy','v2 history','/work',
+            '{"id":"model-2","variant":"high"}',345,77,1770000001000);
+        INSERT INTO session_message VALUES
+            ('z','migrated','user',1,1770000000000,'{"text":"question"}'),
+            ('y','migrated','synthetic',2,1770000000000,'{"text":"secret"}'),
+            ('x','migrated','system',3,1770000000000,'{"text":"secret"}'),
+            ('a','migrated','assistant',4,1770000000000,'{"tokens":{"input":40,"output":9,"reasoning":2,"cache":{"read":6,"write":1}}}');
+        INSERT INTO session_part VALUES
+            ('a','migrated',3,'text',1770000000100,'{"text":"final answer"}'),
+            ('a','migrated',2,'tool',1770000000100,'{"name":"read","state":{"input":{"path":"hello"},"content":[{"type":"text","text":"tool answer"}]}}'),
+            ('a','migrated',1,'reasoning',1770000000100,'{"text":"secret"}'),
+            ('a','migrated',0,'text',1770000000100,'{"text":"start"}');"#).unwrap();
+    f.homes = catalog::configured_homes(None, |k| match k {
+        "XDG_DATA_HOME" => Some(f.dir.path().to_owned()),
+        "OPENCODE_DB_PATH" => Some("custom.sqlite".into()),
+        _ => None,
+    });
+    let list = f.list();
+    assert_eq!(list["total"], 2);
+    assert_eq!(
+        list["sessions"][0],
+        json!({"app":"opencode","id":"migrated","parentId":"legacy","cwd":"/work",
+        "updated":1770000001000i64,"title":"v2 history","model":"model-2","effort":"high","used":58,"input":345,"output":77})
+    );
+    assert_eq!(f.read("legacy")["messages"][0]["text"], "older prompt");
+    let messages = f.read("migrated");
+    let items = messages["messages"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    assert_eq!(
+        items[0],
+        json!({"role":"user","text":"question","time":1770000000000i64})
+    );
+    assert_eq!(items[1]["text"], "start");
+    assert_eq!(items[2]["name"], "read");
+    assert_eq!(items[3]["role"], "result");
+    assert_eq!(items[4]["text"], "final answer");
+    let filtered = f.run(
+        json!({"op":"messages","app":"opencode","id":"migrated","q":"answer","limit":1,"offset":1}),
+    );
+    assert_eq!(filtered["messages"][0]["text"], "tool answer");
+    assert_eq!(filtered["more"], false);
+    assert_eq!(
+        f.run(json!({"op":"list","q":"secret","fullText":true}))["total"],
+        0
+    );
+    db.execute("UPDATE session_v2 SET title='updated'", [])
+        .unwrap();
+    assert_eq!(f.list()["sessions"][0]["title"], "updated");
+    f.homes = catalog::configured_homes(None, |key| {
+        (key == "OPENCODE_DB_PATH").then(|| path.clone())
+    });
+    assert_eq!(f.list()["total"], 2);
+    db.execute_batch("DROP TABLE part; DROP TABLE message; DROP TABLE session;")
+        .unwrap();
+    assert_eq!(f.list()["total"], 1);
+    assert_eq!(f.read("migrated"), messages);
+    f.homes = catalog::configured_homes(None, |key| {
+        (key == "OPENCODE_DB_PATH").then(|| data.join("missing.sqlite"))
+    });
+    assert!(execute(
+        json!({"op":"messages","app":"opencode","id":"migrated"}),
+        &f.homes,
+        &f.cache
+    )
+    .is_err());
+    assert_eq!(f.list()["total"], 0);
+    assert!(!data.join("missing.sqlite").exists());
+}
+
+#[test]
+fn agy_conversation_metadata_file_uris_and_last_modified_time() {
+    let f = Fixture::new(App::Agy);
+    f.file("cache/conversation_metadata.json",&[json!({
+        "linux":{"summary":"cache","workspace_uris":["https://example.invalid","file:///tmp/a%20b/%E7%A4%BA%E4%BE%8B"],"last_modified_time":"2026-02-01T00:00:00.345Z"},
+        "win":{"title":"cached","workspace_uris":"[\"file:///C%3A/Repo%20One\"]","last_modified_time":{"seconds":"1769670000","nanos":23000000}}
+    })]);
+    let cached = f.list();
+    assert_eq!(cached["total"], 2);
+    assert_eq!(cached["sessions"][1]["cwd"], "C:/Repo One");
+    assert_eq!(cached["sessions"][1]["updated"], 1769670000023i64);
+    let db = Connection::open(f.dir.path().join("conversation_summaries.db")).unwrap();
+    db.execute_batch(r#"CREATE TABLE conversation_summaries(conversation_id TEXT,summary TEXT,workspace_uris TEXT,last_modified_time INTEGER);
+        INSERT INTO conversation_summaries VALUES ('win','updated','["file:///D:/Repo%20Two"]',1770000001000),
+        ('server','share','["file://host/path%23name"]',1760000000);"#).unwrap();
+    let list = f.list();
+    assert_eq!(list["total"], 3);
+    assert_eq!(
+        list["sessions"][0],
+        json!({"app":"agy","id":"win","title":"updated","cwd":"D:/Repo Two","updated":1770000001000i64})
+    );
+    assert_eq!(
+        list["sessions"][1],
+        json!({"app":"agy","id":"linux","title":"cache","cwd":"/tmp/a b/示例","updated":1769904000345i64})
+    );
+    assert_eq!(list["sessions"][2]["cwd"], "//host/path#name");
+    assert_eq!(list["sessions"][2]["updated"], 1760000000000i64);
+    assert_eq!(f.run(json!({"op":"list","q":"示例"}))["total"], 1);
 }
 
 #[test]

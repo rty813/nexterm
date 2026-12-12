@@ -233,6 +233,7 @@ impl Row {
                     );
                     if let Some(out) = v
                         .pointer("/state/output")
+                        .or_else(|| v.pointer("/state/content"))
                         .or_else(|| v.pointer("/state/error"))
                     {
                         self.push("result", &render(out), name);

@@ -38,7 +38,13 @@ fn fields(row: &Row) -> Value {
                 };
                 if matches!(
                     name,
-                    "metadata" | "summary" | "value" | "data" | "summary_json" | "workspaces"
+                    "metadata"
+                        | "summary"
+                        | "value"
+                        | "data"
+                        | "summary_json"
+                        | "workspaces"
+                        | "model"
                 ) && s.trim_start().starts_with(['{', '['])
                 {
                     serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.to_owned()))
@@ -53,39 +59,46 @@ fn fields(row: &Row) -> Value {
     Value::Object(data)
 }
 
-pub(super) fn sessions(path: &Path, app: App) -> Result<Vec<Session>> {
-    let db = open(path)?;
+// Keep the message and part queries paired. Both generations can coexist in
+// the same database during migration. All identifiers are fixed here.
+struct OpenCode {
+    sessions: &'static str,
+    messages: &'static str,
+    parts: &'static str,
+}
+
+const V1: OpenCode = OpenCode {
+    sessions: "SELECT * FROM session",
+    messages: "SELECT id,data FROM message WHERE session_id=?1 ORDER BY time_created DESC,id DESC",
+    parts:
+        "SELECT data,time_created FROM part WHERE message_id=?1 ORDER BY time_created DESC,id DESC",
+};
+
+const V2: OpenCode = OpenCode {
+    sessions: "SELECT * FROM session_v2",
+    messages: "SELECT id,data,time_created,type FROM session_message WHERE session_id=?1 ORDER BY seq DESC",
+    parts: "SELECT data,time_created,type FROM session_part WHERE message_id=?1 ORDER BY ordinal DESC",
+};
+
+fn opencode_sessions(db: &Connection) -> Result<Vec<Session>> {
     let mut result = Vec::new();
-    let queries: &[&str] = if app == App::Opencode {
-        &["SELECT * FROM session"]
-    } else {
-        &[
-            "SELECT * FROM conversation_summaries",
-            "SELECT * FROM conversations",
-            "SELECT * FROM summaries",
-            "SELECT * FROM metadata",
-            "SELECT * FROM kv",
-        ]
-    };
-    let mut latest = if app == App::Opencode {
-        db.prepare("SELECT data FROM message WHERE session_id=?1 ORDER BY time_created DESC,id DESC LIMIT 8").ok()
-    } else {
-        None
-    };
-    for sql in queries {
-        let Ok(mut stmt) = db.prepare(sql) else {
+    // Catalog insertion by (app,id) lets the migrated v2 entry supersede v1.
+    for schema in [&V1, &V2] {
+        let Ok(mut stmt) = db.prepare(schema.sessions) else {
             continue;
         };
+        let mut latest = db.prepare(&format!("{} LIMIT 8", schema.messages)).ok();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            let Some(mut s) = Session::summary(app, &fields(row), "") else {
+            let fields = fields(row);
+            let Some(mut s) = Session::summary(App::Opencode, &fields, "") else {
                 continue;
             };
             if let Some(latest) = latest.as_mut() {
                 let mut msgs = latest.query([&s.id])?;
                 let mut recent = Vec::new();
                 while let Some(m) = msgs.next()? {
-                    if let Some(v) = decode(m, 0) {
+                    if let Some(v) = decode(m, 1) {
                         recent.push(v);
                     }
                 }
@@ -93,7 +106,35 @@ pub(super) fn sessions(path: &Path, app: App) -> Result<Vec<Session>> {
                     s.stats(v);
                 }
             }
+            // Session totals and the latest turn's context usage are distinct.
+            s.input = fields["tokens_input"].as_u64().or(s.input);
+            s.output = fields["tokens_output"].as_u64().or(s.output);
             result.push(s);
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn sessions(path: &Path, app: App) -> Result<Vec<Session>> {
+    let db = open(path)?;
+    if app == App::Opencode {
+        return opencode_sessions(&db);
+    }
+    let mut result = Vec::new();
+    let queries = [
+        "SELECT * FROM conversation_summaries",
+        "SELECT * FROM conversations",
+        "SELECT * FROM summaries",
+        "SELECT * FROM metadata",
+        "SELECT * FROM kv",
+    ];
+    for sql in queries {
+        let Ok(mut stmt) = db.prepare(sql) else {
+            continue;
+        };
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            result.extend(Session::summary(app, &fields(row), ""));
         }
         break;
     }
@@ -102,24 +143,46 @@ pub(super) fn sessions(path: &Path, app: App) -> Result<Vec<Session>> {
 
 pub(super) fn messages(path: &Path, id: &str, page: &mut messages::Page) -> Result<()> {
     let db = open(path)?;
+    let v2 = db
+        .prepare("SELECT 1 FROM session_v2 WHERE id=?1")
+        .ok()
+        .map(|mut stmt| stmt.exists([id]))
+        .transpose()?
+        .unwrap_or(false);
+    let schema = if v2 { &V2 } else { &V1 };
     // Read parts for one message at a time so SQLite never sorts an entire
     // joined transcript (including potentially large tool results) for page one.
-    let mut messages = db.prepare(
-        "SELECT id,data FROM message WHERE session_id=?1 ORDER BY time_created DESC,id DESC",
-    )?;
-    let mut parts = db.prepare(
-        "SELECT data,time_created FROM part WHERE message_id=?1 ORDER BY time_created DESC,id DESC",
-    )?;
+    let mut messages = db.prepare(schema.messages)?;
+    let mut parts = db.prepare(schema.parts)?;
     let mut rows = messages.query([id])?;
     while let Some(row) = rows.next()? {
-        let Some(message) = decode(row, 1) else {
+        let Some(mut message) = decode(row, 1).filter(Value::is_object) else {
             continue;
         };
+        if v2 {
+            let kind = row.get::<_, String>(3)?;
+            if !matches!(kind.as_str(), "user" | "assistant") {
+                continue;
+            }
+            message["role"] = Value::String(kind);
+            if message["role"] == "user" && message["text"].is_string() {
+                if page.add(messages::opencode(&message, &message["text"], row.get(2)?)) {
+                    return Ok(());
+                }
+                continue;
+            }
+        }
         let mut inner = parts.query([row.get::<_, String>(0)?])?;
         while let Some(part) = inner.next()? {
-            let Some(value) = decode(part, 0) else {
+            let Some(mut value) = decode(part, 0) else {
                 continue;
             };
+            if v2 {
+                if !value.is_object() {
+                    continue;
+                }
+                value["type"] = part.get::<_, String>(2)?.into();
+            }
             if page.add(messages::opencode(&message, &value, part.get(1)?)) {
                 return Ok(());
             }

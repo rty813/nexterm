@@ -1,4 +1,5 @@
 use super::{clip, jsonl, messages, valid_id, App, Session};
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
@@ -42,6 +43,42 @@ fn timestamp(value: &Value) -> Option<i64> {
         1_000_000_000_000_000.. => n / 1000,
         _ => n,
     })
+}
+
+// The agent may be on another OS. Recognize both drive letters and Unix
+// paths without resolving the recorded workspace on this machine.
+fn workspace_path(uris: &Value) -> Option<String> {
+    let parsed;
+    let uris = if let Some(json) = uris.as_str() {
+        parsed = serde_json::from_str::<Value>(json).ok()?;
+        &parsed
+    } else {
+        uris
+    };
+    uris.as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .find_map(|uri| {
+            let uri = uri
+                .trim()
+                .strip_prefix("file://")?
+                .split(['?', '#'])
+                .next()?;
+            let path = percent_decode_str(uri).decode_utf8().ok()?;
+            let path = path
+                .strip_prefix("localhost")
+                .filter(|s| s.starts_with('/'))
+                .unwrap_or(&path);
+            if path.is_empty() || path.contains('\0') {
+                return None;
+            }
+            let path = match path.as_bytes() {
+                [b'/', drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => &path[1..],
+                [b'/', ..] => path,
+                _ => return Some(clip(&format!("//{path}"), 2048)),
+            };
+            Some(clip(path, 2048))
+        })
 }
 
 pub(super) fn time(v: &Value) -> Option<i64> {
@@ -190,6 +227,12 @@ impl Session {
             ],
         ) {
             self.cwd = clip(s, 2048);
+        } else if self.app == App::Agy {
+            if let Some(cwd) =
+                workspace_path(&v["workspace_uris"]).or_else(|| workspace_path(&v["workspaceUris"]))
+            {
+                self.cwd = cwd;
+            }
         }
         if let Some(s) = text(v, &["/gitBranch", "/git/branch", "/branch", "/git_branch"]) {
             self.branch = Some(clip(s, 256));
@@ -219,6 +262,7 @@ impl Session {
                 "/modelID",
                 "/model_id",
                 "/model/modelID",
+                "/model/id",
                 "/modelName",
                 "/model_name",
                 "/collaboration_mode/settings/model",
@@ -314,8 +358,14 @@ impl Session {
                 let read = number(usage, &["/cache_read_input_tokens", "/cache/read"]).unwrap_or(0);
                 let write =
                     number(usage, &["/cache_creation_input_tokens", "/cache/write"]).unwrap_or(0);
+                let reasoning = if self.app == App::Opencode {
+                    number(usage, &["/reasoning"]).unwrap_or(0)
+                } else {
+                    0
+                };
                 n.saturating_add(read)
                     .saturating_add(write)
+                    .saturating_add(reasoning)
                     .saturating_add(output.unwrap_or(0))
             })
         })
@@ -371,6 +421,7 @@ impl Session {
             }
             let updated = [
                 "/time_updated",
+                "/last_modified_time",
                 "/updated_at",
                 "/updatedAt",
                 "/last_modified",
@@ -378,7 +429,6 @@ impl Session {
                 "/lastModifiedTime",
                 "/lastUpdated",
                 "/last_updated",
-                "/last_modified_time",
                 "/last_modified_ms",
                 "/last_updated_at",
                 "/updated_at_ms",
@@ -430,6 +480,8 @@ pub(super) fn agy_cache(path: &Path) -> Option<Vec<Session>> {
     let data = v
         .get("conversations")
         .or_else(|| v.get("summaries"))
+        .or_else(|| v.get("conversation_metadata"))
+        .or_else(|| v.get("conversationMetadata"))
         .unwrap_or(&v);
     let mut rows = Vec::new();
     if let Some(items) = data.as_array() {
@@ -453,7 +505,7 @@ pub(super) fn agy_cache(path: &Path) -> Option<Vec<Session>> {
             let stem = path.file_stem()?.to_str()?;
             if !matches!(
                 stem,
-                "metadata" | "metadata_cache" | "conversation_summaries"
+                "metadata" | "metadata_cache" | "conversation_summaries" | "conversation_metadata"
             ) {
                 rows.extend(Session::summary(App::Agy, data, stem));
             }
