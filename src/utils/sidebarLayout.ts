@@ -1,0 +1,286 @@
+/** The saved layout owns placement, including hidden panels and temporarily unavailable plugins. */
+export type Side = "left" | "right";
+export interface SidebarGroup {
+  id: string;
+  panels: string[];
+  active: string;
+  /** Relative height, shared with the new group when this one splits. */
+  weight: number;
+  collapsed: boolean;
+}
+
+export interface SidebarSide {
+  open: boolean;
+  width: number;
+  groups: SidebarGroup[];
+}
+
+export interface SidebarLayout {
+  version: 1;
+  left: SidebarSide;
+  right: SidebarSide;
+  hidden: string[];
+}
+
+const sides = ["left", "right"] as const;
+const defaults: Record<Side, string[]> = {
+  left: ["sessions", "history"],
+  right: ["files", "monitor", "sender", "forward", "tmux", "adb", "mirror"],
+};
+const defaultWidth = { left: 268, right: 360 };
+const validPanel = (id: unknown): id is string =>
+  typeof id === "string" && (defaults.left.includes(id) || defaults.right.includes(id) ||
+    /^plugin:[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id));
+
+function group(id: string, panels: string[]): SidebarGroup {
+  return { id, panels, active: panels[0], weight: 1, collapsed: false };
+}
+
+export function defaultSidebarLayout(): SidebarLayout {
+  return {
+    version: 1,
+    left: { open: true, width: defaultWidth.left, groups: [group("left", [...defaults.left])] },
+    right: { open: false, width: defaultWidth.right, groups: [group("right", [...defaults.right])] },
+    hidden: [],
+  };
+}
+
+function widthOf(side: Side, value: unknown): number {
+  // Actual available space depends on the window. Save the user's preferred width.
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.max(220, Math.min(4096, Math.round(value)))
+    : defaultWidth[side];
+}
+
+function updateSide(layout: SidebarLayout, side: Side, patch: Partial<SidebarSide>): SidebarLayout {
+  return { ...layout, [side]: { ...layout[side], ...patch } };
+}
+
+function nextId(used: Set<string>): string {
+  let i = used.size;
+  while (used.has("group-" + i)) i++;
+  return "group-" + i;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** Keep valid placements in file order, repair duplicate groups and restore missing built-ins. */
+export function restoreSidebarLayout(saved: unknown): SidebarLayout {
+  const src = record(saved);
+  const layout = defaultSidebarLayout();
+  if (src.version !== layout.version) return layout;
+  const placed = new Set<string>();
+  const used = new Set<string>();
+  const hidden = new Set(Array.isArray(src.hidden) ? src.hidden.filter(validPanel) : []);
+  for (const side of sides) {
+    const dock = record(src[side]);
+    const groups: SidebarGroup[] = [];
+    for (const raw of Array.isArray(dock.groups) ? dock.groups : []) {
+      const g = record(raw);
+      if (!Array.isArray(g.panels)) continue;
+      const panels = g.panels.filter((id): id is string => {
+        if (!validPanel(id) || placed.has(id)) return false;
+        placed.add(id);
+        return true;
+      });
+      if (!panels.length) continue;
+      const id = typeof g.id === "string" && /^[\w.-]{1,96}$/.test(g.id) && !used.has(g.id) ? g.id : nextId(used);
+      used.add(id);
+      const active = typeof g.active === "string" && panels.includes(g.active) && !hidden.has(g.active)
+        ? g.active : panels.find((p) => !hidden.has(p)) ?? panels[0];
+      const weight = typeof g.weight === "number" && Number.isFinite(g.weight) && g.weight > 0 && g.weight <= 1e6 ? g.weight : 1;
+      groups.push({ id, panels, active, weight, collapsed: g.collapsed === true });
+    }
+    layout[side] = {
+      groups,
+      open: typeof dock.open === "boolean" ? dock.open : layout[side].open,
+      width: widthOf(side, dock.width),
+    };
+  }
+  layout.hidden = [...hidden].filter((id) => placed.has(id));
+  return addPanels(layout, [...defaults.left, ...defaults.right]);
+}
+
+/** Older releases stored one open flag and width per tool. Reopen the first active right-hand tool. */
+export function migrateSidebarLayout(src: Record<string, unknown>): SidebarLayout {
+  let layout = defaultSidebarLayout();
+  if (typeof src.sidebarOpen === "boolean") layout.left.open = src.sidebarOpen;
+  layout.left.width = widthOf("left", src.sidebarWidth);
+  const active = ["files", "monitor", "sender", "forward", "tmux", "history"]
+    .find((id) => src[id === "forward" ? "portForwardOpen" : id + "Open"] === true);
+  if (!active) return layout;
+  if (active === "history") layout = movePanel(layout, active, "right", null, "inside");
+  const widths = record(src.panelWidths);
+  layout.right.width = widthOf("right", active === "monitor" ? src.monitorWidth : widths[active === "files" ? "sftp" : active]);
+  return showPanel(layout, active);
+}
+
+export function findPanel(layout: SidebarLayout, id: string): { side: Side; group: SidebarGroup } | undefined {
+  for (const side of sides) {
+    const found = layout[side].groups.find((g) => g.panels.includes(id));
+    if (found) return { side, group: found };
+  }
+}
+
+export function isPanelVisible(layout: SidebarLayout, id: string): boolean {
+  const found = findPanel(layout, id);
+  return !!found && layout[found.side].open && !found.group.collapsed && found.group.active === id && !layout.hidden.includes(id);
+}
+
+/** Never persist the projection. Plugins may register late or be disabled for a session. */
+export function availableLayout(layout: SidebarLayout, ids: string[]): SidebarLayout {
+  const visible = new Set(ids.filter((id) => !layout.hidden.includes(id)));
+  const project = (dock: SidebarSide): SidebarSide => {
+    const groups = dock.groups.flatMap((g) => {
+      const panels = g.panels.filter((id) => visible.has(id));
+      return panels.length ? [{ ...g, panels, active: visible.has(g.active) ? g.active : panels[0] }] : [];
+    });
+    return { ...dock, open: dock.open && groups.length > 0, groups };
+  };
+  return { ...layout, left: project(layout.left), right: project(layout.right) };
+}
+
+/** Add new built-ins or newly installed plugins once, leaving saved placement intact. */
+export function addPanels(layout: SidebarLayout, ids: string[]): SidebarLayout {
+  const placed = new Set(sides.flatMap((side) => layout[side].groups.flatMap((g) => g.panels)));
+  for (const side of sides) {
+    const missing = [...new Set(ids)].filter((id) =>
+      validPanel(id) && !placed.has(id) && (defaults.right.includes(id) ? "right" : "left") === side);
+    if (!missing.length) continue;
+    const [first, ...rest] = layout[side].groups;
+    const head = first
+      ? { ...first, panels: [...first.panels, ...missing] }
+      : group(nextId(new Set(layout.left.groups.concat(layout.right.groups).map((g) => g.id))), missing);
+    layout = updateSide(layout, side, { groups: [head, ...rest] });
+  }
+  return layout;
+}
+
+export function showPanel(layout: SidebarLayout, id: string): SidebarLayout {
+  if (isPanelVisible(layout, id)) return layout;
+  const found = findPanel(layout, id);
+  if (!found) return layout;
+  const { side } = found;
+  const groups = layout[side].groups.map((g) => g === found.group ? { ...g, active: id, collapsed: false } : g);
+  return updateSide({ ...layout, hidden: layout.hidden.filter((p) => p !== id) }, side, { open: true, groups });
+}
+
+export function toggleSide(layout: SidebarLayout, side: Side): SidebarLayout {
+  const { open, groups } = layout[side];
+  if (open) return updateSide(layout, side, { open: false });
+  const available = groups.filter((g) => g.panels.some((p) => !layout.hidden.includes(p)));
+  if (!available.length) return layout;
+  if (available.every((g) => g.collapsed)) return showPanel(layout, available[0].active);
+  return updateSide(layout, side, { open: true });
+}
+
+export function toggleGroup(layout: SidebarLayout, side: Side, groupId: string): SidebarLayout {
+  const dock = layout[side];
+  const target = dock.groups.find((g) => g.id === groupId);
+  if (!target || layout.hidden.includes(target.active)) return layout;
+  if (!dock.open || target.collapsed) return showPanel(layout, target.active);
+  if (dock.groups.every((g) => g === target || layout.hidden.includes(g.active))) return toggleSide(layout, side);
+  return updateSide(layout, side, {
+    groups: dock.groups.map((g) => g === target ? { ...g, collapsed: true } : g),
+  });
+}
+
+export function togglePanel(layout: SidebarLayout, id: string): SidebarLayout {
+  const found = findPanel(layout, id);
+  return found && isPanelVisible(layout, id) ? toggleGroup(layout, found.side, found.group.id) : showPanel(layout, id);
+}
+
+/** Keep the icon's slot when hiding it. Prefer its next neighbour, then the previous one. */
+function replacement(g: SidebarGroup, id: string, hidden: string[]): string {
+  if (id !== g.active) return g.active;
+  const i = g.panels.indexOf(id);
+  return [...g.panels.slice(i + 1), ...g.panels.slice(0, i).reverse()].find((p) => !hidden.includes(p)) ?? id;
+}
+
+export function hidePanel(layout: SidebarLayout, id: string): SidebarLayout {
+  const found = findPanel(layout, id);
+  if (!found || layout.hidden.includes(id)) return layout;
+  const hidden = [...layout.hidden, id];
+  const { side } = found;
+  const groups = layout[side].groups.map((g) => g === found.group ? { ...g, active: replacement(g, id, hidden) } : g);
+  return updateSide({ ...layout, hidden }, side, {
+    groups, open: layout[side].open && groups.some((g) => !hidden.includes(g.active)),
+  });
+}
+
+/**
+ * Insert inside a stack (index is the gap in the original array), or split it above / below.
+ * Reordering an icon in place never changes the selected tab. Moving to another stack reveals it.
+ */
+export function movePanel(
+  layout: SidebarLayout, id: string, side: Side, groupId: string | null,
+  position: "before" | "after" | "inside", index?: number,
+): SidebarLayout {
+  const source = findPanel(layout, id);
+  if (!source) return layout;
+  const from = source.group;
+  const target = groupId === null ? layout[side].groups[0] : layout[side].groups.find((g) => g.id === groupId);
+  if (!target && groupId !== null) return layout;
+  const oldIndex = from.panels.indexOf(id);
+  const remaining = from.panels.filter((p) => p !== id);
+  const gap = index !== undefined && Number.isInteger(index) ? Math.max(0, index) : Infinity;
+  if (from === target) {
+    if (!remaining.length) return layout;
+    if (position === "inside") {
+      const at = Math.min(remaining.length, gap > oldIndex ? gap - 1 : gap);
+      if (at === oldIndex) return layout;
+      remaining.splice(at, 0, id);
+      return updateSide(layout, side, { groups: layout[side].groups.map((g) => g === from ? { ...g, panels: remaining } : g) });
+    }
+  }
+
+  const active = replacement(from, id, layout.hidden);
+  const trimmed = { ...from, panels: remaining, active: active === id ? remaining[0] : active };
+  const sourceGroups = layout[source.side].groups.flatMap((g) => g !== from ? [g] : remaining.length ? [trimmed] : []);
+  const next = updateSide(layout, source.side, {
+    groups: sourceGroups,
+    open: layout[source.side].open && sourceGroups.some((g) => !layout.hidden.includes(g.active)),
+  });
+  const groups = [...next[side].groups];
+  const at = groups.findIndex((g) => g.id === target?.id);
+  if (target && position === "inside") {
+    const panels = [...target.panels];
+    panels.splice(gap, 0, id);
+    groups[at] = { ...target, active: id, panels, collapsed: false };
+  } else {
+    const singleton = !remaining.length;
+    const newId = singleton ? from.id : nextId(new Set(layout.left.groups.concat(layout.right.groups).map((g) => g.id)));
+    const added = group(newId, [id]);
+    if (target) {
+      if (singleton && side === source.side) {
+        added.weight = from.weight;
+      } else {
+        added.weight = groups[at].weight / 2;
+        groups[at] = { ...groups[at], weight: added.weight };
+      }
+    }
+    groups.splice(target ? at + Number(position === "after") : 0, 0, added);
+  }
+  return updateSide({ ...next, hidden: layout.hidden.filter((p) => p !== id) }, side, { open: true, groups });
+}
+
+export function setSideWidth(layout: SidebarLayout, side: Side, width: number): SidebarLayout {
+  if (!Number.isFinite(width)) return layout;
+  return updateSide(layout, side, { width: widthOf(side, Math.max(1, width)) });
+}
+
+export function resizeGroups(
+  layout: SidebarLayout, side: Side, firstId: string, secondId: string, fraction: number,
+): SidebarLayout {
+  const { groups } = layout[side];
+  const first = groups.find((g) => g.id === firstId);
+  const second = groups.find((g) => g.id === secondId);
+  if (!first || !second || first === second || first.collapsed || second.collapsed || !Number.isFinite(fraction)) return layout;
+  const total = first.weight + second.weight;
+  const share = Math.min(0.99, Math.max(0.01, fraction));
+  return updateSide(layout, side, {
+    groups: groups.map((g) => g === first || g === second ? { ...g, weight: total * (g === first ? share : 1 - share) } : g),
+  });
+}
