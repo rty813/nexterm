@@ -59,6 +59,7 @@ export interface SessionOpenState {
 }
 
 interface SessionSidebarProps {
+  visible?: boolean;
   sessions: SessionConfig[];
   selectedSessionId: string | null;
   onSelectSession: (id: string) => void;
@@ -132,6 +133,7 @@ const EMPTY_FOLDERS: SessionFolders = {};
 const SORT_MODES: SessionSortMode[] = ["default", "name", "recent", "frequent"];
 
 export const SessionSidebar: React.FC<SessionSidebarProps> = ({
+  visible = true,
   sessions,
   selectedSessionId,
   onSelectSession,
@@ -854,7 +856,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         ) : (
           tree.map((node) => renderNode(node, 0, rootFolders))
         )}
-        <AdbDeviceSource filter={filter} sessions={sessions} onOpen={onOpenSession} onSave={(s) => (onNewSessionFrom ?? onEditSession)(s)} onMirror={onAdbMirror} />
+        <AdbDeviceSource visible={visible} filter={filter} sessions={sessions} onOpen={onOpenSession} onSave={(s) => (onNewSessionFrom ?? onEditSession)(s)} onMirror={onAdbMirror} />
         <PluginSessionSources filter={filter} selectedId={selectedSessionId} onSelect={onSelectSession} openState={openState} onFocus={onFocusPluginSession} />
         {/* Room below the list to drop things to the top level, also when it scrolls. */}
         <div className="sidebar-tree-end" data-tree-blank />

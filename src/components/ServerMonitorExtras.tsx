@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMonitorPolling } from "../hooks/useServerMonitor";
 import { useTranslation } from "react-i18next";
 import { Copy, Locate, MoreHorizontal, RefreshCw, TriangleAlert, X, XCircle } from "lucide-react";
 import { backend } from "../services/backend";
@@ -131,20 +132,14 @@ export function useHostText(load: () => Promise<string>, key: string, intervalMs
     inFlightRef.current = false;
     setText(null);
     setError("");
-    void refresh(false);
+    setLoading(false);
     return () => {
       seqRef.current++;
       inFlightRef.current = false;
     };
   }, [key, refresh]);
 
-  useEffect(() => {
-    if (intervalMs <= 0) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh(true);
-    }, Math.max(intervalMs, minMs));
-    return () => window.clearInterval(timer);
-  }, [intervalMs, minMs, refresh]);
+  useMonitorPolling(key, refresh, intervalMs > 0 ? Math.max(intervalMs, minMs) : 0);
 
   return { text, error, loading, refresh };
 }

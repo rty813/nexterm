@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Activity, AlignLeft, Bell, BellOff, ChevronDown, ChevronRight, ListTree, RefreshCw, SlidersHorizontal, Timer, X } from "lucide-react";
 import { backend, isTauriRuntime } from "../services/backend";
-import { useServerMonitor } from "../hooks/useServerMonitor";
+import { MonitorVisible, useMonitorPolling, useServerMonitor } from "../hooks/useServerMonitor";
 import { setMonitorInterval, type MonitorState, type TrendPoint } from "../services/serverMonitor";
 import {
   flattenProcessTree,
@@ -23,11 +23,10 @@ import { LoginsView, PortsView, ServicesView, SignalDialog } from "./ServerMonit
 import { GpuView } from "./ServerMonitorGpu";
 import { level, Meter, pct } from "./ServerMonitorMeter";
 import { TrendStrip } from "./TrendChart";
-import { PanelResizeHandle } from "./PanelResizeHandle";
 import { groupThermal, keyThermal, THERMAL_CRIT, THERMAL_WARN, type ThermalReading } from "../utils/serverStatsExtra";
 import { confirmAsk } from "../utils/confirm";
 import { MONITOR_ALERT_CHOICES, type MonitorAlertSettings } from "../utils/monitorAlerts";
-import { clampMonitorWidth, MONITOR_INTERVAL_CHOICES, MONITOR_WIDTH_DEFAULT } from "../hooks/usePersistentUiState";
+import { MONITOR_INTERVAL_CHOICES } from "../hooks/usePersistentUiState";
 
 /** A connected SSH tab whose host can be monitored. */
 export interface MonitorTarget {
@@ -416,21 +415,14 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
     setExpandedPid(null);
     setSelectedPid(null);
     setNote(null);
-    void refresh(false);
+    setLoading(false);
     return () => {
       seqRef.current++;
       inFlightRef.current = false;
     };
   }, [paneId, refresh]);
 
-  // Polling timer on its own so changing the rate never resets the list.
-  useEffect(() => {
-    if (intervalMs <= 0) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh(true);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs, refresh]);
+  useMonitorPolling(paneId, refresh, intervalMs);
 
   const sortedList = useMemo(() => sortProcesses(procs ?? [], query, sort, sort === "pid" || sort === "name" ? !desc : desc), [procs, query, sort, desc]);
   const treeRows = useMemo(() => (tree ? flattenProcessTree(procs ?? [], query, collapsed) : []), [tree, procs, query, collapsed]);
@@ -706,13 +698,12 @@ export const ServerMonitorPanel: React.FC<{
   targets: MonitorTarget[];
   preferredPaneId: string | null;
   onClose: () => void;
-  width: number;
-  onWidthChange: (n: number) => void;
+  visible?: boolean;
   intervalMs: number;
   onIntervalChange: (ms: number) => void;
   alerts: MonitorAlertSettings;
   onAlertsChange: (next: MonitorAlertSettings) => void;
-}> = ({ targets, preferredPaneId, onClose, width, onWidthChange, intervalMs, onIntervalChange, alerts, onAlertsChange }) => {
+}> = ({ targets, preferredPaneId, onClose, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   useEffect(() => {
@@ -757,11 +748,10 @@ export const ServerMonitorPanel: React.FC<{
     // Only when the preferred pane changes (the target list is rebuilt every render).
   }, [preferredPaneId]);
   const current = targets.find((x) => x.paneId === paneId) ?? targets[0] ?? null;
-  const state = useServerMonitor(tab === "overview" ? current?.paneId ?? null : null);
+  const state = useServerMonitor(tab === "overview" ? current?.paneId ?? null : null, visible);
 
   return (
-    <aside className="side-panel monitor-panel" style={{ width }}>
-      <PanelResizeHandle width={width} onChange={onWidthChange} clamp={clampMonitorWidth} defaultWidth={MONITOR_WIDTH_DEFAULT} />
+    <aside className="side-panel monitor-panel">
       <div className="side-panel-header">
         <Activity size={14} />
         <span>{t("monitor.title")}</span>
@@ -789,56 +779,58 @@ export const ServerMonitorPanel: React.FC<{
       {!current ? (
         <div className="side-panel-empty">{isTauriRuntime() ? t("monitor.noSsh") : t("monitor.preview")}</div>
       ) : (
-        <div className="side-panel-body monitor-panel-body">
-          {targets.length > 1 && (
-            <label className="field">
-              <span>{t("monitor.session")}</span>
-              <select className="text-input input-sm" value={current.paneId} onChange={(e) => setPaneId(e.target.value)}>
-                {targets.map((x) => (
-                  <option key={x.paneId} value={x.paneId}>
-                    {x.title} — {x.summary}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="seg-tabs mon-main-tabs">
-            {(
-              [
-                ["overview", "tabOverview"],
-                ["processes", "tabProcesses"],
-                ["docker", "tabDocker"],
-                ["gpu", "tabGpu"],
-                ["ports", "tabPorts"],
-                ["services", "tabServices"],
-                ["logins", "tabLogins"],
-              ] as [MonitorTab, string][]
-            ).map(([key, label]) => (
-              <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
-                {t(`monitor.${label}`)}
-              </button>
-            ))}
-          </div>
-          {tab === "overview" ? (
-            state?.status === "ok" ? (
-              <StatsView s={state.stats} stale={state.stale} history={state.history} />
+        <MonitorVisible.Provider value={visible}>
+          <div className="side-panel-body monitor-panel-body">
+            {targets.length > 1 && (
+              <label className="field">
+                <span>{t("monitor.session")}</span>
+                <select className="text-input input-sm" value={current.paneId} onChange={(e) => setPaneId(e.target.value)}>
+                  {targets.map((x) => (
+                    <option key={x.paneId} value={x.paneId}>
+                      {x.title} — {x.summary}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="seg-tabs mon-main-tabs">
+              {(
+                [
+                  ["overview", "tabOverview"],
+                  ["processes", "tabProcesses"],
+                  ["docker", "tabDocker"],
+                  ["gpu", "tabGpu"],
+                  ["ports", "tabPorts"],
+                  ["services", "tabServices"],
+                  ["logins", "tabLogins"],
+                ] as [MonitorTab, string][]
+              ).map(([key, label]) => (
+                <button key={key} type="button" className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+                  {t(`monitor.${label}`)}
+                </button>
+              ))}
+            </div>
+            {tab === "overview" ? (
+              state?.status === "ok" ? (
+                <StatsView s={state.stats} stale={state.stale} history={state.history} />
+              ) : (
+                stateBody(state, t)
+              )
+            ) : tab === "processes" ? (
+              <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
+            ) : tab === "docker" ? (
+              <DockerView paneId={current.paneId} intervalMs={intervalMs} />
+            ) : tab === "gpu" ? (
+              <GpuView paneId={current.paneId} intervalMs={intervalMs} />
+            ) : tab === "ports" ? (
+              <PortsView paneId={current.paneId} intervalMs={intervalMs} />
+            ) : tab === "services" ? (
+              <ServicesView paneId={current.paneId} intervalMs={intervalMs} />
             ) : (
-              stateBody(state, t)
-            )
-          ) : tab === "processes" ? (
-            <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
-          ) : tab === "docker" ? (
-            <DockerView paneId={current.paneId} intervalMs={intervalMs} />
-          ) : tab === "gpu" ? (
-            <GpuView paneId={current.paneId} intervalMs={intervalMs} />
-          ) : tab === "ports" ? (
-            <PortsView paneId={current.paneId} intervalMs={intervalMs} />
-          ) : tab === "services" ? (
-            <ServicesView paneId={current.paneId} intervalMs={intervalMs} />
-          ) : (
-            <LoginsView paneId={current.paneId} intervalMs={intervalMs} />
-          )}
-        </div>
+              <LoginsView paneId={current.paneId} intervalMs={intervalMs} />
+            )}
+          </div>
+        </MonitorVisible.Provider>
       )}
     </aside>
   );

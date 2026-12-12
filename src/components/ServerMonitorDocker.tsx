@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMonitorPolling } from "../hooks/useServerMonitor";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { CirclePause, CirclePlay, Locate, MoreHorizontal, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
@@ -88,21 +89,14 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number }> = ({ p
     setError("");
     setNote(null);
     setExpandedId(null);
-    void refresh(false);
+    setLoading(false);
     return () => {
       seqRef.current++;
       inFlightRef.current = false;
     };
   }, [paneId, refresh]);
 
-  // Polling timer on its own so changing the rate never resets the view.
-  useEffect(() => {
-    if (intervalMs <= 0) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden && okRef.current) void refresh(true);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs, refresh]);
+  useMonitorPolling(paneId, refresh, intervalMs, okRef);
 
   /** Run one Docker operation and report its output, then re-read the snapshot. */
   const run = useCallback(
