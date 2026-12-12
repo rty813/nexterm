@@ -1,13 +1,13 @@
-import type { Conversation } from "./agentHistory";
+import type { HistoryRef } from "./agentHistory";
 
 export interface HistoryFolder {
   key: string;
   path: string;
-  items: Conversation[];
+  items: HistoryRef[];
 }
 
 /** Each distinct working directory has one row, in order of most recent activity. */
-export function historyFolders(rows: Conversation[], unknown: string): HistoryFolder[] {
+export function historyFolders(rows: HistoryRef[], unknown: string): HistoryFolder[] {
   const folders = new Map<string, HistoryFolder>();
   for (const row of rows) {
     const raw = row.cwd || "";

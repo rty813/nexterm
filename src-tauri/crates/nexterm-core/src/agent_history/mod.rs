@@ -15,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 
 const PAGE_BYTES: usize = 512 * 1024;
 const MAX_LIMIT: usize = 200;
+const INDEX_LIMIT: usize = 2000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +32,9 @@ enum Request {
     List {
         app: Option<App>,
         id: Option<String>,
+        #[serde(default)]
+        index: bool,
+        ids: Option<Vec<(App, String)>>,
         q: Option<String>,
         #[serde(rename = "fullText", default)]
         full_text: bool,
@@ -135,6 +139,8 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
         Request::List {
             app,
             id,
+            index,
+            ids,
             q,
             full_text,
             offset,
@@ -144,11 +150,29 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
             if id.as_ref().is_some_and(|value| !valid_id(value)) {
                 return Err("agent_history.invalid_id".into());
             }
+            if let Some(ids) = &ids {
+                if index
+                    || app.is_some()
+                    || id.is_some()
+                    || !q.is_empty()
+                    || full_text
+                    || ids.is_empty()
+                    || ids.len() > 20
+                    || ids.iter().any(|(_, id)| !valid_id(id))
+                {
+                    return Err("agent_history.invalid_request".into());
+                }
+            }
             let catalog = lock().scan(homes, app);
             let mut entries: Vec<_> = catalog
                 .into_values()
                 .filter(|entry| {
                     let s = &entry.session;
+                    if ids.as_ref().is_some_and(|keys| {
+                        !keys.iter().any(|(app, id)| *app == s.app && *id == s.id)
+                    }) {
+                        return false;
+                    }
                     if id.as_ref().is_some_and(|key| key != &s.id) {
                         return false;
                     }
@@ -175,16 +199,25 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
             let total = entries.len();
             let mut sessions = Vec::new();
             let mut bytes = 0;
+            let max = if index { INDEX_LIMIT } else { MAX_LIMIT };
             for entry in entries
                 .into_iter()
                 .skip(offset.unwrap_or(0))
-                .take(limit.unwrap_or(50).clamp(1, MAX_LIMIT))
+                .take(limit.unwrap_or(50).clamp(1, max))
             {
-                bytes += serde_json::to_vec(&entry.session).unwrap().len() + 1;
+                // Project discovery only needs identity and directory. Titles and
+                // usage are requested by ID when the user expands a project.
+                let s = entry.session;
+                let row = if index {
+                    json!({"app":s.app, "id":s.id, "cwd":s.cwd})
+                } else {
+                    serde_json::to_value(s).unwrap()
+                };
+                bytes += serde_json::to_vec(&row).unwrap().len() + 1;
                 if bytes > PAGE_BYTES {
                     break;
                 }
-                sessions.push(entry.session);
+                sessions.push(row);
             }
             Ok(json!({"sessions": sessions, "total": total}))
         }

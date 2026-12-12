@@ -102,6 +102,25 @@ class AgentSources(unittest.TestCase):
         (proc / "13/fd/2").symlink_to(second)
         self.assertIsNone(foreground(11, proc))
 
+    def test_project_index_and_exact_pages(self):
+        for n in range(125):
+            self.write(f".claude/projects/current/{n:03}.jsonl",
+                       dict(type="user", cwd="/current", message=dict(content="sample")))
+        sid = "12345678-1234-1234-1234-123456789123"
+        old = ".codex/sessions/rollout-test-" + sid + ".jsonl"
+        self.write(old, dict(type="session_meta", payload=dict(id=sid, cwd="/older")),
+                   dict(type="event_msg", payload=dict(type="user_message", message="older title")))
+        os.utime(self.root / old, (1000000000, 1000000000))
+        page = self.query(op="list", index=True, limit=2000)
+        self.assertEqual(page["total"], 126)
+        self.assertEqual(page["sessions"][-1], dict(app="codex", id=sid, cwd="/older"))
+        keys = [[r["app"], r["id"]] for r in page["sessions"][20:40]]
+        batch = self.query(op="list", ids=keys, limit=20)
+        self.assertEqual(batch["total"], 20)
+        self.assertEqual([[r["app"], r["id"]] for r in batch["sessions"]], keys)
+        self.assertEqual(self.query(op="list", index=True, q="older title")["total"], 1)
+        self.assertEqual(self.query(op="list", ids=[["codex", sid]])["sessions"][0]["title"], "older title")
+
     def test_readers(self):
         sid = "12345678-1234-1234-1234-123456789123"
         self.write(".codex/sessions/2026/12/rollout-test-" + sid + ".jsonl",

@@ -25,8 +25,9 @@ export interface HistoryMessage {
   name?: string;
   time?: number;
 }
+export type HistoryRef = Pick<Conversation,"app"|"id"|"cwd">;
 export type HistoryRequest =
-  | { op: "list"; q?: string; fullText?: boolean; offset?: number; limit?: number; app?:AgentApp; id?:string; shellPid?:number }
+  | { op: "list"; q?: string; fullText?: boolean; offset?: number; limit?: number; app?:AgentApp; id?:string; shellPid?:number; index?:boolean; ids?:[AgentApp,string][] }
   | { op: "messages"; app: AgentApp; id: string; q?: string; offset?: number; limit?: number };
 export interface HistorySource {
   key: string; // Stable identity for bookmarks; pane IDs are transient.
@@ -57,7 +58,7 @@ export function historySources(leaves: TerminalLeafNode[], nodes: NodeSummary[],
   return sources;
 }
 
-export const historyKey = (source: HistorySource, item: Conversation) => JSON.stringify([source.key, item.app, item.id]);
+export const historyKey = (source: HistorySource, item: HistoryRef) => JSON.stringify([source.key, item.app, item.id]);
 
 export function findOpenPane(leaves: TerminalLeafNode[], states: Record<string,AgentStatus>, source: HistorySource, item: Conversation) {
   return leaves.find(l => {
@@ -112,7 +113,7 @@ export function projectOf(item: Conversation) {
 }
 
 /** A remote terminal may print any bytes. Validate before rendering an RPC response. */
-export function validateHistoryPage(page: unknown, op: HistoryRequest["op"]) {
+export function validateHistoryPage(page: unknown, op: HistoryRequest["op"], index=false) {
   const valid = (value:unknown, keys:string[], optional:string[], numbers:string[]) => {
     if (!value || typeof value !== "object") return false;
     const obj = value as Record<string,unknown>;
@@ -122,9 +123,10 @@ export function validateHistoryPage(page: unknown, op: HistoryRequest["op"]) {
   };
   const data = page as Record<string,unknown>;
   if (op === "list") {
-    if (Number.isInteger(data?.total) && Array.isArray(data.sessions) && data.sessions.every(s =>
-      valid(s, ["app","id","title","cwd"], ["model","effort","branch","parentId","quota"], ["input","output","speed","used","window"]) &&
-      Number.isFinite(s.updated) && ["codex","claude","agy","opencode"].includes(s.app))) return;
+    if (Number.isSafeInteger(data?.total) && Array.isArray(data.sessions) && (data.total as number)>=data.sessions.length && data.sessions.every(s =>
+      valid(s, ["app","id","cwd"], [], []) && ["codex","claude","agy","opencode"].includes(s.app) &&
+      (index || (valid(s, ["title"], ["model","effort","branch","parentId","quota"], ["input","output","speed","used","window"]) &&
+      Number.isFinite(s.updated))))) return;
   } else if (typeof data?.more === "boolean" && Array.isArray(data.messages) && data.messages.every(m =>
     valid(m, ["role","text"], ["name"], ["time"]) && ["assistant","user","tool","result","diff","event"].includes(m.role))) return;
   throw new Error("Invalid Agent history response");

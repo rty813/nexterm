@@ -4,6 +4,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 pub fn validate(req: &Value) -> Result<(), String> {
+    let index = req["index"] == true;
+    let max_limit = if index { 2000 } else { 100 };
     if !matches!(req["op"].as_str(), Some("list" | "messages"))
         || req["q"].as_str().unwrap_or("").len() > 1024
         || req
@@ -11,37 +13,62 @@ pub fn validate(req: &Value) -> Result<(), String> {
             .is_some_and(|v| !matches!(v.as_u64(), Some(0..=1_000_000)))
         || req
             .get("limit")
-            .is_some_and(|v| !matches!(v.as_u64(), Some(1..=100)))
+            .is_some_and(|v| !v.as_u64().is_some_and(|n| (1..=max_limit).contains(&n)))
+        || req
+            .get("index")
+            .is_some_and(|v| !v.is_boolean() || req["op"] != "list")
         || req.get("q").is_some_and(|v| !v.is_string())
         || req.get("fullText").is_some_and(|v| !v.is_boolean())
-        || req.to_string().len() > 4096
+        || req.to_string().len() > if req.get("ids").is_some() { 8192 } else { 4096 }
     {
         return Err("Invalid Agent history request".into());
     }
+    if let Some(keys) = req.get("ids") {
+        let valid = keys.as_array().is_some_and(|keys| {
+            (1..=20).contains(&keys.len())
+                && keys.iter().all(|pair| {
+                    pair.as_array().is_some_and(|p| p.len() == 2)
+                        && valid_session(&pair[0], &pair[1])
+                })
+        });
+        if !valid
+            || index
+            || req["op"] != "list"
+            || ["app", "id", "q", "fullText", "shellPid"]
+                .iter()
+                .any(|k| req.get(*k).is_some())
+        {
+            return Err("Invalid Agent session batch".into());
+        }
+    }
     if let Some(pid) = req.get("shellPid") {
-        if req["op"] != "list" || req["app"] != "codex"
+        if index
+            || req["op"] != "list"
+            || req["app"] != "codex"
             || !matches!(pid.as_u64(), Some(2..=4194304))
-            || ["q", "id", "offset", "fullText"].iter().any(|k| req.get(*k).is_some())
+            || ["q", "id", "offset", "fullText"]
+                .iter()
+                .any(|k| req.get(*k).is_some())
         {
             return Err("Invalid Agent shell".into());
         }
     }
-    if req["op"] == "messages" || req.get("id").is_some() {
-        let id = req["id"].as_str().unwrap_or("");
-        if !matches!(
-            req["app"].as_str(),
-            Some("codex" | "claude" | "agy" | "opencode")
-        ) || id.is_empty()
-            || id.len() > 256
-            || matches!(id, "." | "..")
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        {
-            return Err("Invalid Agent session".into());
-        }
+    if (req["op"] == "messages" || req.get("id").is_some())
+        && !valid_session(&req["app"], &req["id"])
+    {
+        return Err("Invalid Agent session".into());
     }
     Ok(())
+}
+
+fn valid_session(app: &Value, id: &Value) -> bool {
+    let id = id.as_str().unwrap_or("");
+    matches!(app.as_str(), Some("codex" | "claude" | "agy" | "opencode"))
+        && (1..=256).contains(&id.len())
+        && !matches!(id, "." | "..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 pub async fn read(req: Value) -> Result<Value, String> {
@@ -92,6 +119,17 @@ mod tests {
     use serde_json::json;
     #[test]
     fn only_known_history_requests() {
+        assert!(validate(&json!({"op":"list","limit":2000,"index":true})).is_ok());
+        assert!(validate(&json!({"op":"list","limit":2000})).is_err());
+        assert!(validate(&json!({"op":"list","ids":[["codex","one"],["agy","two"]]})).is_ok());
+        for ids in [
+            json!([]),
+            json!([["other", "a"]]),
+            json!([["codex", "../a"]]),
+            json!(vec![("codex", "a"); 21]),
+        ] {
+            assert!(validate(&json!({"op":"list","ids":ids})).is_err());
+        }
         for id in ["", "../../etc/passwd", "-foo;echo", "a\nb"] {
             assert!(validate(&json!({"op":"messages","app":"codex","id":id})).is_err());
         }

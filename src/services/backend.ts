@@ -1488,7 +1488,7 @@ export const backend = {
   /** Agent state reported by hooks of a local shell (through the app's local endpoint). */
   async agentHistory<T>(source: string, request: HistoryRequest): Promise<T> {
     const data = await invoke<T>("agent_history_query", { source, request });
-    validateHistoryPage(data, request.op);
+    validateHistoryPage(data, request.op, request.op==="list" && request.index);
     return data;
   },
 

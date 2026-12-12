@@ -221,12 +221,18 @@ def foreground_rollout(shell_pid, proc=Path("/proc")):
     return None
 
 
-def candidates(app, exact=None, live=None):
-    if app in ("", "codex"):
+def candidates(app, exact=None, live=None, keys=None):
+    def wanted(cli, sid):
+        return (not exact or sid == exact) and (keys is None or (cli, sid) in keys)
+
+    apps = {cli for cli, _ in keys} if keys else None
+    def include(cli):
+        return app in ("", cli) and (apps is None or cli in apps)
+    if include("codex"):
         titles = {}
         try:
             for r in lines(CODEX / "session_index.jsonl", False):
-                if not exact or r.get("id") == exact:
+                if wanted("codex", r.get("id")):
                     titles[r.get("id")] = r.get("thread_name")
         except OSError:
             pass
@@ -234,16 +240,16 @@ def candidates(app, exact=None, live=None):
         paths = [live] if live else (f for root in roots for f in root.rglob("rollout-*.jsonl"))
         for f in paths:
             sid = codex_id(f)
-            if exact and sid != exact:
+            if not wanted("codex", sid):
                 continue
             if any(allowed(f, root) for root in roots):
                 yield dict(app="codex", id=sid, title=titles.get(sid)), f, None
-    if app in ("", "claude"):
+    if include("claude"):
         root = CLAUDE / "projects"
         for f in root.glob("*/*.jsonl"):
-            if (not exact or f.stem == exact) and allowed(f, root) and not f.name.startswith("agent-"):
+            if wanted("claude", f.stem) and allowed(f, root) and not f.name.startswith("agent-"):
                 yield dict(app="claude", id=f.stem), f, None
-    if app in ("", "agy"):
+    if include("agy"):
         agy_entries = {}
         try:
             db = database(AGY / "conversation_summaries.db")
@@ -284,9 +290,11 @@ def candidates(app, exact=None, live=None):
             if re.fullmatch(r"[A-Za-z0-9_-]+",sid):
                 agy_entries.setdefault(sid,dict(app="agy",id=sid))
         for sid, row in agy_entries.items():
+            if not wanted("agy", sid):
+                continue
             path = AGY / "brain" / sid / ".system_generated/logs/transcript.jsonl"
             yield row, path if allowed(path, AGY) else None, None
-    if app in ("", "opencode") and OC.is_file():
+    if include("opencode") and OC.is_file():
         try:
             db = database(OC)
             seen = set()
@@ -296,7 +304,7 @@ def candidates(app, exact=None, live=None):
                 for sid, parent, title, cwd, stamp in db.execute(
                     "SELECT id,parent_id,title,directory,time_updated FROM " + table + " WHERE time_archived IS NULL"
                 ):
-                    if sid not in seen:
+                    if sid not in seen and wanted("opencode", sid):
                         seen.add(sid)
                         yield dict(app="opencode", id=sid, title=title, cwd=cwd, updated=stamp, parentId=parent), None, (db, table=="session_v2")
         except sqlite3.Error:
@@ -335,6 +343,8 @@ def read(meta, path, oc, brief):
 
 def query(req):
     details = req["op"] == "messages"
+    index = req.get("index", False)
+    keys = {tuple(k) for k in req["ids"]} if "ids" in req else None
     q = (req.get("q") or "").casefold()
     brief = not details and not (q and req.get("fullText"))
     offset, limit = req.get("offset", 0), req.get("limit", 20)
@@ -346,7 +356,7 @@ def query(req):
         live = foreground_rollout(req["shellPid"])
         if not live:
             return dict(sessions=[], total=0)
-    for meta, path, oc in candidates(req.get("app") or "", req.get("id"), live):
+    for meta, path, oc in candidates(req.get("app") or "", req.get("id"), live, keys):
         try:
             if req.get("id") and meta["id"] != req["id"]:
                 continue
@@ -378,6 +388,8 @@ def query(req):
                     raise RuntimeError("No saved transcript")
                 end = max(0, len(messages) - offset)
                 return dict(messages=list(messages)[max(0, end-limit):end], more=end > limit)
+            if keys is not None and (meta["app"], meta["id"]) not in keys:
+                continue
             if not re.fullmatch("[a-zA-Z0-9_.-]{1,256}", meta.get("id") or ""):
                 continue
             for key in ("model", "branch", "effort", "quota", "parentId"):
@@ -403,8 +415,16 @@ def query(req):
                 raise
     if details:
         raise RuntimeError("Session unavailable")
-    rows = sorted(sessions.values(), key=lambda s: s["updated"], reverse=True)
-    return dict(sessions=rows[offset:offset+limit], total=len(rows))
+    rows = sorted(sessions.values(), key=lambda s: (-s["updated"], s["app"], s["id"]))
+    page, size = [], 0
+    for row in rows[offset:offset+limit]:
+        if index:
+            row = {k: row[k] for k in ("app", "id", "cwd")}
+        size += len(json.dumps(row, separators=(",", ":"))) + 1
+        if size > 512 * 1024:
+            break
+        page.append(row)
+    return dict(sessions=page, total=len(rows))
 
 
 if __name__ == "__main__":

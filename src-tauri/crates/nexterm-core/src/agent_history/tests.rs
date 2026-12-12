@@ -55,6 +55,32 @@ fn claude(s: &str) -> Value {
 }
 
 #[test]
+fn project_index_reaches_older_directories_and_hydrates_only_selected_keys() {
+    let mut f = Fixture::new(App::Claude);
+    f.homes.push((App::Codex, f.dir.path().to_owned()));
+    for n in 0..125 {
+        f.file(
+            &format!("projects/current/{n:03}.jsonl"),
+            &[json!({"type":"user","cwd":"/current","timestamp":"2026-02-01T00:00:00Z",
+                "message":{"content":"current title"}})],
+        );
+    }
+    f.file("sessions/old.jsonl", &[
+        json!({"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"000","cwd":"/older","title":"older title"}})
+    ]);
+    let page = f.run(json!({"op":"list","index":true,"limit":2000}));
+    assert_eq!(page["total"], 126);
+    assert_eq!(page["sessions"][125], json!({"app":"codex","id":"000","cwd":"/older"}));
+    assert!(page["sessions"][0].get("title").is_none());
+    let older = f.run(json!({"op":"list","ids":[["codex","000"]]}));
+    assert_eq!(older["total"], 1);
+    assert_eq!(older["sessions"][0]["title"], "older title");
+    let searched = f.run(json!({"op":"list","index":true,"q":"older"}));
+    assert_eq!(searched["total"], 1);
+    assert_eq!(searched["sessions"][0]["cwd"], "/older");
+}
+
+#[test]
 fn exact_metadata_filters_app_and_session() {
     let f = Fixture::new(App::Codex);
     f.file("sessions/rollout-a.jsonl", &[json!({"type":"session_meta","payload":{"id":"a","cwd":"/a"}})]);

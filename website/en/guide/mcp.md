@@ -4,7 +4,7 @@ Tab status tells you when Claude Code, Codex or Antigravity CLI (`agy`) needs at
 
 ## Agent workbench
 
-Click **Agent** in the title bar to open the sidebar. Tasks and conversations share the sidebar, with saved width and open state. Choose local history, a connected SSH or WSL pane in this window, or an online Nexterm node. Each full path appears once. Expand it to see its conversations directly. SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
+Click **Agent** in the title bar to open the sidebar. Tasks and conversations share the sidebar, with saved width and open state. Choose local history, a connected SSH or WSL pane in this window, or an online Nexterm node. Every matching project appears with its full path and conversation count. Expand a project to see its 20 most recent conversations. Click **Load more** below that project for the next 20. Use the buttons next to search to expand or collapse all directories. Each project keeps its place when you collapse it or browse another project in the same list. SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
 
 Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to open its details in a dialog, expand tool calls and diffs, or search within the conversation. Close the dialog to continue browsing the sidebar. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
 
