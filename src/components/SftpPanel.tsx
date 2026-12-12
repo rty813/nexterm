@@ -1,6 +1,6 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 import { downloadDir as systemDownloadDir } from "@tauri-apps/api/path";
 import {
   ArrowLeft,
@@ -20,7 +20,6 @@ import {
   FolderOpen,
   FolderPlus,
   FolderUp,
-  HardDrive,
   Home,
   Link2,
   Locate,
@@ -174,14 +173,15 @@ export const SftpPanel: React.FC<{
   onPreview: (req: PreviewRequest) => void;
   /** Type a command into the pane (cd to the browsed folder). */
   onTerminalInput: (paneId: string, text: string) => void;
-  onClose: () => void;
   /** Shown as a file manager pane's content (no header, fills the pane) instead of a side panel. */
   embedded?: boolean;
   /** Bumped when the embedded pane reconnects: list again. */
   reloadKey?: number;
-  /** Draggable width when docked (not embedded). */
-  resize?: PanelResize;
-}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose, embedded, reloadKey, resize }) => {
+  /** Bumped when a pane menu explicitly requests a target. */
+  requestKey?: number;
+  visible?: boolean;
+  onTransferChange?: (transferring: boolean) => void;
+}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, embedded, reloadKey, requestKey, visible: shown = true, onTransferChange }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
 
@@ -241,21 +241,28 @@ export const SftpPanel: React.FC<{
     return () => window.removeEventListener("storage", on);
   }, []);
 
-  // Follow the preferred pane while the user has not picked another live one.
+  // A layout change can rebuild targets. Preserve the selected host unless the requested
+  // host changes or its pane menu explicitly asks for the browser again.
+  const targetKeys = targets.map((x) => x.paneId).join(",");
   useEffect(() => {
     setPaneId((cur) => {
-      if (preferredPaneId && targets.some((x) => x.paneId === preferredPaneId)) return preferredPaneId;
       if (cur && targets.some((x) => x.paneId === cur)) return cur;
-      return targets[0]?.paneId ?? null;
+      return targets.find((x) => x.paneId === preferredPaneId)?.paneId ?? targets[0]?.paneId ?? null;
     });
-  }, [preferredPaneId, targets]);
+  }, [targetKeys]);
+  useEffect(() => {
+    if (preferredPaneId && targets.some((x) => x.paneId === preferredPaneId)) setPaneId(preferredPaneId);
+  }, [preferredPaneId, requestKey]);
 
+  const generation = useRef(0);
   const load = useCallback(
     async (path: string, opts: { keepSelection?: boolean; push?: boolean; home?: string } = {}): Promise<boolean> => {
       if (!paneId) return false;
+      const current = generation.current;
       setLoading(true);
       try {
         const listing = await backend.sftpList(paneId, path);
+        if (current !== generation.current) return false;
         if (opts.push !== false && cwdRef.current && cwdRef.current !== listing.path) {
           history.current = [...history.current.slice(-49), cwdRef.current];
         }
@@ -269,10 +276,10 @@ export const SftpPanel: React.FC<{
         setMissing((m) => (m.has(listing.path) ? new Set([...m].filter((x) => x !== listing.path)) : m));
         return true;
       } catch (e) {
-        setError(String(e));
+        if (current === generation.current) setError(String(e));
         return false;
       } finally {
-        setLoading(false);
+        if (current === generation.current) setLoading(false);
       }
     },
     [paneId]
@@ -280,41 +287,67 @@ export const SftpPanel: React.FC<{
 
   // A new pane (or the same pane connected again): start at its shell's folder, else home.
   const connected = Boolean(target?.connected);
+  const opened = useRef(false);
   useEffect(() => {
+    opened.current = false;
+    setLoading(false);
     setEntries([]);
     setCwd("");
+    setHome("");
+    setPrompt(null);
+    setProps(null);
+    setEditingPath(null);
+    setSelected(new Set());
+    anchor.current = null;
     setError(null);
     history.current = [];
     setBmPopover(null);
     setMissing(new Set());
-    if (!paneId || !connected) return;
-    let gone = false;
+    return () => {
+      generation.current++;
+    };
+  }, [paneId, connected, reloadKey]);
+
+  useEffect(() => {
+    if (!shown || !paneId || !connected || opened.current) return;
+    opened.current = true;
+    const current = generation.current;
     void (async () => {
       try {
         const h = await backend.sftpHome(paneId);
-        if (gone) return;
+        if (current !== generation.current) return;
         setHome(h);
         const first = target?.start?.trim() || paneCwd.get(paneId) || h;
-        if (!(await load(first, { push: false, home: h })) && first !== h && !gone) await load(h, { push: false, home: h });
+        if (!(await load(first, { push: false, home: h })) && first !== h && current === generation.current) await load(h, { push: false, home: h });
       } catch (e) {
-        if (!gone) setError(String(e));
+        if (current === generation.current) setError(String(e));
       }
     })();
-    return () => {
-      gone = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paneId, connected, load, reloadKey]);
+  }, [shown, paneId, connected, load, reloadKey]);
 
-  // Follow the terminal's directory (OSC 7).
+  // Follow terminal cwd changes missed while hidden, without overriding a manual folder
+  // just because the user switched sidebar tabs.
+  const hiddenCwd = useRef<{ paneId: string; dir?: string } | null>(null);
   useEffect(() => {
-    if (!settings.followCwd || !paneId || !terminal) return;
+    if (!settings.followCwd || !paneId || !terminal || !connected) {
+      hiddenCwd.current = null;
+      return;
+    }
+    const dir = paneCwd.get(paneId);
+    if (!shown) {
+      hiddenCwd.current = { paneId, dir };
+      return;
+    }
+    if (hiddenCwd.current?.paneId === paneId && dir && dir !== hiddenCwd.current.dir && dir !== cwdRef.current) {
+      void load(dir);
+    }
+    hiddenCwd.current = null;
     return paneCwd.subscribe((id, dir) => {
       if (id === paneId && dir !== cwdRef.current) void load(dir);
     });
-  }, [settings.followCwd, paneId, load, terminal]);
+  }, [shown, settings.followCwd, paneId, load, terminal, connected]);
 
-  // Transfer queue and local edits (shared by all windows and panes).
+  // Queue updates drive the activity badge even while the dock is hidden.
   useEffect(() => {
     void backend.transferList().then(setTransfers);
     void backend.sftpEditList().then(setEdits);
@@ -341,6 +374,7 @@ export const SftpPanel: React.FC<{
   // Uploads into the folder on screen refresh it when they finish.
   const doneSeen = useRef(new Set<string>());
   useEffect(() => {
+    if (!shown) return;
     let refresh = false;
     for (const x of transfers) {
       if (x.state !== "done" || doneSeen.current.has(x.id)) continue;
@@ -348,7 +382,7 @@ export const SftpPanel: React.FC<{
       if (x.direction === "upload" && x.instanceId === paneId && parentOf(x.remotePath) === cwdRef.current) refresh = true;
     }
     if (refresh) void load(cwdRef.current, { keepSelection: true, push: false });
-  }, [transfers, paneId, load]);
+  }, [shown, transfers, paneId, load]);
 
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -640,7 +674,7 @@ export const SftpPanel: React.FC<{
 
   // Lists the folder being typed into (debounced); failures just leave no folder suggestions.
   useEffect(() => {
-    if (!paneId || completeDir === undefined || completeDir === cwd || dirCache.has(completeDir)) return;
+    if (!shown || !paneId || completeDir === undefined || completeDir === cwd || dirCache.has(completeDir)) return;
     let live = true;
     const timer = window.setTimeout(() => {
       backend
@@ -653,7 +687,7 @@ export const SftpPanel: React.FC<{
       live = false;
       window.clearTimeout(timer);
     };
-  }, [paneId, completeDir, cwd, dirCache]);
+  }, [shown, paneId, completeDir, cwd, dirCache]);
   useEffect(() => {
     if (editingPath === null) setDirCache((m) => (m.size ? new Map() : m));
   }, [editingPath]);
@@ -868,6 +902,11 @@ export const SftpPanel: React.FC<{
   );
 
   const active = transfers.filter((x) => !["done", "error", "cancelled"].includes(x.state)).length;
+  const transferring = active > 0 || staging !== null;
+  useEffect(() => {
+    onTransferChange?.(transferring);
+  }, [onTransferChange, transferring]);
+  useEffect(() => () => onTransferChange?.(false), [onTransferChange]);
   const finished = transfers.length - active;
   const shownTransfers = [...transfers].reverse();
   const totalSpeed = transfers.reduce((n, x) => n + (x.state === "running" ? x.speed : 0), 0);
@@ -875,30 +914,24 @@ export const SftpPanel: React.FC<{
   return (
     <aside
       className={`side-panel sftp-panel ${embedded ? "sftp-embedded" : ""}`}
-      style={resize && !embedded ? { width: resize.width } : undefined}
       onKeyDown={onKeyDown}
       tabIndex={-1}
     >
-      {resize && !embedded && <PanelResizeHandle {...resize} />}
       {!embedded && (
-      <div className="side-panel-header">
-        <HardDrive size={14} /> {t("sftp.title")}
-        {targets.length > 1 ? (
-          <select className="text-input input-sm sftp-target" value={paneId ?? ""} onChange={(e) => setPaneId(e.target.value)}>
-            {targets.map((x) => (
-              <option key={x.paneId} value={x.paneId}>
-                {x.title}
-                {x.connected ? "" : ` (${t("sftp.offline")})`}
-              </option>
-            ))}
-          </select>
-        ) : (
-          target && <span className="sftp-target-name">{target.title}</span>
-        )}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+        <DockHeader>
+          {targets.length > 1 ? (
+            <select className="text-input input-sm sftp-target" value={paneId ?? ""} onChange={(e) => setPaneId(e.target.value)}>
+              {targets.map((x) => (
+                <option key={x.paneId} value={x.paneId}>
+                  {x.title}
+                  {x.connected ? "" : ` (${t("sftp.offline")})`}
+                </option>
+              ))}
+            </select>
+          ) : (
+            target && <span className="sftp-target-name">{target.title}</span>
+          )}
+        </DockHeader>
       )}
 
       {!target ? (
@@ -1072,7 +1105,7 @@ export const SftpPanel: React.FC<{
               recent={recent}
               onForgetRecent={(dir) => updateRecent((m) => forgetRecent(m, hostKey, dir))}
               missing={missing}
-              popover={bmPopover}
+              popover={shown ? bmPopover : null}
               onPopover={setBmPopover}
               onOpen={(abs, alt) => void openFolder(abs, alt)}
               onCdTerminal={terminal ? cdTerminalTo : undefined}

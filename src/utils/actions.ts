@@ -10,7 +10,10 @@ export interface ActionDef {
 
 export const ACTIONS: ActionDef[] = [
   { id: "view.commandPalette", group: "view", defaultKey: "Ctrl+Shift+Space" },
-  { id: "view.toggleSidebar", group: "view", defaultKey: "Ctrl+Shift+B" },
+  { id: "view.toggleSidebar", group: "view", defaultKey: "" },
+  { id: "view.toggleLeftSidebar", group: "view", defaultKey: "Ctrl+Shift+B" },
+  { id: "view.toggleRightSidebar", group: "view", defaultKey: "" },
+  { id: "view.resetSidebars", group: "view", defaultKey: "" },
   { id: "view.toggleQuickBar", group: "view", defaultKey: "" },
   { id: "view.quickCommands", group: "view", defaultKey: "" },
   { id: "view.focusMode", group: "view", defaultKey: "F11" },
@@ -132,6 +135,7 @@ export function actionForCombo(keymap: Record<string, string>, combo: string): s
 
 export const TOOLBAR_ITEMS = [
   "sidebar",
+  "rightSidebar",
   "newSession",
   "palette",
   "reconnect",
@@ -141,12 +145,6 @@ export const TOOLBAR_ITEMS = [
   "splitDown",
   "sync",
   "quickBar",
-  "portForward",
-  "sender",
-  "history",
-  "tmux",
-  "files",
-  "monitor",
   "remote",
   "settings",
   "focusMode",
@@ -164,9 +162,5 @@ export const DEFAULT_TOOLBAR_HIDDEN: ToolbarItem[] = [
   "disconnect",
   "splitRight",
   "splitDown",
-  "portForward",
-  "sender",
-  "history",
-  "monitor",
 ];
 export const TOOLBAR_LAYOUT_VERSION = 2;

@@ -1,10 +1,10 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, History, Play, Trash2, X } from "lucide-react";
+import { Copy, Play, Trash2 } from "lucide-react";
 import { commandHistory } from "../utils/commandHistory";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
-import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 /** Docked list of the command history (WindTerm History pane): search, send, copy, delete. */
 export const HistoryPanel: React.FC<{
@@ -15,38 +15,34 @@ export const HistoryPanel: React.FC<{
   perSessionDefault: boolean;
   /** Type the command into the active pane; `run` adds Enter. */
   onInsert: (command: string, run: boolean) => void;
-  onClose: () => void;
-  resize?: PanelResize;
-}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, onClose, resize }) => {
+  visible?: boolean;
+}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, visible = true }) => {
   const { t } = useTranslation();
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
   const [onlyThis, setOnlyThis] = useState(perSessionDefault);
   const scoped = onlyThis && activeKey !== null;
-  useEffect(() => commandHistory.subscribe(() => setVersion((v) => v + 1)), []);
+  useEffect(() => {
+    if (!visible) return;
+    return commandHistory.subscribe(() => setVersion((v) => v + 1));
+  }, [visible]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = [...commandHistory.all()].reverse().filter((e) => !scoped || e.key === activeKey);
     return (q ? all.filter((e) => e.command.toLowerCase().includes(q)) : all).slice(0, 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, version, scoped, activeKey]);
+  }, [query, version, scoped, activeKey, visible]);
 
   return (
-    <aside className="side-panel history-panel" style={resize ? { width: resize.width } : undefined}>
-      {resize && <PanelResizeHandle {...resize} />}
-      <div className="side-panel-header">
-        <History size={14} /> {t("history.title")}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+    <aside className="side-panel history-panel">
+      <DockHeader />
       <div className="side-panel-body">
         <input
           className="text-input input-sm"
           placeholder={t("history.search")}
           value={query}
-          autoFocus
+          autoFocus={visible}
           onChange={(e) => setQuery(e.target.value)}
         />
         <div className="history-scope">

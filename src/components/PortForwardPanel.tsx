@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { DockHeader } from "./sidebar/DockHeader";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRightLeft, Copy, Play, Save, Square, X } from "lucide-react";
+import { Copy, Play, Save, Square } from "lucide-react";
 import { backend, isTauriRuntime, type TunnelStatus } from "../services/backend";
 import type { TunnelConfig } from "../types/domain";
-import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
 
 /** A connected SSH tab the panel can forward through. */
 export interface ForwardTarget {
@@ -44,10 +44,9 @@ function describe(c: TunnelConfig, boundPort?: number): { from: string; to: stri
 export const PortForwardPanel: React.FC<{
   targets: ForwardTarget[];
   preferredPaneId: string | null;
-  onClose: () => void;
   onSaveRule: (sessionId: string, rule: TunnelConfig) => void;
-  resize?: PanelResize;
-}> = ({ targets, preferredPaneId, onClose, onSaveRule, resize }) => {
+  visible?: boolean;
+}> = ({ targets, preferredPaneId, onSaveRule, visible = true }) => {
   const { t } = useTranslation();
   const [paneId, setPaneId] = useState<string | null>(null);
   const [running, setRunning] = useState<TunnelStatus[]>([]);
@@ -66,24 +65,25 @@ export const PortForwardPanel: React.FC<{
 
   const target = targets.find((x) => x.paneId === paneId) ?? null;
 
-  const refresh = useCallback(async () => {
-    if (!paneId) {
-      setRunning([]);
-      return;
-    }
-    try {
-      setRunning(await backend.tunnelList(paneId));
-    } catch {
-      setRunning([]);
-    }
+  useEffect(() => {
+    setError(null);
+    setRunning([]);
   }, [paneId]);
 
   useEffect(() => {
-    setError(null);
+    if (!visible || !paneId) return;
+    let alive = true;
+    const refresh = async () => {
+      const list = await backend.tunnelList(paneId).catch(() => []);
+      if (alive) setRunning(list);
+    };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [visible, paneId]);
 
   const start = async (rule: TunnelConfig, save: boolean) => {
     if (!paneId || !target) return;
@@ -113,15 +113,8 @@ export const PortForwardPanel: React.FC<{
   const set = (patch: Partial<TunnelConfig>) => setDraft((d) => ({ ...d, ...patch }));
 
   return (
-    <aside className="side-panel forward-panel" style={resize ? { width: resize.width } : undefined}>
-      {resize && <PanelResizeHandle {...resize} />}
-      <div className="side-panel-header">
-        <ArrowRightLeft size={14} />
-        <span>{t("forward.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("forward.close")}>
-          <X size={13} />
-        </button>
-      </div>
+    <aside className="side-panel forward-panel">
+      <DockHeader />
 
       {targets.length === 0 ? (
         <div className="side-panel-empty">{isTauriRuntime() ? t("forward.noSsh") : t("forward.preview")}</div>
