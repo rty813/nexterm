@@ -107,6 +107,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "st.acPreselect",
     "st.acHistory",
     "st.acNames",
+    "st.acDirectory",
+    "st.acDirectoryHint",
     "st.acOptions",
     "st.acQuick",
     "onekey.settingsTitle",

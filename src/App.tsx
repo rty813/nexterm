@@ -1199,6 +1199,7 @@ export const App: React.FC = () => {
     if (!leaf) return null;
     return {
       leaf: { ...leaf, attached: true, restoreContent: serializePane(paneId) },
+      cwd: paneCwd.get(paneId),
       logPath: logPaths[paneId] ?? null,
       syncChannel: syncChannels[paneId] ?? null,
     };
@@ -1208,6 +1209,7 @@ export const App: React.FC = () => {
   /** Drop a tab from this window without closing its connection. */
   const detachPane = (paneId: string) => {
     terminalBus.clearPane(paneId);
+    paneCwd.forget(paneId);
     paneApis.current.delete(paneId);
     setWs((prev) => {
       const root = removeTab(prev.root, paneId);
@@ -1259,6 +1261,7 @@ export const App: React.FC = () => {
     if (!leaves.length) return;
     setWs((prev) => placeLeaves(prev.root, leaves, zone, prev.activeGroupId, { group: uid("group"), split: uid("split") }));
     for (const p of packs) {
+      if (p.cwd) paneCwd.set(p.leaf.paneId, p.cwd);
       if (p.logPath) setLogPaths((m) => ({ ...m, [p.leaf.paneId]: p.logPath! }));
       if (p.syncChannel) setSyncChannels((m) => ({ ...m, [p.leaf.paneId]: p.syncChannel as SyncChannel }));
     }

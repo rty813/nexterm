@@ -646,6 +646,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         scheme: () => schemeRef.current,
         sessionLabel: () => sessionRef.current.label,
         sessionKey: () => historyKeyOf(sessionRef.current),
+        session: () => sessionRef.current,
+        connected: () => leafStatusRef.current === "connected",
         quickCommands: () => extrasRef.current.quickCommands,
         colors: () => ({ fg: themeRef.current.termFg, bg: themeRef.current.termBg }),
         sendInput: (data) => onUserInputRef.current(leaf.paneId, translateInput(data, termOptionsRef.current)),
@@ -1179,6 +1181,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     let waitingTimer: number | undefined;
     const connect = () => {
       if (cancelled) return;
+      paneCwd.forget(leaf.paneId);
+      featuresRef.current?.resetCompletion();
       // Duplicated SSH tab: open a channel on the source pane's connection (first connect only).
       const reuse = leaf.reconnectCount === 0 ? leaf.reuseFrom ?? null : null;
       void backend

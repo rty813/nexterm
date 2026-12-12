@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, History, Play, Trash2, X } from "lucide-react";
-import { commandHistory } from "../utils/commandHistory";
+import { commandHistory, historyId } from "../utils/commandHistory";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
 import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
@@ -65,13 +65,13 @@ export const HistoryPanel: React.FC<{
           <div className="history-list">
             {rows.map((e) => (
               <div
-                key={`${e.key ?? ""}\u0000${e.command}`}
+                key={historyId(e)}
                 className="history-row"
-                title={`${new Date(e.time).toLocaleString()} · ${t("history.times", { count: e.count })}${e.session ? ` · ${e.session}` : ""}`}
+                title={[new Date(e.time).toLocaleString(), t("history.times", { count: e.count }), e.session, e.cwd].filter(Boolean).join(" · ")}
                 onDoubleClick={() => hasActivePane && onInsert(e.command, true)}
               >
                 <span className="history-cmd mono">{e.command}</span>
-                {!scoped && e.session && <span className="history-session">{e.session}</span>}
+                {(e.cwd || (!scoped && e.session)) && <span className="history-session">{[!scoped && e.session, e.cwd].filter(Boolean).join(" · ")}</span>}
                 <span className="history-actions">
                   <button type="button" className="icon-btn-xs" title={t("history.insert")} disabled={!hasActivePane} onClick={() => onInsert(e.command, false)}>
                     <Copy size={11} />
@@ -79,7 +79,7 @@ export const HistoryPanel: React.FC<{
                   <button type="button" className="icon-btn-xs" title={t("history.run")} disabled={!hasActivePane} onClick={() => onInsert(e.command, true)}>
                     <Play size={11} />
                   </button>
-                  <button type="button" className="icon-btn-xs danger-hover" title={t("history.delete")} onClick={() => commandHistory.remove(e.command, e.key)}>
+                  <button type="button" className="icon-btn-xs danger-hover" title={t("history.delete")} onClick={() => commandHistory.remove(e.command, e.key, e.cwd)}>
                     <Trash2 size={11} />
                   </button>
                 </span>

@@ -8,6 +8,7 @@ pub mod background;
 pub mod batch;
 pub mod charset;
 pub mod commands;
+mod cwd_commands;
 pub mod credentials;
 pub mod db;
 pub mod desktop;
@@ -2516,6 +2517,7 @@ pub fn run() {
             write_text_file,
             open_external,
             command_catalog,
+            cwd_commands::directory_commands,
             command_options,
             xserver_status,
             xserver_start,

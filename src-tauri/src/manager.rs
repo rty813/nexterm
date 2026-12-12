@@ -454,6 +454,7 @@ struct ActiveEntry {
     /// MCP pane list.
     label: String,
     protocol: String,
+    on_node: bool,
     target: String,
 }
 
@@ -463,6 +464,7 @@ pub struct PaneRuntime {
     /// Session name ("一楼服务器", "Windows PowerShell").
     pub label: String,
     pub protocol: String,
+    pub on_node: bool,
     pub target: String,
     pub status: String,
     /// The shell reports commands (OSC 133): `run_command` knows when they end.
@@ -548,6 +550,7 @@ impl ConnectionManager {
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
         let label = config.label.clone();
+        let on_node = config.node.as_deref().is_some_and(|n| !n.trim().is_empty());
         let target = match config.protocol {
             ProtocolType::Ssh | ProtocolType::Telnet | ProtocolType::Tcp => {
                 let user = if config.username.is_empty() { String::new() } else { format!("{}@", config.username) };
@@ -589,7 +592,7 @@ impl ConnectionManager {
             | ProtocolType::Vnc
             | ProtocolType::Database
             | ProtocolType::Files
-                if config.node.as_deref().is_some_and(|n| !n.trim().is_empty())
+                if on_node
                     && !matches!(config.protocol, ProtocolType::Rdp | ProtocolType::Vnc | ProtocolType::Database | ProtocolType::Files) =>
             {
                 // The serial port / the shell is on the node's machine.
@@ -636,6 +639,7 @@ impl ConnectionManager {
                                 adb: adb_slot,
                                 label,
                                 protocol,
+                                on_node,
                                 target,
                             },
                         );
@@ -649,7 +653,7 @@ impl ConnectionManager {
             spawn_anti_idle(anti_idle, Arc::clone(&scoped), control.clone(), Arc::clone(&cancelled));
         }
         lock(&self.sessions)
-            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, label, protocol, target });
+            .insert(instance_id, ActiveEntry { control, cancelled, log, sink: scoped, ssh: ssh_slot, adb: adb_slot, label, protocol, on_node, target });
         Ok(())
     }
 
@@ -706,6 +710,7 @@ impl ConnectionManager {
         Some(PaneRuntime {
             label: entry.label.clone(),
             protocol: entry.protocol.clone(),
+            on_node: entry.on_node,
             target: entry.target.clone(),
             status,
             shell_integration,

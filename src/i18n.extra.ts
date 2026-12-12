@@ -1311,7 +1311,8 @@ export const extraResources = {
         "这些字符在 GBK、Big5 等字符集中占两列。水木等 BBS 和中文菜单画按两列排版，按单宽显示会错位、留下残影；普通 UTF-8 Linux 程序按单宽。",
     },
     autocomplete: {
-      kind: { history: "历史命令", quick: "快捷命令", command: "命令", option: "命令选项" },
+      kind: { history: "历史命令", quick: "快捷命令", command: "命令", option: "命令选项", directory: "当前目录" },
+      localHistory: "当前目录历史",
       hint: "↑↓ 选择 · Tab / Enter 补全 · Esc 关闭",
     },
     fold: {
@@ -1458,6 +1459,8 @@ export const extraResources = {
       acHistory: "历史命令",
       acQuick: "快捷命令",
       acNames: "命令名",
+      acDirectory: "当前目录的程序和脚本",
+      acDirectoryHint: "优先显示当前主机、当前目录的历史。输入 ./、.\\ 或 python 等解释器后，按需读取本地、WSL 或 SSH 窗格报告的目录。选择建议只补齐文本。",
       acOptions: "命令选项",
       acPreselect: "自动选中第一项",
       acHint: "命令名和选项来自程序自带的命令库（Linux、Git、CMD）；PowerShell 等其它情况使用内置的常用命令。",
@@ -1843,7 +1846,8 @@ export const extraResources = {
         "These characters take two columns in GBK, Big5 and similar charsets. BBS such as newsmth and CJK menu art lay them out that way; shown single width they shift and leave stale text. Ordinary UTF-8 Linux programs use single width.",
     },
     autocomplete: {
-      kind: { history: "History", quick: "Quick command", command: "Command", option: "Option" },
+      kind: { history: "History", quick: "Quick command", command: "Command", option: "Option", directory: "Current directory" },
+      localHistory: "History here",
       hint: "↑↓ select · Tab / Enter complete · Esc close",
     },
     fold: {
@@ -1990,6 +1994,8 @@ export const extraResources = {
       acHistory: "History",
       acQuick: "Quick commands",
       acNames: "Command names",
+      acDirectory: "Programs and scripts in the current directory",
+      acDirectoryHint: "History from this host and directory comes first. Type ./, .\\ or an interpreter such as python to look up files in the directory reported by a local, WSL or SSH pane. Selecting a suggestion only inserts text.",
       acOptions: "Command options",
       acPreselect: "Preselect the first match",
       acHint: "Command names and options come from the catalog bundled with the app (Linux, Git, CMD); PowerShell and others use a small built-in list.",

@@ -1850,6 +1850,11 @@ export const backend = {
     return invoke<{ name: string; description: string }[]>("command_catalog", { scheme }).catch(() => []);
   },
 
+  async directoryCommands(instanceId: string, cwd: string): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>("directory_commands", { instanceId, cwd }).catch(() => []);
+  },
+
   async commandOptions(scheme: string, name: string): Promise<{ flags: string[]; label: string; description: string }[]> {
     if (!isTauriRuntime()) return [];
     return invoke<{ flags: string[]; label: string; description: string }[]>("command_options", { scheme, name }).catch(() => []);

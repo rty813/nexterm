@@ -823,6 +823,8 @@ export interface AutoCompleteSettings {
   history: boolean;
   quickCommands: boolean;
   commandNames: boolean;
+  /** On-demand completion of executables and scripts in the current directory. */
+  directory?: boolean;
   commandOptions: boolean;
 }
 
@@ -916,6 +918,8 @@ export interface HistoryEntry {
   session?: string;
   /** Session it belongs to (historyKeyOf); absent in entries from older versions. */
   key?: string;
+  /** Directory at submission, when reported by the shell. */
+  cwd?: string;
 }
 
 /** A saved text in the Sender panel. */
