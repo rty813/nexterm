@@ -4,7 +4,7 @@ import { Download, Layers, Play, RotateCw, Save, Square, Trash2, X } from "lucid
 import type { SessionConfig } from "../types/domain";
 import { batchBackend } from "../services/batch";
 import { currentWindowLabel, isTauriRuntime } from "../services/backend";
-import { batchGroups, batchTargets, exportBatch, groupTargets, INSPECTION_TEMPLATES, retryTargets,
+import { batchGroups, batchTargets, exportBatch, groupTargets, INSPECTION_TEMPLATES, repeatedBatchEndpoints, retryTargets,
   type BatchConnection, type BatchRequest, type BatchRun, type BatchTarget, type BatchTemplate } from "../utils/batch";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HostKeyDialog } from "./TransferDialogs";
@@ -89,6 +89,7 @@ export const BatchTasks: React.FC<BatchTasksProps> = ({ open, sessions, connecte
   };
   const visible = targets.filter((target) => `${target.label} ${target.endpoint} ${target.group}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const chosen = targets.filter((target) => selected.has(target.id));
+  const repeated = review && repeatedBatchEndpoints(review.targets);
   const validLimits = Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 32 && Number.isInteger(timeoutSecs) && timeoutSecs >= 1 && timeoutSecs <= 86400;
 
   const prepareReview = async (retry = false) => {
@@ -272,6 +273,7 @@ export const BatchTasks: React.FC<BatchTasksProps> = ({ open, sessions, connecte
       title: t("batch.confirmTitle"), message: t("batch.reviewHint"), okLabel: t("batch.confirm", { count: review.targets.length }), wide: true,
       body: <div className="batch-review"><h4>{t("batch.command")}</h4><pre className="mono">{review.command}</pre>
         <p>{t("batch.concurrency")} {review.concurrency} · {t("batch.timeout")} {review.timeoutSecs}</p>
+        {repeated && repeated.length > 0 && <p role="alert" className="batch-error">{t("batch.repeated")} {repeated.join(", ")}</p>}
         <h4>{t("batch.targets")}</h4><ul>{review.targets.map((target) => <li key={target.id}><strong>{target.label}</strong> <code>{target.endpoint}</code> {target.group} · {t(target.id.startsWith("pane:") ? "batch.connected" : "batch.saved")}</li>)}</ul>
         <p>{t("batch.trustHint")}</p></div>,
     }} onAnswer={(answer) => { if (answer.ok) void start(review); else setReview(null); }} />}

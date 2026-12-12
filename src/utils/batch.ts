@@ -82,6 +82,19 @@ export function retryTargets(run: BatchRun): BatchTarget[] {
   return run.results.filter((r) => ["failed", "timedOut", "cancelled"].includes(r.status)).map((r) => r.target);
 }
 
+/** Saved profiles and active panes can represent the same login, even when
+ * their labels differ. Retain intentional duplicates but flag them for review. */
+export function repeatedBatchEndpoints(targets: BatchTarget[]) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const target of targets) {
+    const key = target.endpoint.replace(/^@/, "");
+    if (seen.has(key)) duplicates.add(key);
+    seen.add(key);
+  }
+  return Array.from(duplicates);
+}
+
 function csvCell(value: string): string {
   const safe = /^[\s\u0000-\u001f]*[=+@-]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;

@@ -837,7 +837,8 @@ async function loadAgentHistory(session = null, trail = [0], from = [0]) {
         const entry = el("li", "agent-message");
         const expandable = ["tool","diff","result"].includes(m.role);
         const box = el(expandable ? "details" : "div");
-        box.append(el(expandable ? "summary" : "b", "tab-agent", m.name || m.role), el("div", "", m.text));
+        const role = {user:"用户",assistant:"助手",tool:"工具",result:"执行结果",event:"事件",diff:"文件变更"}[m.role];
+        box.append(el(expandable ? "summary" : "b", "tab-agent", m.name || role || m.role), el("div", "", m.text));
         entry.append(box);
         list.append(entry);
       }

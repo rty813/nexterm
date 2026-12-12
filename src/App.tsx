@@ -64,6 +64,7 @@ import { QuickVarsDialog, type QuickVarsRequest } from "./components/QuickVarsDi
 import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
 import { AgentStatusBar } from "./components/AgentStatusBar";
+import { useAgentTasks } from "./hooks/useAgentTasks";
 import { findOpenPane, historySources, resumeConfig, sourceKey } from "./utils/agentHistory";
 import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
@@ -1200,6 +1201,7 @@ export const App: React.FC = () => {
     return {
       leaf: { ...leaf, attached: true, restoreContent: serializePane(paneId) },
       cwd: paneCwd.get(paneId),
+      agent: agentStates[paneId],
       logPath: logPaths[paneId] ?? null,
       syncChannel: syncChannels[paneId] ?? null,
     };
@@ -1262,6 +1264,7 @@ export const App: React.FC = () => {
     setWs((prev) => placeLeaves(prev.root, leaves, zone, prev.activeGroupId, { group: uid("group"), split: uid("split") }));
     for (const p of packs) {
       if (p.cwd) paneCwd.set(p.leaf.paneId, p.cwd);
+      if (p.agent) setAgentStates(prev=>({...prev,[p.leaf.paneId]:p.agent}));
       if (p.logPath) setLogPaths((m) => ({ ...m, [p.leaf.paneId]: p.logPath! }));
       if (p.syncChannel) setSyncChannels((m) => ({ ...m, [p.leaf.paneId]: p.syncChannel as SyncChannel }));
     }
@@ -2025,14 +2028,16 @@ export const App: React.FC = () => {
   const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
   const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
   const activeAgent = activeLeaf && agentStates[activeLeaf.paneId];
-  const waiting = Object.values(agentStates).filter(s => ["blocked","done","error"].includes(s.state)).length;
-  const running = Object.values(agentStates).filter(s => s.state === "working").length;
   const jumpAgent = (id: string) => {
     setHub(null);
     setZoomedGroupId(null);
     activatePane(id);
     requestAnimationFrame(() => paneApis.current.get(id)?.focus());
   };
+  const {peers, focus:focusAgent} = useAgentTasks(agentLeaves,agentStates,locked,jumpAgent);
+  const allAgents = [...Object.values(agentStates),...peers.map(p=>p.status)];
+  const waiting = allAgents.filter(s => ["blocked","done","error"].includes(s.state)).length;
+  const running = allAgents.filter(s => s.state === "working").length;
   const [winFocused, setWinFocused] = useState(() => document.hasFocus());
   useEffect(() => {
     const on = () => setWinFocused(true);
@@ -3709,10 +3714,13 @@ export const App: React.FC = () => {
       )}
       {hub && !locked && <React.Suspense fallback={null}>
         <AgentHub sources={sources} leaves={agentLeaves} states={agentStates} initial={currentSource?.key ?? "local"}
-          initialTasks={hub==="tasks"} current={hub==="current" && activeAgent || undefined} close={()=>setHub(null)} jump={jumpAgent}
+          initialTasks={hub==="tasks"} current={hub==="current" && activeAgent || undefined} close={()=>setHub(null)}
+          peers={peers} jump={id=>{ setHub(null); focusAgent(id); }}
           launch={(item, source, mode) => {
             const open = findOpenPane(agentLeaves, agentStates, source, item);
             if (open && mode !== "fork") return jumpAgent(open.paneId);
+            const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
+            if (peer && mode !== "fork") { setHub(null); return focusAgent(peer.paneId); }
             const session = resumeConfig(source, item, mode === "fork", uid("quick"));
             if (!session) return setToast(t("hub.invalid"));
             const reuse = session.protocol === "ssh" ? source.leaf?.paneId : undefined;

@@ -36,7 +36,7 @@ pub async fn agent_history_query(
         .strip_prefix("pane:")
         .ok_or("Unknown history source")?;
     let runtime = ctx.connections.pane_runtime(pane).ok_or("Pane closed")?;
-    if runtime.status != "connected" {
+    if runtime.status != "connected" || (runtime.on_node && runtime.protocol != "ssh") {
         return Err("Pane disconnected".into());
     }
     let cmd = remote_query(&request);

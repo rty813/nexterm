@@ -5,6 +5,7 @@ import { BatchTasks } from "../components/BatchTasks";
 import { batchGroups, batchTargets, exportBatch, groupTargets, INSPECTION_TEMPLATES, retryTargets, type BatchRun } from "../utils/batch";
 import type { SessionConfig } from "../types/domain";
 import { batchResources } from "../i18n.batch";
+import { repeatedBatchEndpoints } from "../utils/batch";
 
 const session = (id: string, group: string, protocol = "ssh"): SessionConfig => ({
   id, label: `Server ${id}`, group, protocol, host: `${id}.example.test`, port: 22, username: "test",
@@ -25,6 +26,10 @@ const run: BatchRun = {
 afterEach(async () => { vi.unstubAllGlobals(); await i18n.changeLanguage("zh-CN"); });
 
 describe("batch target selection and retries", () => {
+  it("flags repeats across saved and live targets for review", () => {
+    expect(repeatedBatchEndpoints(targets)).toEqual(["test@a.example.test:22"]);
+    expect(repeatedBatchEndpoints(targets.slice(1))).toEqual([]);
+  });
   it("includes saved and connected SSH while excluding other protocols", () => {
     expect(targets.map((target) => target.id)).toEqual(["pane:live-a", "saved:a", "saved:b", "saved:c"]);
     expect(targets[1].group).toBe("Prod>East");

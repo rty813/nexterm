@@ -24,10 +24,11 @@ pub fn validate(req: &Value) -> Result<(), String> {
             req["app"].as_str(),
             Some("codex" | "claude" | "agy" | "opencode")
         ) || id.is_empty()
-            || id.len() > 160
+            || id.len() > 256
+            || matches!(id, "." | "..")
             || !id
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         {
             return Err("Invalid Agent session".into());
         }

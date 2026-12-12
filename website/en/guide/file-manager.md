@@ -13,6 +13,10 @@ Press `Ctrl+Shift+O` in an SSH pane to open the file browser. To transfer files 
 
 Every save triggers an upload, including automatic saves by your editor. Opening a script or executable such as a `.sh`, `.bat` or `.exe` file does not run it.
 
+## Sync directories over SFTP
+
+Open folder sync in the SSH file browser or an SFTP file session. Choose the two directories, select two-way, upload or download, and preview changes. Enter one ignore pattern per line. The comparison uses file size and modification time in seconds, so same-size edits with unchanged timestamps may be missed. Conflicts default to skip. Review all selected items, including filtered rows, before confirming. Sync skips links and never mirrors deletions. If a remote replacement fails and cannot be restored, keep the backup named in the error.
+
 ## If the directory stays the same
 
 Directory tracking depends on [shell integration](/en/guide/protocols#shell). Nexterm tries to enable it at SSH login. If you start a nested shell, use the pane’s context menu to enable integration in that shell.

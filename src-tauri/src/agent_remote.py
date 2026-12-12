@@ -31,7 +31,7 @@ def text(value):
         return value
     if isinstance(value, list):
         return "\n".join(text(p) for p in value)
-    if isinstance(value, dict) and value.get("type") not in ("thinking", "reasoning", "redacted_thinking"):
+    if isinstance(value, dict) and not value.get("thought") and value.get("type") not in ("thinking", "reasoning", "redacted_thinking"):
         return text(value.get("text") or value.get("content") or value.get("output"))
     return ""
 
@@ -58,6 +58,8 @@ def lines(path, brief):
 
 def blocks(row, meta):
     kind = row.get("type")
+    if row.get("isMeta") or row.get("synthetic") or row.get("thought") or re.search("think|reason|thought", str(kind),re.I):
+        return
     if kind == "session_meta":
         p = row["payload"]
         meta.update(id=p["id"], cwd=p.get("cwd", ""), branch=(p.get("git") or {}).get("branch"))
@@ -66,6 +68,10 @@ def blocks(row, meta):
         meta.update(model=p.get("model"), effort=p.get("effort"))
     elif kind == "event_msg":
         p = row["payload"]
+        if p.get("type") in ("user_message", "agent_message"):
+            yield "user" if p["type"] == "user_message" else "assistant", text(p.get("message")), ""
+        elif p.get("type") == "turn_diff":
+            yield "diff", text(p.get("unified_diff")), ""
         if p.get("type") == "token_count":
             info = p.get("info") or {}
             stats = info.get("last_token_usage") or {}
@@ -155,6 +161,7 @@ def candidates(app):
             if allowed(f, root) and not f.name.startswith("agent-"):
                 yield dict(app="claude", id=f.stem), f, None
     if app in ("", "agy"):
+        agy_entries = {}
         try:
             db = database(AGY / "conversation_summaries.db")
             for sid, title, preview, uris, stamp in db.execute(
@@ -164,18 +171,51 @@ def candidates(app):
                     continue
                 f = AGY / "brain" / sid / ".system_generated/logs/transcript.jsonl"
                 cwd = unquote((json.loads(uris or "[]") or [""])[0].partition("file://")[-1])
-                yield dict(app="agy", id=sid, title=title or preview, cwd=cwd, updated=stamp), f if allowed(f, AGY) else None, None
-        except (sqlite3.Error, ValueError, TypeError, OSError):
+                agy_entries[sid] = dict(app="agy", id=sid, title=title or preview, cwd=cwd, updated=stamp)
+        except (sqlite3.Error, ValueError, TypeError, AttributeError, OSError):
             pass
+        cache = AGY / "cache/conversation_metadata.json"
+        if allowed(cache, AGY):
+            with cache.open("rb") as f:
+                data = obj(f.read(16 * 1024 * 1024))
+            for key in ("conversations", "summaries", "conversation_metadata", "conversationMetadata"):
+                if key in data:
+                    data = data[key]
+                    break
+            for fallback, row in (data.items() if isinstance(data,dict) else enumerate(data or [])):
+                if not isinstance(row, dict):
+                    continue
+                sid = row.get("conversation_id") or row.get("conversationId") or row.get("id") or fallback
+                if not isinstance(sid,str) or not re.fullmatch(r"[A-Za-z0-9_-]+",sid):
+                    continue
+                uris = row.get("workspace_uris") or row.get("workspaceUris") or []
+                if isinstance(uris,str):
+                    try:
+                        uris = json.loads(uris)
+                    except ValueError:
+                        uris = []
+                cwd = unquote(str(uris[0]).partition("file://")[-1]) if isinstance(uris,list) and uris else ""
+                agy_entries.setdefault(sid, dict(app="agy",id=sid,title=row.get("title"),cwd=cwd,updated=row.get("last_modified_time")))
+        for path in (AGY / "brain").glob("*/.system_generated/logs/transcript.jsonl"):
+            sid = path.parents[2].name
+            if re.fullmatch(r"[A-Za-z0-9_-]+",sid):
+                agy_entries.setdefault(sid,dict(app="agy",id=sid))
+        for sid, row in agy_entries.items():
+            path = AGY / "brain" / sid / ".system_generated/logs/transcript.jsonl"
+            yield row, path if allowed(path, AGY) else None, None
     if app in ("", "opencode") and OC.is_file():
         try:
             db = database(OC)
-            v2 = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2'").fetchone()
-            table = "session_v2" if v2 else "session"
-            for sid, parent, title, cwd, stamp in db.execute(
-                "SELECT id,parent_id,title,directory,time_updated FROM " + table + " WHERE time_archived IS NULL"
-            ):
-                yield dict(app="opencode", id=sid, title=title, cwd=cwd, updated=stamp, parentId=parent), None, (db, v2)
+            seen = set()
+            for table in ("session_v2","session"):
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                    continue
+                for sid, parent, title, cwd, stamp in db.execute(
+                    "SELECT id,parent_id,title,directory,time_updated FROM " + table + " WHERE time_archived IS NULL"
+                ):
+                    if sid not in seen:
+                        seen.add(sid)
+                        yield dict(app="opencode", id=sid, title=title, cwd=cwd, updated=stamp, parentId=parent), None, (db, table=="session_v2")
         except sqlite3.Error:
             pass
 
@@ -191,12 +231,17 @@ def read(meta, path, oc, brief):
     elif oc and not brief:
         db, v2 = oc
         if v2:
-            sql = "SELECT m.type,p.data FROM session_message m JOIN session_part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.seq,p.ordinal"
+            sql = "SELECT m.type,p.data,p.type,m.data FROM session_message m LEFT JOIN session_part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.seq,p.ordinal"
         else:
-            sql = "SELECT m.data,p.data FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.time_created,p.time_created"
-        for msg, data in db.execute(sql, (meta["id"],)):
+            sql = "SELECT m.data,p.data,NULL,NULL FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.time_created,p.time_created"
+        for msg, data, kind, original in db.execute(sql, (meta["id"],)):
             role = msg if v2 else obj(msg).get("role")
             p = obj(data)
+            if v2:
+                p["type"] = kind
+                if role == "user" and obj(original).get("text"):
+                    yield role, text(obj(original)), ""
+                    continue
             if p.get("type") == "tool":
                 state = p.get("state") or {}
                 yield "tool", json.dumps(state.get("input"), ensure_ascii=False), p.get("tool")
@@ -217,16 +262,25 @@ def query(req):
                 continue
             messages = collections.deque(maxlen=limit + offset + 1)
             hit = False
+            previous = None
             for role, body, name in read(meta, path, oc, brief):
+                body = re.sub(r"<(think|thinking|system-reminder|ADDITIONAL_METADATA)>.*?(?:</\1>|$)", "", body, flags=re.S)
+                if role == "user":
+                    body = body.partition("<USER_REQUEST>")[2].partition("</USER_REQUEST>")[0] if "<USER_REQUEST>" in body else body
+                    if body.strip().startswith(("# AGENTS.md instructions", "<environment_context>", "<permissions instructions>", "<developer_instructions>")):
+                        continue
+                if previous == (role, body):
+                    continue
+                previous = (role, body)
                 if not body.strip():
                     continue
                 if not meta.get("title") and role == "user":
                     meta["title"] = body[:180].strip()
-                if q and q not in body.casefold() and q not in (name or "").casefold():
+                if q and q not in body.casefold() and q not in str(name or "").casefold():
                     continue
                 hit = True
                 if details:
-                    messages.append(dict(role=role, text=body[:24000] + ("\n[…]" if len(body) > 24000 else ""), name=name))
+                    messages.append(dict(role=role, text=body[:24000] + ("\n[…]" if len(body) > 24000 else ""), name=str(name or "")[:160]))
             if details:
                 if not path and not oc:
                     raise RuntimeError("No saved transcript")
@@ -234,9 +288,20 @@ def query(req):
                 return dict(messages=list(messages)[max(0, end-limit):end], more=end > limit)
             if not re.fullmatch("[a-zA-Z0-9_-]{1,160}", meta.get("id") or ""):
                 continue
+            for key in ("model", "branch", "effort", "quota", "parentId"):
+                if key in meta and not isinstance(meta[key], str):
+                    del meta[key]
+            for key in ("input", "output", "speed", "window", "used"):
+                if key in meta and type(meta[key]) not in (int, float):
+                    del meta[key]
             meta["title"] = str(meta.get("title") or meta["id"])[:240]
             meta["cwd"] = str(meta.get("cwd") or "")[:4096]
-            meta["updated"] = int(meta.get("updated") or 0)
+            try:
+                meta["updated"] = int(meta.get("updated") or 0)
+            except (TypeError, ValueError):
+                meta["updated"] = 0
+            while meta["updated"] > 10**14:
+                meta["updated"] //= 1000
             if meta["updated"] < 10**11:
                 meta["updated"] *= 1000
             if not q or (not brief and hit) or any(q in str(v).casefold() for v in meta.values()):

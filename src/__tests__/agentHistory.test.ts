@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {contextPct, findOpenPane, historyKey, historySources, orderedTasks, projectOf, resumeCommand, resumeConfig, sourceKey, type Conversation} from "../utils/agentHistory";
+import {contextPct, findOpenPane, historyKey, historySources, orderedTasks, projectOf, resumeCommand, resumeConfig, sourceKey, validateHistoryPage, type Conversation} from "../utils/agentHistory";
 import {parseOsc7501, type AgentStatus} from "../utils/agentStatus";
 import type {TerminalLeafNode} from "../types/domain";
 
@@ -9,6 +9,11 @@ const one = ssh("a","one"), two = ssh("b","two");
 const sources = historySources([one,two],[],"local");
 const status:AgentStatus = {app:"codex", state:"working", source:"hook", since:1, sessionId:chat.id};
 describe("Agent history", () => {
+  it("rejects malformed metadata and transcript bodies from a remote source",()=>{
+    expect(()=>validateHistoryPage({sessions:[{...chat,model:{id:"x"}}],total:1},"list")).toThrow();
+    expect(()=>validateHistoryPage({messages:[{role:"user",text:{}}],more:false},"messages")).toThrow();
+    expect(()=>validateHistoryPage({sessions:[chat],total:1},"list")).not.toThrow();
+  });
   it("separates the same session ID on different hosts",()=>{
     expect(historyKey(sources[1],chat)).not.toBe(historyKey(sources[2],chat));
     expect(findOpenPane([one,two],{a:status,b:status},sources[2],chat)).toBe(two);

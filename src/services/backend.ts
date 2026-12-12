@@ -6,6 +6,7 @@ import { utf8Base64 } from "../utils/zmodemDrop";
 import type { RemoteEntry } from "../utils/sftpPaths";
 import type { SyncChoice, SyncMode, SyncPreview } from "../utils/sftpSync";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { validateHistoryPage, type HistoryRequest } from "../utils/agentHistory";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -1485,8 +1486,10 @@ export const backend = {
   },
 
   /** Agent state reported by hooks of a local shell (through the app's local endpoint). */
-  async agentHistory<T>(source: string, request: import("../utils/agentHistory").HistoryRequest): Promise<T> {
-    return invoke<T>("agent_history_query", { source, request });
+  async agentHistory<T>(source: string, request: HistoryRequest): Promise<T> {
+    const data = await invoke<T>("agent_history_query", { source, request });
+    validateHistoryPage(data, request.op);
+    return data;
   },
 
   async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string; sessionId?: string }) => void): Promise<UnlistenFn> {

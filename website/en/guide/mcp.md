@@ -2,6 +2,16 @@
 
 Tab status tells you when Claude Code, Codex or Antigravity CLI (`agy`) needs attention. Connect the built-in MCP server when you want the tool to read output or interact with a session.
 
+## Agent workbench
+
+Click **Agent** in the title bar. Choose local history, a connected SSH or WSL pane in this window, or an online Nexterm node. SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
+
+Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to read saved messages, expand tool calls and diffs, or search within the conversation. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
+
+Double-click to focus a linked terminal or resume in the original environment. A closed session can also open in a split. Codex and Claude Code support forking. **Tasks** collects live agents across windows. Install or update status hooks and restart the CLI to link session IDs. The status bar shows model, effort, usage, speed and quota when available.
+
+**Settings → Remote access** has a separate switch for read-only access to this computer’s Agent history from paired devices. It defaults to off. Saved conversations and tool output may contain private information. Use an updated relay web client. Single-tab shares have no history access.
+
 ## Connect a tool
 
 1. Open **Settings → General** or right-click a pane and choose **AI Control**.

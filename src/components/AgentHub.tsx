@@ -6,7 +6,8 @@ import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Bot, Columns2, Copy, Fo
 import { backend, isTauriRuntime } from "../services/backend";
 import type { TerminalLeafNode } from "../types/domain";
 import { agentDisplayName, type AgentStatus } from "../utils/agentStatus";
-import { findOpenPane, historyKey, orderedTasks, projectOf, resumeCommand, type Conversation, type HistoryMessage, type HistorySource } from "../utils/agentHistory";
+import { findOpenPane, historyKey, orderedTasks, taskOrder, projectOf, resumeCommand, type Conversation, type HistoryMessage, type HistorySource } from "../utils/agentHistory";
+import type {OtherTask} from "../hooks/useAgentTasks";
 import { tabTitle } from "../utils/layout";
 import { Usage } from "./AgentStatusBar";
 
@@ -53,6 +54,7 @@ type Props = {
   initial:string;
   initialTasks:boolean;
   current?:AgentStatus;
+  peers:OtherTask[];
   jump:(paneId:string)=>void;
   launch:(item:Conversation, source:HistorySource, mode:Mode)=>void;
   close:()=>void;
@@ -127,7 +129,7 @@ function Reader({source, item, active, running, launch, refresh}:{
   </section>;
 }
 
-export default function AgentHub({sources, leaves, states, initial, initialTasks, current, launch, jump, close}:Props) {
+export default function AgentHub({sources, leaves, states, initial, initialTasks, current, peers, launch, jump, close}:Props) {
   const {t} = useTranslation();
   const [tasks, setTasks] = useState(initialTasks);
   const [sourceKey, setSource] = useState(initial);
@@ -148,7 +150,8 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [now, setNow] = useState(Date.now);
-  const list = orderedTasks(leaves,states);
+  const list = [...orderedTasks(leaves,states).map(({leaf,status})=>({paneId:leaf.paneId,title:tabTitle(leaf),status})),...peers]
+    .sort((a,b)=>taskOrder(a.status,b.status));
   const limit = 60;
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -200,6 +203,7 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
   }
   const chosen = visible.find(r=>source && historyKey(source,r)===selection);
   const active = chosen && source && findOpenPane(leaves,states,source,chosen);
+  const live = active ? states[active.paneId] : peers.find(p=>p.key===source?.key && p.status.app===chosen?.app && p.status.sessionId===chosen?.id)?.status;
   return <div className="modal-backdrop hub-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close();}} onKeyDown={e=>{if(e.key==="Escape")close();}}>
     <div className="modal-panel agent-hub" role="dialog" aria-modal="true" aria-label={t("hub.title")} tabIndex={-1} ref={panel}>
       <div className="hub-top">
@@ -210,9 +214,9 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
       </div>
       {tasks ? <div className="hub-tasks">
         {!list.length && <p>{t("hub.emptyTasks")}</p>}
-        {list.map(({leaf,status:s})=><button key={leaf.paneId} onClick={()=>jump(leaf.paneId)}>
+        {list.map(({paneId,title,status:s})=><button key={paneId} onClick={()=>jump(paneId)}>
           <span className={"hub-state is-"+s.state}>{t("agent.state."+s.state)}{s.kind && " · "+t("agent.kind."+s.kind,s.kind)}</span>
-          <b>{agentDisplayName(s.app)}</b><span>{tabTitle(leaf)}</span>
+          <b>{agentDisplayName(s.app)}</b><span>{title}</span>
           <small>{t("hub.ago",{seconds:Math.max(0,Math.floor((now-s.since)/1000))})}</small><ArrowRight size={15}/>
         </button>)}
       </div> : <div className="hub-body">
@@ -258,7 +262,7 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
             </>}
           </div>
         </aside>
-        {chosen && source ? <Reader key={selection} source={source} item={chosen} active={!!active} running={!!active && states[active.paneId].state==="working"} launch={mode=>launch(chosen,source,mode)} refresh={refresh}/> :
+        {chosen && source ? <Reader key={selection} source={source} item={chosen} active={!!live} running={live?.state==="working"} launch={mode=>launch(chosen,source,mode)} refresh={refresh}/> :
           <div className="hub-placeholder"><Bot size={35}/><strong>{t("hub.start")}</strong><span>{t("hub.startHint")}</span></div>}
       </div>}
     </div>

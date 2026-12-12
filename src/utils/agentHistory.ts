@@ -66,10 +66,13 @@ export function findOpenPane(leaves: TerminalLeafNode[], states: Record<string,A
   });
 }
 
-export function orderedTasks(leaves: TerminalLeafNode[], states: Record<string,AgentStatus>) {
+export function taskOrder(a:AgentStatus,b:AgentStatus) {
   const rank = {blocked: 0, error: 1, done: 2, working: 3, idle: 4};
+  return rank[a.state] - rank[b.state] || a.since - b.since;
+}
+export function orderedTasks(leaves: TerminalLeafNode[], states: Record<string,AgentStatus>) {
   return leaves.filter(leaf => states[leaf.paneId]).map(leaf => ({leaf, status: states[leaf.paneId]}))
-    .sort((a,b) => rank[a.status.state] - rank[b.status.state] || a.status.since - b.status.since);
+    .sort((a,b) => taskOrder(a.status,b.status));
 }
 
 export function resumeCommand(item: Conversation, fork: boolean) {
@@ -106,4 +109,23 @@ export function contextPct(item: Conversation) {
 
 export function projectOf(item: Conversation) {
   return item.cwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || item.cwd || "—";
+}
+
+/** A remote terminal may print any bytes. Validate before rendering an RPC response. */
+export function validateHistoryPage(page: unknown, op: HistoryRequest["op"]) {
+  const valid = (value:unknown, keys:string[], optional:string[], numbers:string[]) => {
+    if (!value || typeof value !== "object") return false;
+    const obj = value as Record<string,unknown>;
+    return keys.every(k=>typeof obj[k] === "string") &&
+      optional.every(k=>obj[k] == null || typeof obj[k] === "string") &&
+      numbers.every(k=>obj[k] == null || Number.isFinite(obj[k]));
+  };
+  const data = page as Record<string,unknown>;
+  if (op === "list") {
+    if (Number.isInteger(data?.total) && Array.isArray(data.sessions) && data.sessions.every(s =>
+      valid(s, ["app","id","title","cwd"], ["model","effort","branch","parentId","quota"], ["input","output","speed","used","window"]) &&
+      Number.isFinite(s.updated) && ["codex","claude","agy","opencode"].includes(s.app))) return;
+  } else if (typeof data?.more === "boolean" && Array.isArray(data.messages) && data.messages.every(m =>
+    valid(m, ["role","text"], ["name"], ["time"]) && ["assistant","user","tool","result","diff","event"].includes(m.role))) return;
+  throw new Error("Invalid Agent history response");
 }

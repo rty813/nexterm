@@ -56,6 +56,13 @@ class AgentSources(unittest.TestCase):
         oc.parent.mkdir(parents=True)
         db = sqlite3.connect(oc)
         db.executescript("""
+            CREATE TABLE session_v2(id,parent_id,title,directory,time_updated,time_archived);
+            INSERT INTO session_v2 VALUES('oc2',NULL,'v2','/opt/new',1000,NULL);
+            CREATE TABLE session_message(id,session_id,data,seq,type);
+            INSERT INTO session_message VALUES('m1','oc2','{"text":"question"}',1,'user');
+            INSERT INTO session_message VALUES('m2','oc2','{}',2,'assistant');
+            CREATE TABLE session_part(message_id,data,ordinal,type);
+            INSERT INTO session_part VALUES('m2','{"text":"v2 response"}',1,'text');
             CREATE TABLE session(id,parent_id,title,directory,time_updated,time_archived);
             INSERT INTO session VALUES('oc',NULL,'demo','/opt/oc',1000,NULL);
             CREATE TABLE message(id,session_id,data,time_created);
@@ -65,7 +72,11 @@ class AgentSources(unittest.TestCase):
         """)
         db.close()
         result = self.query(op="list")
-        self.assertEqual(result["total"], 4)
+        self.assertEqual(result["total"], 5)
+        self.assertEqual(self.query(op="messages",app="opencode",id="oc2")["messages"][1]["text"],"v2 response")
+        self.write(".gemini/antigravity-cli/cache/conversation_metadata.json",
+                   dict(conversations=[dict(id="cache-123",title="cached",workspace_uris=["file:///cache%20sample"])]))
+        self.assertEqual(self.query(op="list",q="cached")["sessions"][0]["cwd"],"/cache sample")
         self.assertEqual(self.query(op="list", q="智能补全", fullText=True)["total"], 1)
         self.assertEqual(self.query(op="list", q="private", fullText=True)["total"], 0)
         self.assertEqual(self.query(op="messages", app="codex", id=sid,offset=1,limit=2)["messages"][1]["role"], "result")
