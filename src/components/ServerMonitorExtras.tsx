@@ -449,42 +449,46 @@ export const LoginsView: React.FC<{ paneId: string; intervalMs: number }> = ({ p
         <div className="side-panel-empty">{t("monitor.loading")}</div>
       ) : data ? (
         <div className="mon-scroll">
-          <h4 className="section-heading">{t("monitor.loginsSessions")}</h4>
-          {data.sessions.length === 0 ? (
-            <p className="adv-hint">{t("monitor.loginsNone")}</p>
-          ) : (
-            <div className="mon-card-list">
-              {data.sessions.map((s, i) => (
-                <div key={`${s.user}-${s.tty}-${i}`} className="mon-docker-card">
-                  <div className="mon-docker-head">
-                    <span className="mon-dot ok" />
-                    <span className="mon-docker-name">{s.user}</span>
-                    <span className="mon-docker-state mono">{s.tty}</span>
+          <section className="mon-section-card">
+            <h4 className="section-heading">{t("monitor.loginsSessions")}</h4>
+            {data.sessions.length === 0 ? (
+              <p className="adv-hint">{t("monitor.loginsNone")}</p>
+            ) : (
+              <div className="mon-card-list">
+                {data.sessions.map((s, i) => (
+                  <div key={`${s.user}-${s.tty}-${i}`} className="mon-login-session">
+                    <div className="mon-docker-head">
+                      <span className="mon-dot ok" />
+                      <span className="mon-docker-name">{s.user}</span>
+                      <span className="mon-docker-state mono">{s.tty}</span>
+                    </div>
+                    <div className="mon-docker-sub mono">
+                      {s.since}
+                      {s.from ? ` · ${t("monitor.loginsFrom", { from: s.from })}` : ""}
+                    </div>
                   </div>
-                  <div className="mon-docker-sub mono">
-                    {s.since}
-                    {s.from ? ` · ${t("monitor.loginsFrom", { from: s.from })}` : ""}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          <h4 className="section-heading">{t("monitor.loginsHistory")}</h4>
-          {data.history.length === 0 ? (
-            <p className="adv-hint">{t("monitor.loginsNone")}</p>
-          ) : (
-            <table className="mon-table">
-              <tbody>
-                {data.history.map((h, i) => (
-                  <tr key={i} title={h.detail}>
-                    <td className="mono">{h.user}</td>
-                    <td className="mono">{h.from || h.tty}</td>
-                    <td className="mono mon-wrap">{h.detail}</td>
-                  </tr>
                 ))}
-              </tbody>
-            </table>
-          )}
+              </div>
+            )}
+          </section>
+          <section className="mon-section-card">
+            <h4 className="section-heading">{t("monitor.loginsHistory")}</h4>
+            {data.history.length === 0 ? (
+              <p className="adv-hint">{t("monitor.loginsNone")}</p>
+            ) : (
+              <table className="mon-table">
+                <tbody>
+                  {data.history.map((h, i) => (
+                    <tr key={i} title={h.detail}>
+                      <td className="mono">{h.user}</td>
+                      <td className="mono">{h.from || h.tty}</td>
+                      <td className="mono mon-wrap">{h.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
         </div>
       ) : null}
     </div>
