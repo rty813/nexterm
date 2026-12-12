@@ -9,6 +9,7 @@ export type AgentState = "idle" | "working" | "blocked" | "done" | "error";
 
 export interface AgentStatus {
   sessionId?: string;
+  footer?: import("./agentUsage").FooterUsage;
   state: AgentState;
   /** For blocked: "permission" | "question". */
   kind?: string;
@@ -74,6 +75,7 @@ const AGY_APPROVAL = /^\s*Allow calling this tool\?\s*$/m;
 /** Which agent the screen belongs to, if any. */
 function screenApp(text: string): string {
   if (AGY_BANNER.test(text)) return "agy";
+  if (/(?:^|\n)\s*gpt-\d[\w.-]*(?:\s+(?:low|medium|high|xhigh|minimal))?\s*[·•│|]|← for agents|Ask Codex to/i.test(text)) return "codex";
   if (/claude/i.test(text) || /[✻✽✢✳✶]/.test(text)) return "claude";
   if (/codex|openai/i.test(text)) return "codex";
   return "agent";

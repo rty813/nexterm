@@ -10,6 +10,16 @@ describe("mergeUiState", () => {
     expect(next.historyOpen).toBe(false);
   });
 
+  it("restores Agent panel view and width while accepting older saved UI", () => {
+    const next = mergeUiState(UI_DEFAULTS, {agentOpen:true, agentTasks:false, panelWidths:{agent:410}});
+    expect(next.agentOpen).toBe(true);
+    expect(next.agentTasks).toBe(false);
+    expect(next.panelWidths.agent).toBe(410);
+    expect(clampPanelWidth("agent", 100)).toBe(260);
+    expect(clampPanelWidth("agent", 2000)).toBe(640);
+    expect(mergeUiState(UI_DEFAULTS, {}).agentTasks).toBe(true);
+  });
+
   it("keeps defaults for files written before panels were saved", () => {
     expect(mergeUiState(UI_DEFAULTS, { sidebarOpen: false, sidebarWidth: 300 })).toEqual({
       ...UI_DEFAULTS,

@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { historyTree, type HistoryFolder } from "../utils/agentTree";
+import { PanelResizeHandle, type PanelResize } from "./PanelResizeHandle";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
@@ -6,7 +10,7 @@ import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, Bot, Columns2, Copy, Fo
 import { backend, isTauriRuntime } from "../services/backend";
 import type { TerminalLeafNode } from "../types/domain";
 import { agentDisplayName, type AgentStatus } from "../utils/agentStatus";
-import { findOpenPane, historyKey, orderedTasks, taskOrder, projectOf, resumeCommand, type Conversation, type HistoryMessage, type HistorySource } from "../utils/agentHistory";
+import { findOpenPane, historyKey, orderedTasks, taskOrder, resumeCommand, type AgentApp, type Conversation, type HistoryMessage, type HistorySource } from "../utils/agentHistory";
 import type {OtherTask} from "../hooks/useAgentTasks";
 import { tabTitle } from "../utils/layout";
 import { Usage } from "./AgentStatusBar";
@@ -52,8 +56,12 @@ type Props = {
   leaves:TerminalLeafNode[];
   states:Record<string,AgentStatus>;
   initial:string;
-  initialTasks:boolean;
-  current?:AgentStatus;
+  tasks:boolean;
+  setTasks:(tasks:boolean)=>void;
+  resize: PanelResize;
+  activeId?: string;
+  request?: {source:HistorySource;status:AgentStatus};
+  consume:()=>void;
   peers:OtherTask[];
   jump:(paneId:string)=>void;
   launch:(item:Conversation, source:HistorySource, mode:Mode)=>void;
@@ -129,19 +137,24 @@ function Reader({source, item, active, running, launch, refresh}:{
   </section>;
 }
 
-export default function AgentHub({sources, leaves, states, initial, initialTasks, current, peers, launch, jump, close}:Props) {
+export default function AgentHub({sources, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close}:Props) {
   const {t} = useTranslation();
-  const [tasks, setTasks] = useState(initialTasks);
   const [sourceKey, setSource] = useState(initial);
   const source = sources.find(s => s.key === sourceKey);
   const target = source?.target;
-  const [query, setQuery] = useState(current?.sessionId || "");
+  const [query, setQuery] = useState("");
   const q = useDelay(query);
   const [full, setFull] = useState(false);
   const [group, setGroup] = useState(true);
   const [filter, setFilter] = useState<"all"|"stars"|"archive">("all");
   const [marks, setMarks] = useState<Marks>(loadMarks);
-  const [selection, select] = useState(() => current?.sessionId ? JSON.stringify([initial,current.app,current.sessionId]) : "");
+  const [detail,setDetail] = useState<{item: Conversation;source:HistorySource}>();
+  const [expandAll,setExpandAll] = useState<boolean>();
+  const [toggles,setToggles] = useState<Record<string,boolean>>({});
+  const [lookupError,setLookupError] = useState("");
+  const [looking,setLooking] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const selection = detail && historyKey(detail.source,detail.item);
   const [rows, setRows] = useState<Conversation[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -153,9 +166,9 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
   const list = [...orderedTasks(leaves,states).map(({leaf,status})=>({paneId:leaf.paneId,title:tabTitle(leaf),status})),...peers]
     .sort((a,b)=>taskOrder(a.status,b.status));
   const limit = 60;
-  const panel = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    panel.current?.focus();
+
     const onStorage = () => setMarks(loadMarks());
     window.addEventListener("storage",onStorage);
     return () => window.removeEventListener("storage",onStorage);
@@ -183,6 +196,33 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
       }).catch(e=>{if(alive)setError(String(e));}).finally(()=>{if(alive)setBusy(false);});
     return () => {alive=false;};
   },[tasks,target,q,full,page,refresh,t]);
+  useEffect(() => {
+    if (!detail) return;
+    const prior = document.activeElement;
+    dialog.current?.focus();
+    return () => { if (prior instanceof HTMLElement && prior.isConnected) prior.focus({preventScroll:true}); };
+  }, [detail]);
+  useEffect(() => { setToggles({}); setExpandAll(undefined); },[sourceKey,q,filter]);
+  useEffect(()=>{
+    if(!request) return;
+    const {source:targetSource,status} = request;
+    setLookupError("");
+    setSource(targetSource.key);
+    setPage(0);
+    setQuery("");
+    if (!status.sessionId) { setTasks(false); consume(); return; }
+    let alive = true;
+    setLooking(true);
+    void backend.agentHistory<{sessions:Conversation[]}>(targetSource.target,{op:"list",app:status.app as AgentApp,id:status.sessionId,limit:1})
+      .then(data=>{
+        if (!alive) return;
+        const item=data.sessions.find(s=>s.app===status.app && s.id===status.sessionId);
+        if (item) setDetail({item,source:targetSource});
+        else setLookupError(t("hub.notFound"));
+      }).catch(e=>{ if(alive) setLookupError(String(e)); })
+      .finally(()=>{ if(alive) {setLooking(false);consume();} });
+    return ()=>{alive=false;};
+  },[request,t]);
   const mark = (key:string, field:keyof Mark) => {
     const next = loadMarks();
     next[key] = {...next[key], [field]:!next[key]?.[field]};
@@ -195,35 +235,60 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
     const m = marks[historyKey(source,r)];
     return filter === "archive" ? m?.archive : !m?.archive && (filter === "all" || m?.star);
   });
-  const groups = new Map<string,Conversation[]>();
-  for (const item of visible) {
-    const folder = group ? item.cwd || "—" : "";
-    if (!groups.has(folder)) groups.set(folder,[]);
-    groups.get(folder)!.push(item);
-  }
-  const chosen = visible.find(r=>source && historyKey(source,r)===selection);
-  const active = chosen && source && findOpenPane(leaves,states,source,chosen);
-  const live = active ? states[active.paneId] : peers.find(p=>p.key===source?.key && p.status.app===chosen?.app && p.status.sessionId===chosen?.id)?.status;
-  return <div className="modal-backdrop hub-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close();}} onKeyDown={e=>{if(e.key==="Escape")close();}}>
-    <div className="modal-panel agent-hub" role="dialog" aria-modal="true" aria-label={t("hub.title")} tabIndex={-1} ref={panel}>
+  const tree = useMemo(()=>historyTree(visible,t("hub.unknownDir")),[rows,sourceKey,filter,marks,group,t]);
+  const renderEntry = (item:Conversation) => {
+    if (!source) return null;
+    const key = historyKey(source,item);
+    const m = marks[key];
+    return <div key={key} className={"hub-row"+(selection===key?" chosen":"")}>
+      <button className="hub-entry" title={item.title+"\n"+item.cwd} onClick={()=>setDetail({item,source})}>
+        <b>{item.title || item.id}</b>
+        <small>{agentDisplayName(item.app)} · {stamp(item.updated)} {item.branch && " · "+item.branch}</small>
+      </button>
+      <button className={"icon-btn"+(m?.star?" starred":"")} title={t(m?.star?"hub.unstar":"hub.star")} onClick={()=>mark(key,"star")}><Star size={13}/></button>
+      <button className="icon-btn" title={t(m?.archive?"hub.archived":"hub.putAway")} onClick={()=>mark(key,"archive")}>{m?.archive?<ArchiveRestore size={13}/>:<Archive size={13}/>}</button>
+    </div>;
+  };
+  const renderFolder = (node:HistoryFolder,depth:number): ReactNode => {
+    const expanded = toggles[node.key] ?? expandAll ?? (!!q || tree.length === 1 && depth === 0);
+    return <div key={node.key} className="hub-branch">
+      <button type="button" className="hub-group" title={node.path} aria-expanded={expanded}
+        onClick={()=>setToggles(prev=>({...prev,[node.key]:!expanded}))}>
+        <ChevronRight size={13}/><Folder size={14}/><span>{node.label}</span><small>{node.count}</small>
+      </button>
+      {expanded && <div className="hub-children" style={{paddingLeft:depth<5?10:0}}>
+        {node.children.map(child=>renderFolder(child,depth+1))}
+        {node.items.map(renderEntry)}
+      </div>}
+    </div>;
+  };
+  const bound = detail && sources.find(s=>s.key===detail.source.key);
+  const active = detail && bound && findOpenPane(leaves,states,bound,detail.item);
+  const live = active ? states[active.paneId] : peers.find(p=>p.key===bound?.key && p.status.app===detail?.item.app && p.status.sessionId===detail?.item.id)?.status;
+  return <aside className="side-panel agent-hub hub-dock" aria-label={t("hub.title")} style={{width:resize.width}}>
+      <PanelResizeHandle {...resize}/>
       <div className="hub-top">
-        <Bot size={19}/><strong>{t("hub.title")}</strong>
-        <button className={!tasks ? "selected":""} onClick={()=>{setTasks(false);setPage(0);}}>{t("hub.chats")}</button>
-        <button className={tasks ? "selected":""} onClick={()=>setTasks(true)}>{t("hub.tasks")} · {list.length}</button>
-        <button className="icon-btn" title={t("hub.close")} onClick={close}><X size={18}/></button>
+        <Bot size={17}/><strong>{t("hub.title")}</strong>
+        <button className="icon-btn" title={t("hub.close")} onClick={close}><X size={16}/></button>
       </div>
+      <div className="hub-tabs">
+        <button aria-pressed={tasks} onClick={()=>setTasks(true)}>{t("hub.tasks")} · {list.length}</button>
+        <button aria-pressed={!tasks} onClick={()=>{setTasks(false);setPage(0);}}>{t("hub.chats")}</button>
+      </div>
+      {looking && <div className="side-panel-empty">{t("hub.loading")}</div>}
+      {lookupError && <button className="hub-error" onClick={()=>setLookupError("")}>{lookupError} ×</button>}
       {tasks ? <div className="hub-tasks">
         {!list.length && <p>{t("hub.emptyTasks")}</p>}
-        {list.map(({paneId,title,status:s})=><button key={paneId} onClick={()=>jump(paneId)}>
+        {list.map(({paneId,title,status:s})=><button key={paneId} aria-current={paneId===activeId} onClick={()=>jump(paneId)} title={title}>
           <span className={"hub-state is-"+s.state}>{t("agent.state."+s.state)}{s.kind && " · "+t("agent.kind."+s.kind,s.kind)}</span>
-          <b>{agentDisplayName(s.app)}</b><span>{title}</span>
+          <b>{agentDisplayName(s.app)}</b><span className="hub-task-name">{title}</span>
           <small>{t("hub.ago",{seconds:Math.max(0,Math.floor((now-s.since)/1000))})}</small><ArrowRight size={15}/>
         </button>)}
       </div> : <div className="hub-body">
         <aside>
           <header>
             <div className="hub-line">
-              <select className="text-input" aria-label={t("hub.source")} value={sourceKey} onChange={e=>{setSource(e.target.value);setPage(0);select("");setRows([]);}}>
+              <select className="text-input" aria-label={t("hub.source")} value={sourceKey} onChange={e=>{setSource(e.target.value);setPage(0);setRows([]);}}>
                 {!source && <option value={sourceKey} disabled>{t("hub.offline")}</option>}
                 {sources.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}
               </select>
@@ -233,6 +298,9 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
             <div className="hub-line">
               <Search size={14}/>
               <input type="search" value={query} className="text-input" placeholder={t("hub.search")} onChange={e=>{setPage(0);setQuery(e.target.value);}}/>
+              {group && <button className="icon-btn" title={t(expandAll ?? !!q ? "hub.collapse":"hub.expand")} onClick={()=>{setToggles({});setExpandAll(!(expandAll ?? !!q));}}>
+                {(expandAll ?? !!q) ? <ChevronsDownUp size={15}/> : <ChevronsUpDown size={15}/>}
+              </button>}
               <button className={"icon-btn"+(group?" active":"")} title={t(group?"hub.groupRecent":"hub.grouped")} onClick={()=>setGroup(!group)}><ListFilter size={15}/></button>
             </div>
             <label title={t("hub.hint")}><input type="checkbox" checked={full} onChange={e=>{setFull(e.target.checked);setPage(0);}}/>{t("hub.full")}</label>
@@ -242,29 +310,24 @@ export default function AgentHub({sources, leaves, states, initial, initialTasks
           </header>
           <div className="hub-list">
             {!source ? <p>{t("hub.offline")}</p> : error ? <p className="hub-error">{error}</p> : <>
-              {Array.from(groups,([folder,items])=><div key={folder}>
-                {group && <div className="hub-group" title={folder}><Folder size={13}/>{projectOf(items[0])}<small>{items.length}</small></div>}
-                {items.map(item=>{
-                  const key = historyKey(source,item);
-                  const m = marks[key];
-                  return <div key={key} className={"hub-row"+(chosen===item?" chosen":"")}>
-                    <button className="hub-entry" title={item.title+"\n"+item.cwd} onClick={()=>select(key)} onDoubleClick={()=>launch(item,source,"resume")}>
-                      <b>{item.title || item.id}</b>
-                      <small>{agentDisplayName(item.app)} · {stamp(item.updated)} {item.branch && " · "+item.branch}</small>
-                    </button>
-                    <button className={"icon-btn"+(m?.star?" starred":"")} title={t(m?.star?"hub.unstar":"hub.star")} onClick={()=>mark(key,"star")}><Star size={13}/></button>
-                    <button className="icon-btn" title={t(m?.archive?"hub.archived":"hub.putAway")} onClick={()=>mark(key,"archive")}>{m?.archive?<ArchiveRestore size={13}/>:<Archive size={13}/>}</button>
-                  </div>;
-                })}
-              </div>)}
+              {group ? tree.map(node=>renderFolder(node,0)) : visible.map(renderEntry)}
               {!busy && !visible.length && <p>{t("hub.empty")}</p>}
               {busy ? <p>{t("hub.loading")}</p> : nextOffset>page && nextOffset<total && <button className="hub-btn" onClick={()=>setPage(nextOffset)}>{t("hub.more")} · {rows.length}/{total}</button>}
             </>}
           </div>
         </aside>
-        {chosen && source ? <Reader key={selection} source={source} item={chosen} active={!!live} running={live?.state==="working"} launch={mode=>launch(chosen,source,mode)} refresh={refresh}/> :
-          <div className="hub-placeholder"><Bot size={35}/><strong>{t("hub.start")}</strong><span>{t("hub.startHint")}</span></div>}
       </div>}
-    </div>
-  </div>;
+      {detail && createPortal(<div className="modal-backdrop hub-backdrop"
+        onMouseDown={e=>{if(e.target===e.currentTarget)setDetail(undefined);}}
+        onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();setDetail(undefined);}}}>
+        <div ref={dialog} className="modal-panel agent-hub hub-detail" tabIndex={-1} role="dialog" aria-modal="true" aria-label={detail.item.title}>
+          <div className="hub-top"><Bot size={17}/><strong>{detail.source.label}</strong>
+            <button className="icon-btn" title={t("hub.close")} onClick={()=>setDetail(undefined)}><X size={16}/></button>
+          </div>
+          {bound ? <Reader key={selection} source={bound} item={detail.item} active={!!live} running={live?.state==="working"}
+            launch={mode=>{ launch(detail.item,bound,mode); setDetail(undefined); }} refresh={refresh}/> :
+            <div className="side-panel-empty">{t("hub.offline")}</div>}
+        </div>
+      </div>,document.body)}
+  </aside>;
 }

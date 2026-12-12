@@ -25,12 +25,14 @@ export interface UiState {
   monitorAlerts: MonitorAlertSettings;
   portForwardOpen: boolean;
   tmuxOpen: boolean;
+  agentOpen: boolean;
+  agentTasks: boolean;
   /** Widths of the other docked panels (dragged on their left edge); missing = the panel's default. */
   panelWidths: Partial<Record<PanelKey, number>>;
 }
 
 /** Docked right-hand panels with a draggable width (the server monitor keeps `monitorWidth`). */
-export type PanelKey = "sftp" | "sender" | "history" | "forward" | "tmux" | "adb" | "mirror";
+export type PanelKey = "sftp" | "sender" | "history" | "forward" | "tmux" | "adb" | "mirror" | "agent";
 
 export const PANEL_WIDTH_LIMITS: Record<PanelKey, { def: number; min: number; max: number }> = {
   sftp: { def: 400, min: 300, max: 900 },
@@ -38,6 +40,7 @@ export const PANEL_WIDTH_LIMITS: Record<PanelKey, { def: number; min: number; ma
   history: { def: 330, min: 260, max: 720 },
   forward: { def: 330, min: 260, max: 720 },
   tmux: { def: 330, min: 260, max: 720 },
+  agent: { def: 320, min: 260, max: 640 },
   adb: { def: 330, min: 260, max: 720 },
   mirror: { def: 360, min: 240, max: 900 },
 };
@@ -99,6 +102,8 @@ export const UI_DEFAULTS: UiState = {
   monitorAlerts: MONITOR_ALERT_DEFAULTS,
   portForwardOpen: false,
   tmuxOpen: false,
+  agentOpen: false,
+  agentTasks: true,
   panelWidths: {},
 };
 
@@ -167,6 +172,8 @@ export function usePersistentUiState(persist: boolean) {
     setMonitorAlerts: set("monitorAlerts"),
     setPortForwardOpen: set("portForwardOpen"),
     setTmuxOpen: set("tmuxOpen"),
+    setAgentOpen: set("agentOpen"),
+    setAgentTasks: set("agentTasks"),
     setPanelWidth: (key: PanelKey, width: number) =>
       setUi((cur) => ({ ...cur, panelWidths: { ...cur.panelWidths, [key]: clampPanelWidth(key, width) } })),
   };

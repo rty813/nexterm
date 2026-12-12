@@ -74,6 +74,7 @@ import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandW
 import { hostFromOsc7, hostFromPrompt, hostFromTitle } from "../utils/hostname";
 import { cwdFromOsc7 } from "../utils/sftpPaths";
 import { paneCwd } from "../utils/paneCwd";
+import { withFooter } from "../utils/agentUsage";
 import { canInjectShellIntegration, CommandTracker, type RunningCommand } from "../utils/runningCommand";
 import { anyInstalled, posixHookCommand, type HookStatus } from "../utils/agentHooks";
 import { TerminalSearch, type SearchOptionsState } from "./TerminalSearch";
@@ -745,6 +746,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       const p = parseOsc7501(data);
       if (!p) return true;
       hookSeen = p.state !== "clear";
+      agentScanPaused = p.state === "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
         p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, source: "hook", since: Date.now() }
@@ -775,6 +777,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         lines.push(buf.getLine(buf.baseY + y)?.translateToString(true) ?? "");
       }
       const prev = extrasRef.current.agentStates[leaf.paneId];
+      const publish = (status:AgentStatus) => {
+        const next = settingsRef.current.agentScreenDetect === false ? status : withFooter(status, lines);
+        if (next !== prev) extrasRef.current.onAgentState(leaf.paneId,next);
+      };
       if (prev?.app === "codex" && codexDetachedFromTerminal(lines, textBeforeCursor(term), buf.type === "normal")) {
         hookSeen = false;
         extrasRef.current.onAgentState(leaf.paneId, null);
@@ -787,13 +793,16 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         const guessed = detectFromScreen(lines, prev);
         const blocked = guessed?.state === "blocked";
         if (blocked !== (prev.state === "blocked")) {
-          extrasRef.current.onAgentState(leaf.paneId, {
+          publish({
             ...prev, state: blocked ? "blocked" : "working", kind: blocked ? "permission" : undefined, since: Date.now(),
           });
-        }
+        } else publish(prev);
         return;
       }
-      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") return;
+      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") {
+        if (prev) publish(prev);
+        return;
+      }
       const next = detectFromScreen(lines, prev);
       // On startup and between frames an explicitly resumed CLI can have a
       // blank screen. Keep the binding until a shell prompt or end marker.
@@ -802,7 +811,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         doneTimer = window.setTimeout(() => scanScreen(true), SCREEN_DONE_QUIET_MS);
         return;
       }
-      if (next !== prev) extrasRef.current.onAgentState(leaf.paneId, next ?? null);
+      if (next) publish(next);
+      else if (prev) extrasRef.current.onAgentState(leaf.paneId, null);
     };
     // Current host: OSC 7, the window title, or the prompt once output settles.
     const reportHost = (host: string | null) => host && extrasRef.current.onHostname(leaf.paneId, host);
@@ -2377,6 +2387,7 @@ function paneSliceEqual(a: TerminalPaneProps, b: TerminalPaneProps): boolean {
   const y = b.extras;
   return (
     x.commandWatches[id] === y.commandWatches[id] &&
+    x.agentStates[id] === y.agentStates[id] &&
     x.logPaths[id] === y.logPaths[id] &&
     x.pausedLogs[id] === y.pausedLogs[id] &&
     x.syncChannels[id] === y.syncChannels[id] &&

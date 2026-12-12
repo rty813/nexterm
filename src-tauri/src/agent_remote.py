@@ -63,6 +63,13 @@ def blocks(row, meta):
     if kind == "session_meta":
         p = row["payload"]
         meta.update(id=p["id"], cwd=p.get("cwd", ""), branch=(p.get("git") or {}).get("branch"))
+        parent = p.get("parent_thread_id")
+        source = p.get("source")
+        if not parent and isinstance(source, dict):
+            spawn = ((source.get("subagent") or {}).get("thread_spawn") or {})
+            parent = spawn.get("parent_thread_id")
+        if parent:
+            meta["parentId"] = parent
     elif kind == "turn_context":
         p = row["payload"]
         meta.update(model=p.get("model"), effort=p.get("effort"))
@@ -75,8 +82,10 @@ def blocks(row, meta):
         if p.get("type") == "token_count":
             info = p.get("info") or {}
             stats = info.get("last_token_usage") or {}
-            meta.update(used=stats.get("total_tokens"), window=info.get("model_context_window"),
-                        input=stats.get("input_tokens"), output=stats.get("output_tokens"))
+            for key, val in (("used",stats.get("total_tokens")),("window",info.get("model_context_window")),
+                             ("input",stats.get("input_tokens")), ("output",stats.get("output_tokens"))):
+                if val is not None:
+                    meta[key] = val
             pct = ((p.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
             if pct is not None:
                 meta["quota"] = str(pct) + "% used"
@@ -142,23 +151,26 @@ def database(path):
     return conn
 
 
-def candidates(app):
+def candidates(app, exact=None):
     if app in ("", "codex"):
         titles = {}
-        try:
-            for r in lines(CODEX / "session_index.jsonl", False):
-                titles[r.get("id")] = r.get("thread_name")
-        except OSError:
-            pass
+        if not exact:
+            try:
+                for r in lines(CODEX / "session_index.jsonl", False):
+                    titles[r.get("id")] = r.get("thread_name")
+            except OSError:
+                pass
         for root in (CODEX / "sessions", CODEX / "archived_sessions"):
             for f in root.rglob("rollout-*.jsonl"):
-                if allowed(f, root):
+                if (not exact or f.stem.endswith(exact)) and allowed(f, root):
                     sid = f.stem[-36:]
+                    if exact and sid != exact:
+                        continue
                     yield dict(app="codex", id=sid, title=titles.get(sid)), f, None
     if app in ("", "claude"):
         root = CLAUDE / "projects"
         for f in root.glob("*/*.jsonl"):
-            if allowed(f, root) and not f.name.startswith("agent-"):
+            if (not exact or f.stem == exact) and allowed(f, root) and not f.name.startswith("agent-"):
                 yield dict(app="claude", id=f.stem), f, None
     if app in ("", "agy"):
         agy_entries = {}
@@ -256,9 +268,9 @@ def query(req):
     brief = not details and not (q and req.get("fullText"))
     offset, limit = req.get("offset", 0), req.get("limit", 20)
     sessions = {}
-    for meta, path, oc in candidates(req.get("app") or ""):
+    for meta, path, oc in candidates(req.get("app") or "", req.get("id")):
         try:
-            if details and meta["id"] != req["id"]:
+            if req.get("id") and meta["id"] != req["id"]:
                 continue
             messages = collections.deque(maxlen=limit + offset + 1)
             hit = False
@@ -286,7 +298,7 @@ def query(req):
                     raise RuntimeError("No saved transcript")
                 end = max(0, len(messages) - offset)
                 return dict(messages=list(messages)[max(0, end-limit):end], more=end > limit)
-            if not re.fullmatch("[a-zA-Z0-9_-]{1,160}", meta.get("id") or ""):
+            if not re.fullmatch("[a-zA-Z0-9_.-]{1,256}", meta.get("id") or ""):
                 continue
             for key in ("model", "branch", "effort", "quota", "parentId"):
                 if key in meta and not isinstance(meta[key], str):

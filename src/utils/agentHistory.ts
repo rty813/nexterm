@@ -26,7 +26,7 @@ export interface HistoryMessage {
   time?: number;
 }
 export type HistoryRequest =
-  | { op: "list"; q?: string; fullText?: boolean; offset?: number; limit?: number }
+  | { op: "list"; q?: string; fullText?: boolean; offset?: number; limit?: number; app?:AgentApp; id?:string }
   | { op: "messages"; app: AgentApp; id: string; q?: string; offset?: number; limit?: number };
 export interface HistorySource {
   key: string; // Stable identity for bookmarks; pane IDs are transient.

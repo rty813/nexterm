@@ -4,11 +4,11 @@ Tab status tells you when Claude Code, Codex or Antigravity CLI (`agy`) needs at
 
 ## Agent workbench
 
-Click **Agent** in the title bar. Choose local history, a connected SSH or WSL pane in this window, or an online Nexterm node. SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
+Click **Agent** in the title bar to open the sidebar. Tasks and conversations share the sidebar, with saved width and open state. Choose local history, a connected SSH or WSL pane in this window, or an online Nexterm node. Expand or collapse the directory tree to browse projects. SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
 
-Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to read saved messages, expand tool calls and diffs, or search within the conversation. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
+Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to open its details in a dialog, expand tool calls and diffs, or search within the conversation. Close the dialog to continue browsing the sidebar. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
 
-Double-click to focus a linked terminal or resume in the original environment. A closed session can also open in a split. Codex and Claude Code support forking. **Tasks** collects live agents across windows. Install or update status hooks and restart the CLI to link session IDs. The status bar shows model, effort, usage, speed and quota when available.
+Click **Resume** in the details dialog to focus a linked terminal or resume in the original environment. A closed session can also open in a split. Codex and Claude Code support forking. **Tasks** collects live agents across windows. Clicking a task focuses its terminal and keeps the sidebar open. Install or update status hooks and restart the CLI to link session IDs. The status bar shows model, effort, usage, speed and quota when available. Screen detection also reads model and context information from the CLI footer. Missing session links, pending usage and read errors have visible notices. Use the refresh button to retry.
 
 **Settings → Remote access** has a separate switch for read-only access to this computer’s Agent history from paired devices. It defaults to off. Saved conversations and tool output may contain private information. Use an updated relay web client. Single-tab shares have no history access.
 

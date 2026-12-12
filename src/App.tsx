@@ -65,6 +65,7 @@ import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
 import { AgentStatusBar } from "./components/AgentStatusBar";
 import { useAgentTasks } from "./hooks/useAgentTasks";
+import { mergeAgentStatus } from "./utils/agentUsage";
 import { findOpenPane, historySources, resumeConfig, sourceKey } from "./utils/agentHistory";
 import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
@@ -247,6 +248,8 @@ export const App: React.FC = () => {
     setMonitorAlerts,
     setPortForwardOpen,
     setTmuxOpen,
+    setAgentOpen,
+    setAgentTasks,
   } = usePersistentUiState(currentWindowLabel() === "main");
   const { sidebarOpen, sidebarWidth, senderOpen, historyOpen, filesOpen, monitorOpen, portForwardOpen, tmuxOpen } = ui;
   const monitorWidth = ui.monitorWidth;
@@ -2023,13 +2026,13 @@ export const App: React.FC = () => {
 
   const [tabMarks, setTabMarks] = useState<Record<string, TabMark>>({});
   const [agentStates, setAgentStates] = useState<Record<string, AgentStatus>>({});
-  const [hub, setHub] = useState<"tasks"|"history"|"current"|null>(null);
+  const [hubRequest,setHubRequest] = useState<{source:import("./utils/agentHistory").HistorySource;status:AgentStatus}>();
+  const closeAgentPanel = () => { setAgentOpen(false); setHubRequest(undefined); };
   const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
   const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
   const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
   const activeAgent = activeLeaf && agentStates[activeLeaf.paneId];
   const jumpAgent = (id: string) => {
-    setHub(null);
     setZoomedGroupId(null);
     activatePane(id);
     requestAnimationFrame(() => paneApis.current.get(id)?.focus());
@@ -2142,9 +2145,8 @@ export const App: React.FC = () => {
         delete next[paneId];
         return next;
       }
-      const sessionId = status.sessionId || (old?.app === status.app ? old.sessionId : undefined);
-      if (old && old.state === status.state && old.kind === status.kind && old.app === status.app && old.source === status.source && old.sessionId === sessionId) return prev;
-      return { ...prev, [paneId]: { ...status, sessionId } };
+      const next = mergeAgentStatus(old,status);
+      return next===old ? prev : { ...prev, [paneId]: next };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -3140,7 +3142,10 @@ export const App: React.FC = () => {
       <TitleBar
         title={windowTitle}
         status={!locked && <>
-          <button className="hub-launcher" onClick={()=>setHub(waiting ? "tasks" : "history")} title={t("hub.title")}>
+          <button className="hub-launcher" aria-pressed={ui.agentOpen} onClick={()=>{
+            if (ui.agentOpen) closeAgentPanel();
+            else { setAgentOpen(true); if (waiting) setAgentTasks(true); }
+          }} title={t("hub.title")}>
             <HubIcon size={16}/> Agent
             {running > 0 && <span title={t("hub.running")}>{running}</span>}
             {waiting > 0 && <b title={t("hub.attention")}>{waiting}</b>}
@@ -3342,8 +3347,6 @@ export const App: React.FC = () => {
           />
           </div>
           {!focusMode && isMainWindow && <PluginViews location="panel" />}
-          {!locked && !focusMode && activeAgent && !plugins.active.tab &&
-            <AgentStatusBar status={activeAgent} source={currentSource || undefined} open={()=>setHub("current")}/>}
 
           {!focusMode && quickBarOpen && (
             <QuickBar
@@ -3357,8 +3360,33 @@ export const App: React.FC = () => {
               onManage={(target) => setQuickManager(target ?? {})}
             />
           )}
+          {!locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
+            <AgentStatusBar key={activeLeaf.paneId} paneId={activeLeaf.paneId} status={activeAgent} source={currentSource || undefined}
+              open={status=>{
+                setAgentOpen(true);
+                if (currentSource) setHubRequest({status,source:currentSource});
+                else setAgentTasks(true);
+              }}/>}
         </main>
 
+        {ui.agentOpen && !nativeFullscreen && !locked && <React.Suspense fallback={null}>
+          <AgentHub sources={sources} leaves={agentLeaves} states={agentStates} initial={currentSource?.key ?? "local"}
+            tasks={ui.agentTasks} setTasks={setAgentTasks} activeId={activeLeaf?.paneId} resize={panelResize("agent")}
+            request={hubRequest} consume={()=>setHubRequest(undefined)} close={closeAgentPanel}
+            peers={peers} jump={focusAgent}
+            launch={(item, source, mode) => {
+              const open = findOpenPane(agentLeaves, agentStates, source, item);
+              if (open && mode !== "fork") return jumpAgent(open.paneId);
+              const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
+              if (peer && mode !== "fork") return focusAgent(peer.paneId);
+              const session = resumeConfig(source, item, mode === "fork", uid("quick"));
+              if (!session) return setToast(t("hub.invalid"));
+              const reuse = session.protocol === "ssh" ? source.leaf?.paneId : undefined;
+              const id = mode === "split" ? openSessionInSplit(session, "horizontal", undefined, reuse) : openSessionInNewTab(session, undefined, reuse);
+              if (mode !== "fork") onAgentState(id, {app:item.app, sessionId:item.id, state:"idle", since:Date.now(), source:"screen"});
+              setZoomedGroupId(null);
+            }}/>
+        </React.Suspense>}
         {monitorOpen && (
           <ServerMonitorPanel
             targets={monitorTargets}
@@ -3712,24 +3740,6 @@ export const App: React.FC = () => {
           onCancel={() => void backend.cancelUpdate()}
         />
       )}
-      {hub && !locked && <React.Suspense fallback={null}>
-        <AgentHub sources={sources} leaves={agentLeaves} states={agentStates} initial={currentSource?.key ?? "local"}
-          initialTasks={hub==="tasks"} current={hub==="current" && activeAgent || undefined} close={()=>setHub(null)}
-          peers={peers} jump={id=>{ setHub(null); focusAgent(id); }}
-          launch={(item, source, mode) => {
-            const open = findOpenPane(agentLeaves, agentStates, source, item);
-            if (open && mode !== "fork") return jumpAgent(open.paneId);
-            const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
-            if (peer && mode !== "fork") { setHub(null); return focusAgent(peer.paneId); }
-            const session = resumeConfig(source, item, mode === "fork", uid("quick"));
-            if (!session) return setToast(t("hub.invalid"));
-            const reuse = session.protocol === "ssh" ? source.leaf?.paneId : undefined;
-            const id = mode === "split" ? openSessionInSplit(session, "horizontal", undefined, reuse) : openSessionInNewTab(session, undefined, reuse);
-            if (mode !== "fork") onAgentState(id, {app:item.app, sessionId:item.id, state:"idle", since:Date.now(), source:"screen"});
-            setHub(null);
-            setZoomedGroupId(null);
-          }}/>
-      </React.Suspense>}
       {isMainWindow && !settingsModalOpen && <PluginUpdateNotice onOpen={() => { setSettingsTab("plugins"); setSettingsModalOpen(true); }} />}
 
       {shareDialogLeaf && <ShareDialog paneId={shareDialogLeaf.paneId} title={tabTitle(shareDialogLeaf)} />}

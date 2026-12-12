@@ -34,6 +34,26 @@ class AgentSources(unittest.TestCase):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("\n".join(json.dumps(d) for d in rows), encoding="utf8")
 
+    def test_exact_session_metadata_and_partial_token_events(self):
+        sid = "12345678-1234-1234-1234-123456789123"
+        self.write(".codex/sessions/rollout-test-" + sid + ".jsonl",
+                   dict(type="session_meta", payload=dict(id=sid, cwd="/src/project",
+                        source=dict(subagent=dict(thread_spawn=dict(parent_thread_id="parent"))))),
+                   dict(type="turn_context", payload=dict(model="gpt-6.3-astra", effort="high")),
+                   dict(type="event_msg", payload=dict(type="token_count", info=dict(
+                        model_context_window=258400, last_token_usage=dict(total_tokens=75890, input_tokens=70000, output_tokens=5890)))),
+                   dict(type="event_msg", payload=dict(type="token_count", info=None)))
+        self.write(".codex/sessions/rollout-unrelated.jsonl",
+                   dict(type="session_meta", payload=dict(id="unrelated", cwd="/other")))
+        self.write(".claude/projects/demo/" + sid + ".jsonl",
+                   dict(type="user", cwd="/claude", message=dict(content="hi")))
+        result = self.query(op="list", app="codex", id=sid, limit=1)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["sessions"][0]["model"], "gpt-6.3-astra")
+        self.assertEqual(result["sessions"][0]["used"], 75890)
+        self.assertEqual(result["sessions"][0]["parentId"], "parent")
+        self.assertEqual(self.query(op="list", app="codex", id="missing")["total"], 0)
+
     def test_readers(self):
         sid = "12345678-1234-1234-1234-123456789123"
         self.write(".codex/sessions/2026/12/rollout-test-" + sid + ".jsonl",

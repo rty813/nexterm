@@ -29,6 +29,8 @@ enum App {
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     List {
+        app: Option<App>,
+        id: Option<String>,
         q: Option<String>,
         #[serde(rename = "fullText", default)]
         full_text: bool,
@@ -131,17 +133,25 @@ fn execute(request: Value, homes: &catalog::Homes, cache: &Mutex<Cache>) -> Resu
     let lock = || cache.lock().unwrap_or_else(|e| e.into_inner());
     match request {
         Request::List {
+            app,
+            id,
             q,
             full_text,
             offset,
             limit,
         } => {
             let q = search(q)?;
-            let catalog = lock().scan(homes, None);
+            if id.as_ref().is_some_and(|value| !valid_id(value)) {
+                return Err("agent_history.invalid_id".into());
+            }
+            let catalog = lock().scan(homes, app);
             let mut entries: Vec<_> = catalog
                 .into_values()
                 .filter(|entry| {
                     let s = &entry.session;
+                    if id.as_ref().is_some_and(|key| key != &s.id) {
+                        return false;
+                    }
                     q.is_empty()
                         || [
                             s.id.as_str(),

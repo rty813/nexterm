@@ -55,6 +55,18 @@ fn claude(s: &str) -> Value {
 }
 
 #[test]
+fn exact_metadata_filters_app_and_session() {
+    let f = Fixture::new(App::Codex);
+    f.file("sessions/rollout-a.jsonl", &[json!({"type":"session_meta","payload":{"id":"a","cwd":"/a"}})]);
+    f.file("sessions/rollout-b.jsonl", &[json!({"type":"session_meta","payload":{"id":"b","cwd":"/b"}})]);
+    let page = f.run(json!({"op":"list","app":"codex","id":"a","limit":1}));
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["sessions"][0]["id"], "a");
+    assert_eq!(f.run(json!({"op":"list","app":"claude","id":"a"}))["total"], 0);
+    assert_eq!(f.run(json!({"op":"list","app":"codex","id":"missing"}))["total"], 0);
+}
+
+#[test]
 fn codex_index_token_count_private_data_and_paging() {
     let f = Fixture::new(App::Codex);
     f.file(

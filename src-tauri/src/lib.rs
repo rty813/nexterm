@@ -1027,23 +1027,10 @@ async fn ssh_exec(ctx: State<'_, AppContext>, instance_id: String, command: Stri
 #[tauri::command]
 async fn wsl_agent_exec(ctx: State<'_, AppContext>, instance_id: String, command: String) -> Result<String, String> {
     let runtime = ctx.connections.pane_runtime(&instance_id).ok_or("该窗格没有活动的连接")?;
-    if runtime.protocol != "wsl" || runtime.status != "connected" {
+    if runtime.protocol != "wsl" || runtime.on_node || runtime.status != "connected" {
         return Err("该窗格不是已连接的 WSL 会话".into());
     }
-    let mut child = tokio::process::Command::new("wsl.exe");
-    child.args(["--exec", "sh", "-c", &command]);
-    #[cfg(windows)]
-    child.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    child.kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), child.output())
-        .await.map_err(|_| "WSL 命令执行超时".to_string())?
-        .map_err(|e| format!("无法启动 WSL: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("WSL 命令失败: {}", if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }));
-    }
-    Ok(stdout)
+    agent::wsl_script(&command).await
 }
 
 /// Integration markers observed on a connection, queried when opening its menu.

@@ -226,9 +226,55 @@ pub fn write_local(w: LocalHookWrite) -> Result<(), String> {
     Ok(())
 }
 
+/// Hook settings can easily exceed CreateProcessW's 32,767 UTF-16 code unit
+/// limit. Stream the POSIX script to sh and drain both pipes concurrently.
+pub async fn wsl_script(script: &str) -> Result<String, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let mut cmd = tokio::process::Command::new("wsl.exe");
+    // Read to EOF before running the script. WSL's pipe forwarding can stall
+    // when a large script starts producing output while stdin is still full.
+    cmd.args(["--exec", "sh", "-c", "nexterm_script=$(cat) || exit 1; printf '%s\\n' \"$nexterm_script\" | sh"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动 WSL: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("WSL 标准输入不可用")?;
+    let line = format!("{}\n", script.replace("\r\n", "\n"));
+    let (sent, result) = tokio::time::timeout(std::time::Duration::from_secs(30), async move {
+        let write = async move {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.shutdown().await?;
+            drop(stdin);
+            Ok::<_,std::io::Error>(())
+        };
+        tokio::join!(write, child.wait_with_output())
+    }).await.map_err(|_| "WSL 命令执行超时")?;
+    let output = result.map_err(|e| format!("读取 WSL 输出失败: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("WSL 命令失败: {}", if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }));
+    }
+    sent.map_err(|e| format!("向 WSL 发送脚本失败: {e}"))?;
+    Ok(stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires a working default WSL distro"]
+    async fn large_wsl_script_and_output() {
+        let payload = "abcd".repeat(32768);
+        let cmd = format!("printf '%s' '{}'\r\n# {}\r\nprintf '%s' done", payload, payload);
+        let result = wsl_script(&cmd).await.unwrap();
+        assert_eq!(result.len(), payload.len()+4);
+        assert!(result.ends_with("done"));
+    }
 
     #[test]
     fn parses_hook_requests() {
