@@ -122,30 +122,33 @@
 
 ## 性能
 
-采用 WindTerm 官方[吞吐测试方法](https://github.com/kingToolbox/WindTerm#terminal-performance)对比（耗时越短越好；Nexterm 默认开启完整回滚历史）：
+与 WindTerm 2.7.0、NyaTerm 2.1.0 在同一台机器上对比。三款都连本机 WSL，统一 40×120 网格（每轮前后用 `stty size` 核对）、Consolas 14 px；Nexterm 开启完整历史（默认）。数值为 3 次平均，越高越好：
 
-| 测试项 | Nexterm | WindTerm 2.7.0 |
-| --- | --- | --- |
-| `cat` 100 MB 随机 base64 文本 | 5.53 s | **4.98 s** |
-| `seq 1 1000000` | **1.43 s** | 2.04 s |
-| `seq 1 2000000` | **2.23 s** | 2.97 s |
-| `seq 1 5000000` | 5.38 s | **4.73 s** |
-| `seq 1 10000000` | 10.15 s | **7.54 s** |
+| 测试（吞吐 MB/s） | Nexterm | WindTerm 2.7.0 | NyaTerm 2.1.0 |
+| --- | --- | --- | --- |
+| 132 MB 随机 base64 文本 | **16.8** | 2.9 | 5.4 |
+| `seq 1 3000000`（短行滚屏） | **6.0** | 0.43 | 5.8 |
+| 88 MB 256 色文本 | **17.9** | 1.8 | 7.2 |
+| 51 MB 中日韩宽字符 | **20.5** | 2.2 | 1.2 |
+| DSR 往返延迟（越低越好） | 3.08 ms | **0.45 ms** | 31.2 ms |
 
-内存占用（整个进程树专用工作集，含 WebView2）：
+内存（整个进程树私有内存，含 WebView2；越低越好）与启动时间：
 
-| 状态 | Nexterm | WindTerm 2.7.0 |
-| --- | --- | --- |
-| 空闲，打开一个会话 | 218 MB | **43 MB** |
-| 输出 `seq 1 1000000` 后 | 峰值 350 MB，稳定后 248 MB | **75 MB** |
+| 状态 | Nexterm | WindTerm 2.7.0 | NyaTerm 2.1.0 |
+| --- | --- | --- | --- |
+| 空闲，打开一个会话 | 594 MB | **168 MB** | 230 MB |
+| 连续输出约 400 MB 时峰值 | 791 MB | **189 MB** | 249 MB |
+| 输出结束 30 秒后 | 586 MB | **185 MB** | 226 MB |
+| 启动到窗口出现 | 0.86 s | 1.07 s | **0.39 s** |
 
 <details>
-<summary>测试环境、内存分析与复现方式</summary>
+<summary>测试环境、结论与复现方式</summary>
 
-- **内存去向**：约 170 MB 为 WebView2 固定开销；xterm.js 仅保留最近 1 万行，更早内容压缩存在后端（输出 `seq 1 1000000` 后 `nexterm.exe` 本身约占 20 MB），峰值主要为待回收的 JS 垃圾。
-- **完整历史开销**：后端独立线程解析并压缩输出，高吞吐时约多占 1 个 CPU 核心；连续单次测 `seq 1 10000000`，开启 8.9 s、关闭 8.7 s。
-- **测试环境**：AMD Ryzen 7 5700G / 32 GB RAM / Windows，经 Telnet 连接本机 WSL，同窗口尺寸，预热 1 次后取 3 次中位数（DSR 回包计时；WindTerm 不回复 DSR，按 CPU 回落空闲计时）。
-- **复现**：在被测终端运行 [`bench/bench.sh`](bench/bench.sh)，在 Windows 上运行 [`bench/mem.ps1`](bench/mem.ps1)。
+- **结论**：Nexterm 吞吐四项都最快，换成 24×80 网格后排名不变；WindTerm 响应延迟最低、内存最省；NyaTerm 启动最快，延迟明显偏高。
+- **内存去向**：Nexterm 的基线主要是 WebView2；xterm.js 只保留最近 1 万行，更早的内容压缩存在后端（每窗格内存上限 32 MB，超出部分加密写入临时文件），所以大量输出后内存回落到起点附近，不会持续增长。
+- **测试环境**：AMD Ryzen 7 5700G / 32 GB RAM / Windows 11。测试时整机内存占用较高（78%～88%），WindTerm 和 NyaTerm 部分测试单次波动较大，吞吐的倍数差距看量级即可。
+- **完整报告**：[`bench/results/2026-12-11/REPORT.zh-CN.md`](bench/results/2026-12-11/REPORT.zh-CN.md)（含 24×80 对比轮、各次数据和原始 CSV）。
+- **复现**：在被测终端运行 [`bench/compare.sh`](bench/compare.sh)，在 Windows 上运行 [`bench/mem-all.ps1`](bench/mem-all.ps1)。
 
 </details>
 
