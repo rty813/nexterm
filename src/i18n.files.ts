@@ -93,6 +93,9 @@ const FILES_EN: typeof FILES_ZH = {
 
 const EXPLORER_ZH = {
   local: "本地",
+  dualPane: "显示或隐藏本地栏",
+  quickAccess: "快速访问",
+  resetSplit: "拖动调整宽度，双击恢复等宽",
   drives: "此电脑",
   uploadShort: "上传",
   uploadSelected: "上传选中的项目到右侧当前文件夹",
@@ -132,6 +135,9 @@ const EXPLORER_ZH = {
 
 const EXPLORER_EN: typeof EXPLORER_ZH = {
   local: "Local",
+  dualPane: "Show or hide the local pane",
+  quickAccess: "Quick access",
+  resetSplit: "Drag to resize, double-click for equal widths",
   drives: "This PC",
   uploadShort: "Upload",
   uploadSelected: "Upload the selection to the folder on the right",
