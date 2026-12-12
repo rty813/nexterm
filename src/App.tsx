@@ -63,6 +63,12 @@ import { lastQuickValues, quickBuiltinValue, quickPayload, quickVariables, remem
 import { QuickVarsDialog, type QuickVarsRequest } from "./components/QuickVarsDialog";
 import { syncTargets } from "./utils/syncInput";
 import { SessionModal } from "./components/SessionModal";
+import { AgentStatusBar } from "./components/AgentStatusBar";
+import { useAgentTasks } from "./hooks/useAgentTasks";
+import { useAgentLive } from "./hooks/useAgentLive";
+import { mergeAgentStatus } from "./utils/agentUsage";
+import { findOpenPane, historySources, projectTerminalConfig, resumeConfig, sourceKey } from "./utils/agentHistory";
+import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
 import { SessionManager } from "./components/SessionManager";
 import { CredentialManager } from "./components/CredentialManager";
@@ -88,6 +94,7 @@ import { shareStore, useShareStore } from "./services/shares";
 import { nodeStore, useNodeStore } from "./services/nodes";
 import { NodeConnectDialog } from "./components/NodeConnectDialog";
 import { SenderPanel } from "./components/SenderPanel";
+import { BatchTasks } from "./components/BatchTasks";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { TmuxPanel, type TmuxTarget } from "./components/TmuxPanel";
 import { commandHistory, historyKeyOf } from "./utils/commandHistory";
@@ -208,6 +215,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   wheelScrollLines: 3,
 };
 
+const AgentHub = React.lazy(() => import("./components/AgentHub"));
+
 export const App: React.FC = () => {
   const { t, i18n } = useTranslation();
   const [sessions, setSessions] = useState<SessionConfig[]>([]);
@@ -244,6 +253,7 @@ export const App: React.FC = () => {
     setCollapsedSessionPaths,
     setMonitorIntervalMs,
     setMonitorAlerts,
+    setAgentTasks,
   } = usePersistentUiState(currentWindowLabel() === "main");
   const [senderRunning, setSenderRunning] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -333,6 +343,7 @@ export const App: React.FC = () => {
   const [tmuxPaneId, setTmuxPaneId] = useState<string | null>(null);
   const [previews, setPreviews] = useState<PreviewRequest[]>([]);
   const [senders, setSenders] = useState<SenderItem[]>([]);
+  const [batchTasksOpen, setBatchTasksOpen] = useState(false);
   /** paneId -> log paused. */
   const [pausedLogs, setPausedLogs] = useState<Record<string, boolean>>({});
 
@@ -418,6 +429,7 @@ export const App: React.FC = () => {
     });
 
     const unlistenStatePromise = backend.onTerminalState((payload) => {
+      if (payload.status === "disconnected" || payload.status === "error") onAgentState(payload.instanceId, null);
       setWs((prev) => {
         const root = updateLeaf(prev.root, payload.instanceId, (leaf) => ({
           ...leaf,
@@ -658,8 +670,8 @@ export const App: React.FC = () => {
 
   /** Open a session in a new split group beside the active group. */
   const openSessionInSplit = useCallback(
-    (session: SessionConfig, direction: SplitDirection = "horizontal", besideGroupId?: string) => {
-      const leaf = makeLeafFromSession(session);
+    (session: SessionConfig, direction: SplitDirection = "horizontal", besideGroupId?: string, reuseFrom?: string) => {
+      const leaf = { ...makeLeafFromSession(session), ...(reuseFrom ? {reuseFrom} : {}) };
       const group = makeGroup(leaf);
       setWs((prev) => {
         if (!prev.root) return { root: group, activeGroupId: group.id };
@@ -673,6 +685,7 @@ export const App: React.FC = () => {
           activeGroupId: group.id,
         };
       });
+      return leaf.paneId;
     },
     []
   );
@@ -990,6 +1003,7 @@ export const App: React.FC = () => {
   const toggleSidebar = (side: DockSide) => setSidebarLayout(cur => toggleSide(cur, side, layout[side]));
   const toggleTool = (id: string) => {
     const visible = isPanelVisible(displayed, id);
+    if (id === "agent" && !visible && waiting) setAgentTasks(true);
     if (!visible && adbDefault) {
       if (id === "mirror" && !mirrorPaneId) setMirrorPaneId(adbDefault);
       if (id === "adb" && !adbPanelPaneId) setAdbPanelPaneId(adbDefault);
@@ -1219,6 +1233,8 @@ export const App: React.FC = () => {
     if (!leaf) return null;
     return {
       leaf: { ...leaf, attached: true, restoreContent: serializePane(paneId) },
+      cwd: paneCwd.get(paneId),
+      agent: agentStates[paneId],
       logPath: logPaths[paneId] ?? null,
       syncChannel: syncChannels[paneId] ?? null,
     };
@@ -1228,6 +1244,7 @@ export const App: React.FC = () => {
   /** Drop a tab from this window without closing its connection. */
   const detachPane = (paneId: string) => {
     terminalBus.clearPane(paneId);
+    paneCwd.forget(paneId);
     paneApis.current.delete(paneId);
     setWs((prev) => {
       const root = removeTab(prev.root, paneId);
@@ -1279,6 +1296,8 @@ export const App: React.FC = () => {
     if (!leaves.length) return;
     setWs((prev) => placeLeaves(prev.root, leaves, zone, prev.activeGroupId, { group: uid("group"), split: uid("split") }));
     for (const p of packs) {
+      if (p.cwd) paneCwd.set(p.leaf.paneId, p.cwd);
+      if (p.agent) setAgentStates(prev=>({...prev,[p.leaf.paneId]:p.agent}));
       if (p.logPath) setLogPaths((m) => ({ ...m, [p.leaf.paneId]: p.logPath! }));
       if (p.syncChannel) setSyncChannels((m) => ({ ...m, [p.leaf.paneId]: p.syncChannel as SyncChannel }));
     }
@@ -1864,6 +1883,12 @@ export const App: React.FC = () => {
       case "view.history":
         toggleTool("history");
         return true;
+      case "view.agentHistory":
+        setHubRequest(undefined);
+        openPanel("agent");
+        setAgentTasks(false);
+        setHistoryFocus(n=>n+1);
+        return true;
       case "view.files":
         setFilesPaneId(null);
         toggleTool("files");
@@ -2048,6 +2073,26 @@ export const App: React.FC = () => {
 
   const [tabMarks, setTabMarks] = useState<Record<string, TabMark>>({});
   const [agentStates, setAgentStates] = useState<Record<string, AgentStatus>>({});
+  const [hubRequest,setHubRequest] = useState<{source:import("./utils/agentHistory").HistorySource;status:AgentStatus}>();
+  const [historyFocus,setHistoryFocus] = useState(0);
+  const agentVisible = !locked && !nativeFullscreen && isPanelVisible(displayed,"agent");
+  useEffect(() => {
+    if (!agentVisible) { setHubRequest(undefined); setHistoryFocus(0); }
+  }, [agentVisible]);
+  const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
+  const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
+  const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
+  const live = useAgentLive(agentLeaves,sources,agentStates,activeLeaf?.paneId,locked);
+  const activeAgent = activeLeaf && live.tasks[activeLeaf.paneId];
+  const jumpAgent = (id: string) => {
+    setZoomedGroupId(null);
+    activatePane(id);
+    requestAnimationFrame(() => paneApis.current.get(id)?.focus());
+  };
+  const {peers, focus:focusAgent} = useAgentTasks(agentLeaves,live.tasks,locked,jumpAgent);
+  const allAgents = [...Object.values(agentStates),...peers.map(p=>p.status)];
+  const waiting = allAgents.filter(s => ["blocked","done","error"].includes(s.state)).length;
+  const running = allAgents.filter(s => s.state === "working").length;
   const [winFocused, setWinFocused] = useState(() => document.hasFocus());
   useEffect(() => {
     const on = () => setWinFocused(true);
@@ -2152,8 +2197,8 @@ export const App: React.FC = () => {
         delete next[paneId];
         return next;
       }
-      if (old && old.state === status.state && old.kind === status.kind && old.app === status.app && old.source === status.source) return prev;
-      return { ...prev, [paneId]: status };
+      const next = mergeAgentStatus(old,status);
+      return next===old ? prev : { ...prev, [paneId]: next };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2466,13 +2511,13 @@ export const App: React.FC = () => {
       if (!findLeaf(wsRef.current.root, p.paneId)) return;
       onAgentState(
         p.paneId,
-        p.state === "clear" ? null : { state: p.state as AgentState, kind: p.kind || undefined, app: normalizeApp(p.app), source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state as AgentState, kind: p.kind || undefined, app: normalizeApp(p.app), sessionId: p.sessionId, source: "hook", since: Date.now() }
       );
     });
     return () => void un.then((f) => f());
   }, [onAgentState]);
 
-  const { agentHookStatus, agentHooks } = useAgentHooks(setToast);
+  const { agentHookStatus, agentHooks, claudeContext } = useAgentHooks(setToast);
 
   /** X / Y / ZModem from the pane menu. */
   const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => {
@@ -2607,6 +2652,7 @@ export const App: React.FC = () => {
     onAuthPrompt,
     onInjectShellIntegration: (paneId) => injectShellIntegration(paneId),
     onAgentHooks: (leaf, install) => void agentHooks(leaf, install),
+    onClaudeContext: (leaf) => void claudeContext(leaf),
     agentHookStatus: (leaf, fresh) => agentHookStatus(leaf, fresh),
     onToast: (message) => setToast(message),
     onAddOnekey: (paneId) => setCredentialsOpen({ paneId, name: findLeaf(wsRef.current.root, paneId)?.session.label ?? "" }),
@@ -3125,6 +3171,38 @@ export const App: React.FC = () => {
   runQuickCommandRef.current = runQuickCommand;
 
   const panelContent: PanelContent = {
+    agent: (visible) => !locked && (
+      <React.Suspense fallback={null}>
+        <AgentHub visible={visible} sources={sources} leaves={agentLeaves} states={live.tasks} initial={currentSource?.key ?? "local"}
+          searchFocus={historyFocus}
+          link={(paneId,item)=>setAgentStates(prev=>{
+            const s=prev[paneId];
+            if (!s || s.sessionId || s.app!==item.app) return prev;
+            return {...prev,[paneId]:{...s,manual:true,sessionId:item.id}};
+          })}
+          tasks={ui.agentTasks} setTasks={setAgentTasks} activeId={activeLeaf?.paneId}
+          request={hubRequest} consume={()=>setHubRequest(undefined)}
+          peers={peers} jump={focusAgent}
+          openProject={(source,dir,label)=>{
+            const session=projectTerminalConfig(source,dir,label,uid("quick"));
+            if (!session) return setToast(t("hub.invalidDir"));
+            openSessionInNewTab(session,undefined,session.protocol==="ssh" ? source.leaf?.paneId : undefined);
+            setZoomedGroupId(null);
+          }}
+          launch={(item, source, mode) => {
+            const open = findOpenPane(agentLeaves, live.tasks, source, item);
+            if (open && mode !== "fork") return jumpAgent(open.paneId);
+            const peer = peers.find(p=>p.key === source.key && p.status.app === item.app && p.status.sessionId === item.id);
+            if (peer && mode !== "fork") return focusAgent(peer.paneId);
+            const session = resumeConfig(source, item, mode === "fork", uid("quick"));
+            if (!session) return setToast(t("hub.invalid"));
+            const reuse = session.protocol === "ssh" ? source.leaf?.paneId : undefined;
+            const id = mode === "split" ? openSessionInSplit(session, "horizontal", undefined, reuse) : openSessionInNewTab(session, undefined, reuse);
+            if (mode !== "fork") onAgentState(id, {app:item.app, sessionId:item.id, state:"idle", since:Date.now(), source:"screen"});
+            setZoomedGroupId(null);
+          }}/>
+      </React.Suspense>
+    ),
     sessions: (visible) => (
       <SessionSidebar
         visible={visible}
@@ -3307,7 +3385,18 @@ export const App: React.FC = () => {
       {isMainWindow && <PluginHost locked={locked} />}
       <TitleBar
         title={windowTitle}
-        status={isMainWindow && !locked && <PluginBadges />}
+        status={!locked && <>
+          {!nativeFullscreen && (waiting > 0 || running > 0) && <button className="hub-launcher"
+            aria-pressed={agentVisible && ui.agentTasks} onClick={()=>{
+              if (agentVisible && ui.agentTasks) toggleTool("agent");
+              else { openPanel("agent"); setAgentTasks(true); }
+            }} title={t("hub.tasks")}>
+            <HubIcon size={16}/> Agent
+            {running > 0 && <span title={t("hub.running")}>{running}</span>}
+            {waiting > 0 && <b title={t("hub.attention")}>{waiting}</b>}
+          </button>}
+          {isMainWindow && <PluginBadges />}
+        </>}
         pinned={Boolean(settings.alwaysOnTop)}
         onTogglePin={() => saveSettings({ ...settingsRef.current, alwaysOnTop: !settingsRef.current.alwaysOnTop })}
       >
@@ -3347,6 +3436,7 @@ export const App: React.FC = () => {
             onOpenPalette={() => setPaletteOpen(true)}
             quickHistory={quickHistory}
             keymap={keymap}
+            onOpenBatchTasks={() => setBatchTasksOpen(true)}
             remoteEnabled={remoteOf(settings).enabled}
             remoteConfigured={Boolean(remoteOf(settings).relayUrl.trim())}
             onToggleRemote={() => {
@@ -3384,6 +3474,7 @@ export const App: React.FC = () => {
         keymap={keymap}
         suppressed={nativeFullscreen}
         badges={{
+          agent: waiting ? "warn" : running ? "busy" : "",
           monitor: monitorAlertLevel,
           mirror: recording ? "recording" : "",
           sender: senderRunning ? "busy" : "",
@@ -3442,6 +3533,17 @@ export const App: React.FC = () => {
               onManage={(target) => setQuickManager(target ?? {})}
             />
           )}
+          {!locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
+            <AgentStatusBar key={activeLeaf.paneId} status={activeAgent} record={live.active} retry={live.canRetry?live.retry:undefined}
+              unlink={()=>setAgentStates(prev=>{
+                const s=prev[activeLeaf.paneId];
+                return s?.manual ? {...prev,[activeLeaf.paneId]:{...s,manual:undefined,sessionId:undefined}} : prev;
+              })}
+              open={status=>{
+                openPanel("agent");
+                if (currentSource) setHubRequest({status,source:currentSource});
+                else setAgentTasks(true);
+              }}/>}
         </main>
 
       </SidebarWorkspace>
@@ -3503,6 +3605,7 @@ export const App: React.FC = () => {
           initialTab={settingsTab}
           sessions={sessions}
           onAgentHooksLocal={(install) => agentHooks(null, install)}
+          onClaudeContext={()=>claudeContext(null)}
           localHookStatus={() => agentHookStatus(null)}
           onTestNotification={() => void backend.showNotification(t("agent.notify.done", { app: "Claude Code" }), t("agent.testNotifyBody"), "test")}
           onInstallUpdate={(info) => void installUpdateRef.current(info)}
@@ -3780,6 +3883,12 @@ export const App: React.FC = () => {
         />
       )}
 
+      <BatchTasks
+        open={batchTasksOpen}
+        sessions={sessions}
+        connected={allLeaves(ws.root).filter((leaf) => leaf.session.protocol === "ssh" && leaf.status === "connected").map((leaf) => ({ paneId: leaf.paneId, session: leaf.session }))}
+        onClose={() => setBatchTasksOpen(false)}
+      />
       <HostKeyDialog
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}

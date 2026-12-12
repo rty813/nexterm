@@ -23,6 +23,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "view.portForward", group: "view", defaultKey: "Ctrl+Shift+P" },
   { id: "view.sender", group: "view", defaultKey: "Alt+S" },
   { id: "view.history", group: "view", defaultKey: "Alt+H" },
+  { id: "view.agentHistory", group: "view", defaultKey: "Ctrl+Shift+H" },
   { id: "view.files", group: "view", defaultKey: "Ctrl+Shift+O" },
   { id: "view.serverMonitor", group: "view", defaultKey: "" },
   { id: "adb.mirror", group: "view", defaultKey: "Ctrl+Shift+K" },

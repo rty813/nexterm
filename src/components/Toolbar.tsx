@@ -5,6 +5,7 @@ import {
   Columns2,
   Command,
   Ellipsis,
+  Layers,
   Maximize2,
   Minimize2,
   PanelLeft,
@@ -58,6 +59,7 @@ interface ToolbarProps {
   onReconnectActive: () => void;
   onDisconnectActive: () => void;
   onOpenSettings: () => void;
+  onOpenBatchTasks: () => void;
   remoteEnabled: boolean;
   /** A relay address is saved; without one the button opens the remote settings. */
   remoteConfigured: boolean;
@@ -95,6 +97,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onReconnectActive,
   onDisconnectActive,
   onOpenSettings,
+  onOpenBatchTasks,
   remoteEnabled,
   remoteConfigured,
   onToggleRemote,
@@ -193,6 +196,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     const items = TOOLBAR_ITEMS.filter((i) => !show(i)).map((i) => overflowItem[i]).filter((x): x is MenuItem => Boolean(x));
     openMenu({ clientX: r.right - 220, clientY: r.bottom + 4 }, [
       ...items,
+      { label: t("batch.title"), onClick: onOpenBatchTasks },
       ...(items.length ? [{ type: "separator" } as MenuItem] : []),
       { label: t("toolbar.customize"), onClick: onCustomize },
       { type: "separator" },
@@ -365,6 +369,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </button>
         )}
 
+        <button type="button" className="icon-btn" onClick={onOpenBatchTasks} title={t("batch.title")} aria-label={t("batch.title")}>
+          <Layers size={15} />
+        </button>
         {show("remote") && (
           <button
             type="button"

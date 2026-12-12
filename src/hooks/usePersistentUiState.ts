@@ -8,6 +8,7 @@ import {
 
 export interface UiState {
   sidebarLayout: SidebarLayout;
+  agentTasks: boolean;
   quickBarOpen: boolean;
   /** Rows of chips the quick bar shows (dragged on its top edge). */
   quickBarRows: number;
@@ -31,6 +32,7 @@ export function normalizeMonitorInterval(n: unknown): number {
 
 export const UI_DEFAULTS: UiState = {
   sidebarLayout: defaultSidebarLayout(),
+  agentTasks: false,
   quickBarOpen: true,
   quickBarRows: 1,
   sidebarRecentOpen: true,
@@ -45,7 +47,7 @@ export function mergeUiState(cur: UiState, saved: unknown): UiState {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return cur;
   const src = saved as Record<string, unknown>;
   const next = { ...cur };
-  for (const key of ["quickBarOpen", "sidebarRecentOpen", "sidebarFrequentOpen"] as const) {
+  for (const key of ["quickBarOpen", "sidebarRecentOpen", "sidebarFrequentOpen", "agentTasks"] as const) {
     if (typeof src[key] === "boolean") next[key] = src[key];
   }
   if (Array.isArray(src.collapsedSessionPaths)) {
@@ -104,6 +106,7 @@ export function usePersistentUiState(persist: boolean) {
   return {
     ui,
     setSidebarLayout,
+    setAgentTasks: set("agentTasks"),
     setQuickBarOpen: set("quickBarOpen"),
     setQuickBarRows: set("quickBarRows"),
     setSidebarRecentOpen: set("sidebarRecentOpen"),

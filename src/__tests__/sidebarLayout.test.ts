@@ -9,6 +9,22 @@ const all = (layout: SidebarLayout) => [...layout.left.groups, ...layout.right.g
 const builtins = all(defaultSidebarLayout());
 const plugin = "plugin:example:hosts";
 
+it("restores an Agent stack on the left and reveals it from a hidden icon without resetting neighbors",()=>{
+  const initial=defaultSidebarLayout();
+  const split=movePanel(initial,"agent","left","left","after");
+  const [sessions,agent]=split.left.groups;
+  const sized=resizeGroups(split,"left",sessions.id,agent.id,0.65);
+  const saved=restoreSidebarLayout(JSON.parse(JSON.stringify(hidePanel(sized,"agent"))));
+  expect(isPanelVisible(saved,"agent")).toBe(false);
+  const shown=showPanel(saved,"agent");
+  expect(findPanel(shown,"agent")?.side).toBe("left");
+  expect(isPanelVisible(shown,"agent")).toBe(true);
+  expect(isPanelVisible(shown,"sessions")).toBe(true);
+  expect(shown.left.groups.map(g=>g.weight)).toEqual(sized.left.groups.map(g=>g.weight));
+  expect(all(shown).filter(id=>id==="agent")).toHaveLength(1);
+  expect(isPanelVisible(zoomLayout(shown,{left:agent.id}),"sessions")).toBe(false);
+});
+
 describe("sidebar layout", () => {
   it("switches tabs without changing either side's width and reopens the last active tab", () => {
     const start = defaultSidebarLayout();

@@ -30,6 +30,7 @@ describe("mergeUiState", () => {
   it.each([
     ["monitorOpen", "monitor", { monitorWidth: 420 }, 420],
     ["historyOpen", "history", { panelWidths: { history: 300.4 } }, 300],
+    ["agentOpen", "agent", { panelWidths: { agent: 420 } }, 420],
     ["portForwardOpen", "forward", { panelWidths: { forward: 410 } }, 410],
     ["tmuxOpen", "tmux", { panelWidths: { tmux: "bad" } }, 360],
   ] as const)("migrates legacy %s with its width", (key, id, settings, width) => {
@@ -38,6 +39,20 @@ describe("mergeUiState", () => {
     expect(isPanelVisible(sidebarLayout, id)).toBe(true);
     expect(findPanel(sidebarLayout, id)?.side).toBe("right");
     expect(sidebarLayout.right.width).toBe(width);
+  });
+
+  it("adds Agent to an older dock layout without taking focus or replacing the saved width", () => {
+    const saved = JSON.parse(JSON.stringify(UI_DEFAULTS.sidebarLayout));
+    const right=saved.right;
+    right.open=true;
+    right.width=386;
+    right.groups[0].panels=right.groups[0].panels.filter((id:string)=>id!=="agent");
+    const ui=mergeUiState(UI_DEFAULTS,{sidebarLayout:saved,agentOpen:true,agentTasks:true,panelWidths:{agent:512}});
+    expect(isPanelVisible(ui.sidebarLayout,"files")).toBe(true);
+    expect(findPanel(ui.sidebarLayout,"agent")?.side).toBe("right");
+    expect(ui.sidebarLayout.right.width).toBe(386);
+    expect(ui.agentTasks).toBe(true);
+    expect(mergeUiState(UI_DEFAULTS,{agentTasks:"true"}).agentTasks).toBe(false);
   });
 
   it("restores the old session sidebar separately and preserves the quick bar and monitor preferences", () => {

@@ -5,6 +5,7 @@ import { App } from "./App";
 import { MenuHost } from "./components/ContextMenu";
 import { TitleTooltip } from "./components/TitleTooltip";
 import "./styles/app.css";
+import "./styles/agentHub.css";
 import "./styles/sftp.css";
 import "./styles/sidebar.css";
 import { applyCachedThemeVars } from "./constants/themes";

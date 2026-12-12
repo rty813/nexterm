@@ -2,6 +2,28 @@
 
 Tab status tells you when Claude Code, Codex or Antigravity CLI (`agy`) needs attention. Connect the built-in MCP server when you want the tool to read output or interact with a session.
 
+## Agent workbench
+
+Select **Agent workbench** on the right activity bar or press `Ctrl+Shift+H` to search conversations. Drag the icon or title to either side, split the sidebar into groups, or join another group. With several groups on one side, double-click the title to maximize or restore it. The main window remembers placement, size and the selected tab. Clicking the Agent status below a terminal reveals the linked record in the current dock.
+
+Choose local history, a connected SSH or WSL pane, an online node, or **All connected sources**. **Recent** groups conversations by date. **Projects** combines subdirectories and worktrees of each Git repository and sorts ordinary folders by recent activity too. Each project starts with 20 conversations. Use **Load more** to see the next 20, or the button beside search to expand or collapse all projects. Use project actions to open a terminal or copy the folder path. Conversation actions let you resume or jump to a terminal.
+
+SSH and WSL require Python 3 with sqlite3. Nodes need an updated node program and shell access.
+
+Search Claude Code, Codex, Antigravity CLI and OpenCode conversations by title, path or branch. Enable full text to include message bodies and tool output. Stars and archives are local markers. Click a row to open its details in a dialog, expand tool calls and diffs, or search within the conversation. Close the dialog to continue browsing the sidebar. Long outputs are clipped, single lines over 4 MiB are skipped and some records have only a summary.
+
+Click **Resume** in the details dialog to focus a linked terminal or resume in the original environment. A closed session can also open in a split. Codex and Claude Code support forking. **Tasks** shows conversation names, working directories, terminals and states across windows. Clicking a task focuses its terminal and keeps the sidebar open.
+
+### Current context
+
+The status bar shows a ring for the percentage of context in use, with used and maximum token counts when available. Model, effort and quota depend on the CLI.
+
+- Install or update status hooks and restart the CLI. When no ID arrives for Codex, shell integration on Linux SSH and WSL can identify the rollout open in the foreground process. Screen detection can read a thread ID or match a unique conversation by exact title and directory.
+- If a session remains unlinked, click **Link a conversation** and open its details for the same host and CLI. Choose **Link to current pane**. Remove a manual link in the status bar. Returning to the shell or switching CLI clears the link.
+- Claude Code history may omit the context limit. Install the hooks, enable screen detection, choose **Toggle Claude context status line** in the pane's Agent hooks menu or **Settings → General** for local sessions, then restart Claude Code. Existing custom status lines are preserved. Toggle again to remove the Nexterm line.
+
+**Settings → Remote access** has a separate switch for read-only access to this computer’s Agent history from paired devices. It defaults to off. Saved conversations and tool output may contain private information. Use an updated relay web client. Single-tab shares have no history access.
+
 ## Connect a tool
 
 1. Open **Settings → General** or right-click a pane and choose **AI Control**.

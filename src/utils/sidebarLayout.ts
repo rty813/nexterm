@@ -29,7 +29,7 @@ export interface SidebarLayout {
 const sides = ["left", "right"] as const;
 const defaults: Record<Side, string[]> = {
   left: ["sessions", "history"],
-  right: ["files", "monitor", "sender", "forward", "tmux", "adb", "mirror"],
+  right: ["files", "monitor", "sender", "forward", "tmux", "agent", "adb", "mirror"],
 };
 const defaultWidth = { left: 268, right: 360 };
 const validPanel = (id: unknown): id is string =>
@@ -118,7 +118,7 @@ export function migrateSidebarLayout(src: Record<string, unknown>): SidebarLayou
   let layout = defaultSidebarLayout();
   if (typeof src.sidebarOpen === "boolean") layout.left.open = src.sidebarOpen;
   layout.left.width = widthOf("left", src.sidebarWidth);
-  const active = ["files", "monitor", "sender", "forward", "tmux", "history"]
+  const active = ["agent", "files", "monitor", "sender", "forward", "tmux", "history"]
     .find((id) => src[id === "forward" ? "portForwardOpen" : id + "Open"] === true);
   if (!active) return layout;
   if (active === "history") layout = movePanel(layout, active, "right", null, "inside");

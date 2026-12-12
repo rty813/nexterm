@@ -8,6 +8,9 @@ import { credentialResources } from "./i18n.credentials";
 import { onekeyResources } from "./i18n.onekey";
 import { nodeResources } from "./i18n.nodes";
 import { filesResources } from "./i18n.files";
+import { hubResources } from "./i18n.agentHub";
+import { batchResources } from "./i18n.batch";
+import { sftpSyncResources } from "./i18n.sftpSync";
 
 export const resources = {
   "zh-CN": {
@@ -220,6 +223,7 @@ export const resources = {
         "view.sessionManager": "打开会话管理器",
         "view.settings": "偏好设置",
         "view.portForward": "端口转发面板",
+        "view.agentHistory": "搜索 Agent 会话",
         "terminal.copy": "复制",
         "terminal.paste": "粘贴",
         "terminal.find": "查找",
@@ -915,6 +919,7 @@ export const resources = {
         "view.sessionManager": "Session Manager",
         "view.settings": "Preferences",
         "view.portForward": "Port Forwarding Panel",
+        "view.agentHistory": "Search Agent conversations",
         "terminal.copy": "Copy",
         "terminal.paste": "Paste",
         "terminal.find": "Find",
@@ -1411,6 +1416,9 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, dbResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, filesResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, batchResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, sftpSyncResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

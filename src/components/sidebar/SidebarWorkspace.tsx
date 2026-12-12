@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Activity, ArrowRightLeft, Boxes,
+  Activity, ArrowRightLeft, Bot, Boxes,
   Ellipsis, FolderOpen, History, Layers, PanelsTopLeft, Puzzle, Send, Smartphone, type LucideIcon,
 } from "lucide-react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
@@ -22,6 +22,7 @@ export const builtinPanels = {
   sender: [Send, "sender.title", "view.sender"],
   forward: [ArrowRightLeft, "forward.title", "view.portForward"],
   tmux: [Layers, "tmux.title", "terminal.tmux"],
+  agent: [Bot, "hub.title", "view.agentHistory"],
   adb: [Boxes, "adbPanel.title", "adb.apps"],
   mirror: [Smartphone, "mirror.title", "adb.mirror"],
 } as const;
