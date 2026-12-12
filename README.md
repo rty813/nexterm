@@ -68,7 +68,7 @@ Use the welcome screen's **Import** action to bring in sessions from WindTerm, X
 
 The two buttons in the top left toggle the entire left and right sidebars and preserve their groups. **Ctrl+Shift+B** toggles the left sidebar by default. Folding the last expanded group closes its sidebar. Reopening the sidebar restores that group.
 
-Click an icon to switch panels. Drag an icon or panel title to the opposite side to move it. Drop it on the top or bottom edge of a panel to create a group, or in the middle to join that group. Drag icons to reorder them within a group. Drag a divider to resize, or double-click a horizontal divider to give the adjacent groups equal height. Press Esc to cancel a panel drag.
+Use the activity bars on either side to open the file browser, server resources, port forwarding, sender, command history and tmux sessions. Drag an icon or panel title to the opposite side to move it. Drop it on the top or bottom edge of a panel to create a group, or in the middle to join that group. Drag icons to reorder them within a group. Drag a divider to resize, or double-click a horizontal divider to give the adjacent groups equal height. Press Esc to cancel a panel drag.
 
 Use **…** in a panel header to arrange groups. The **…** menu at the bottom of either activity bar restores hidden tools or resets the layout. The main window remembers your layout. File transfers, screen recordings and sender jobs continue when you switch or collapse panels. Dots on the icons indicate active jobs or alerts. Stop a job in its panel.
 

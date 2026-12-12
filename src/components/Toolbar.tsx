@@ -1,13 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Activity,
-  ArrowRightLeft,
   ArrowRight,
-  History,
-  Layers,
-  HardDrive,
-  Send,
   Columns2,
   Command,
   Ellipsis,
@@ -64,19 +58,6 @@ interface ToolbarProps {
   onReconnectActive: () => void;
   onDisconnectActive: () => void;
   onOpenSettings: () => void;
-  portForwardOpen: boolean;
-  onTogglePortForward: () => void;
-  monitorOpen: boolean;
-  monitorAlertLevel?: "" | "warn" | "crit";
-  onToggleMonitor: () => void;
-  senderOpen: boolean;
-  onToggleSender: () => void;
-  historyOpen: boolean;
-  onToggleHistory: () => void;
-  tmuxOpen: boolean;
-  onToggleTmux: () => void;
-  filesOpen: boolean;
-  onToggleFiles: () => void;
   remoteEnabled: boolean;
   /** A relay address is saved; without one the button opens the remote settings. */
   remoteConfigured: boolean;
@@ -114,19 +95,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onReconnectActive,
   onDisconnectActive,
   onOpenSettings,
-  portForwardOpen,
-  onTogglePortForward,
-  monitorOpen,
-  monitorAlertLevel = "",
-  onToggleMonitor,
-  senderOpen,
-  onToggleSender,
-  historyOpen,
-  onToggleHistory,
-  tmuxOpen,
-  onToggleTmux,
-  filesOpen,
-  onToggleFiles,
   remoteEnabled,
   remoteConfigured,
   onToggleRemote,
@@ -210,12 +178,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     splitRight: { label: t("toolbar.splitRight"), shortcut: keymap["split.right"], disabled: !hasActivePane, onClick: () => onSplitActive("horizontal") },
     splitDown: { label: t("toolbar.splitDown"), shortcut: keymap["split.down"], disabled: !hasActivePane, onClick: () => onSplitActive("vertical") },
     quickBar: { label: t("toolbar.toggleQuickBar"), shortcut: keymap["view.toggleQuickBar"], checked: quickBarOpen, onClick: onToggleQuickBar },
-    portForward: { label: t("forward.title"), shortcut: keymap["view.portForward"], checked: portForwardOpen, onClick: onTogglePortForward },
-    sender: { label: t("sender.title"), shortcut: keymap["view.sender"], checked: senderOpen, onClick: onToggleSender },
-    history: { label: t("history.title"), shortcut: keymap["view.history"], checked: historyOpen, onClick: onToggleHistory },
-    tmux: { label: t("tmux.title"), shortcut: keymap["terminal.tmux"], checked: tmuxOpen, onClick: onToggleTmux },
-    files: { label: t("sftp.title"), shortcut: keymap["view.files"], checked: filesOpen, onClick: onToggleFiles },
-    monitor: { label: t("monitor.title"), shortcut: keymap["view.serverMonitor"], checked: monitorOpen, onClick: onToggleMonitor },
     remote: { label: t("remote.enabled"), checked: remoteEnabled, onClick: onToggleRemote },
     settings: { label: t("toolbar.settings"), shortcut: keymap["view.settings"], onClick: onOpenSettings },
     focusMode: { label: t("toolbar.focusMode"), shortcut: keymap["view.focusMode"], checked: focusMode, onClick: onToggleFocusMode },
@@ -403,66 +365,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </button>
         )}
 
-        {show("portForward") && (
-          <button
-            type="button"
-            className={`icon-btn ${portForwardOpen ? "active" : ""}`}
-            onClick={onTogglePortForward}
-            title={tip(t("forward.title"), "view.portForward")}
-          >
-            <ArrowRightLeft size={15} />
-          </button>
-        )}
-        {show("sender") && (
-          <button
-            type="button"
-            className={`icon-btn ${senderOpen ? "active" : ""}`}
-            onClick={onToggleSender}
-            title={tip(t("sender.title"), "view.sender")}
-          >
-            <Send size={15} />
-          </button>
-        )}
-        {show("history") && (
-          <button
-            type="button"
-            className={`icon-btn ${historyOpen ? "active" : ""}`}
-            onClick={onToggleHistory}
-            title={tip(t("history.title"), "view.history")}
-          >
-            <History size={15} />
-          </button>
-        )}
-        {show("tmux") && (
-          <button
-            type="button"
-            className={`icon-btn ${tmuxOpen ? "active" : ""}`}
-            onClick={onToggleTmux}
-            title={tip(t("tmux.title"), "terminal.tmux")}
-          >
-            <Layers size={15} />
-          </button>
-        )}
-        {show("files") && (
-          <button
-            type="button"
-            className={`icon-btn ${filesOpen ? "active" : ""}`}
-            onClick={onToggleFiles}
-            title={tip(t("sftp.title"), "view.files")}
-          >
-            <HardDrive size={15} />
-          </button>
-        )}
-        {show("monitor") && (
-          <button
-            type="button"
-            className={`icon-btn ${monitorOpen ? "active" : ""}${monitorAlertLevel ? ` mon-alert-${monitorAlertLevel}` : ""}`}
-            onClick={onToggleMonitor}
-            title={tip(t("monitor.title"), "view.serverMonitor")}
-          >
-            <Activity size={15} />
-          </button>
-        )}
         {show("remote") && (
           <button
             type="button"

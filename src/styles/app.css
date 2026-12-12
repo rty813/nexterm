@@ -8061,14 +8061,3 @@ html.ctxmenu-host #root {
   white-space: pre-wrap;
   word-break: break-all;
 }
-/* Title-bar monitor icon while a threshold alert is active. */
-.icon-btn.mon-alert-warn {
-  color: var(--warning);
-}
-.icon-btn.mon-alert-crit {
-  color: #f87171;
-  animation: mon-alert-pulse 1.6s ease-in-out infinite;
-}
-@keyframes mon-alert-pulse {
-  50% { opacity: 0.55; }
-}

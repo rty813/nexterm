@@ -3371,28 +3371,6 @@ export const App: React.FC = () => {
             onOpenPalette={() => setPaletteOpen(true)}
             quickHistory={quickHistory}
             keymap={keymap}
-            portForwardOpen={visiblePanel("forward")}
-            onTogglePortForward={() => toggleTool("forward")}
-            monitorOpen={visiblePanel("monitor")}
-            monitorAlertLevel={monitorAlertLevel}
-            onToggleMonitor={() => toggleTool("monitor")}
-            senderOpen={visiblePanel("sender")}
-            onToggleSender={() => {
-              setSenderPaneId(null);
-              toggleTool("sender");
-            }}
-            historyOpen={visiblePanel("history")}
-            onToggleHistory={() => toggleTool("history")}
-            tmuxOpen={visiblePanel("tmux")}
-            onToggleTmux={() => {
-              setTmuxPaneId(null);
-              toggleTool("tmux");
-            }}
-            filesOpen={visiblePanel("files")}
-            onToggleFiles={() => {
-              setFilesPaneId(null);
-              toggleTool("files");
-            }}
             remoteEnabled={remoteOf(settings).enabled}
             remoteConfigured={Boolean(remoteOf(settings).relayUrl.trim())}
             onToggleRemote={() => {

@@ -145,12 +145,6 @@ export const TOOLBAR_ITEMS = [
   "splitDown",
   "sync",
   "quickBar",
-  "portForward",
-  "sender",
-  "history",
-  "tmux",
-  "files",
-  "monitor",
   "remote",
   "settings",
   "focusMode",
@@ -168,9 +162,5 @@ export const DEFAULT_TOOLBAR_HIDDEN: ToolbarItem[] = [
   "disconnect",
   "splitRight",
   "splitDown",
-  "portForward",
-  "sender",
-  "history",
-  "monitor",
 ];
 export const TOOLBAR_LAYOUT_VERSION = 2;
