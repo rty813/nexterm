@@ -5,7 +5,7 @@
 <h1 align="center">Nexterm</h1>
 
 <p align="center">
-  A Windows client for connecting to machines, working with databases and files, and keeping terminal work together.
+  Connect to servers, check databases and edit remote files without switching between tools.
 </p>
 
 <p align="center">

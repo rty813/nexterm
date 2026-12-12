@@ -5,7 +5,7 @@
 <h1 align="center">Nexterm</h1>
 
 <p align="center">
-  一款用来连接机器、处理数据库和文件，并把终端工作放在一起的 Windows 客户端。
+  每天要连的服务器、要查的数据库、要改的远程文件，都可以在 Nexterm 里处理。
 </p>
 
 <p align="center">
