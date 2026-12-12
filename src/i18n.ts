@@ -9,6 +9,7 @@ import { onekeyResources } from "./i18n.onekey";
 import { nodeResources } from "./i18n.nodes";
 import { filesResources } from "./i18n.files";
 import { hubResources } from "./i18n.agentHub";
+import { batchResources } from "./i18n.batch";
 
 export const resources = {
   "zh-CN": {
@@ -1387,6 +1388,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, filesResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, batchResources[lng]);
 }
 
 void i18n.use(initReactI18next).init({

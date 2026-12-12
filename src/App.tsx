@@ -91,6 +91,7 @@ import { shareStore, useShareStore } from "./services/shares";
 import { nodeStore, useNodeStore } from "./services/nodes";
 import { NodeConnectDialog } from "./components/NodeConnectDialog";
 import { SenderPanel } from "./components/SenderPanel";
+import { BatchTasks } from "./components/BatchTasks";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { TmuxPanel, type TmuxTarget } from "./components/TmuxPanel";
 import { commandHistory, historyKeyOf } from "./utils/commandHistory";
@@ -332,6 +333,7 @@ export const App: React.FC = () => {
   const [tmuxPaneId, setTmuxPaneId] = useState<string | null>(null);
   const [previews, setPreviews] = useState<PreviewRequest[]>([]);
   const [senders, setSenders] = useState<SenderItem[]>([]);
+  const [batchTasksOpen, setBatchTasksOpen] = useState(false);
   /** paneId -> log paused. */
   const [pausedLogs, setPausedLogs] = useState<Record<string, boolean>>({});
 
@@ -3182,6 +3184,7 @@ export const App: React.FC = () => {
             monitorAlertLevel={monitorAlertLevel}
             onToggleMonitor={() => setMonitorOpen((v) => !v)}
             senderOpen={senderOpen}
+            onOpenBatchTasks={() => setBatchTasksOpen(true)}
             onToggleSender={() => {
               setSenderPaneId(null);
               setSenderOpen((v) => !v);
@@ -3836,6 +3839,12 @@ export const App: React.FC = () => {
         />
       )}
 
+      <BatchTasks
+        open={batchTasksOpen}
+        sessions={sessions}
+        connected={allLeaves(ws.root).filter((leaf) => leaf.session.protocol === "ssh" && leaf.status === "connected").map((leaf) => ({ paneId: leaf.paneId, session: leaf.session }))}
+        onClose={() => setBatchTasksOpen(false)}
+      />
       <HostKeyDialog
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}

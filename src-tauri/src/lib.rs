@@ -5,6 +5,7 @@ mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
 pub mod background;
+pub mod batch;
 pub mod charset;
 pub mod commands;
 pub mod credentials;
@@ -2353,6 +2354,7 @@ pub fn run() {
                 let _ = window.run_on_main_thread(move || crate::window_opacity::ensure(&w));
             }
             WindowEvent::Destroyed => {
+                batch::close_window(window.label());
                 crate::window_opacity::forget(window.label());
                 crate::plugin_http::forget_window(window.label());
                 if let Ok(mut m) = locked_counts().lock() {
@@ -2369,6 +2371,13 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            batch::batch_start,
+            batch::batch_describe,
+            batch::batch_status,
+            batch::batch_cancel,
+            batch::batch_templates,
+            batch::batch_save_templates,
+            batch::batch_export,
             close_main_window,
             git_bash::find_git_bash,
             set_window_background,

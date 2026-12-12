@@ -107,6 +107,19 @@ pub struct TauriSink {
     pub app: AppHandle,
 }
 
+/// Register the same trust prompt for operations without a terminal pane.
+pub(crate) fn request_host_key(app: &AppHandle, instance_id: &str, prompt: HostKeyPrompt) -> (String, oneshot::Receiver<HostKeyDecision>) {
+    let (tx, rx) = oneshot::channel();
+    let request_id = uuid::Uuid::new_v4().to_string();
+    lock(pending_host_keys()).insert(request_id.clone(), tx);
+    crate::remote::host_key_prompt(instance_id, &request_id, &prompt);
+    let mut payload = serde_json::to_value(&prompt).unwrap_or_default();
+    payload["requestId"] = request_id.clone().into();
+    payload["instanceId"] = instance_id.into();
+    let _ = app.emit("host-key-prompt", payload);
+    (request_id, rx)
+}
+
 impl TerminalSink for TauriSink {
     fn emit_output(&self, instance_id: &str, data: &[u8]) {
         crate::output::push(instance_id, data);
@@ -122,15 +135,7 @@ impl TerminalSink for TauriSink {
     }
 
     fn confirm_host_key(&self, instance_id: &str, prompt: HostKeyPrompt) -> oneshot::Receiver<HostKeyDecision> {
-        let (tx, rx) = oneshot::channel();
-        let request_id = uuid::Uuid::new_v4().to_string();
-        lock(pending_host_keys()).insert(request_id.clone(), tx);
-        crate::remote::host_key_prompt(instance_id, &request_id, &prompt);
-        let mut payload = serde_json::to_value(&prompt).unwrap_or_default();
-        payload["requestId"] = request_id.into();
-        payload["instanceId"] = instance_id.into();
-        let _ = self.app.emit("host-key-prompt", payload);
-        rx
+        request_host_key(&self.app, instance_id, prompt).1
     }
 
     fn emit_event(&self, name: &str, payload: serde_json::Value) {
