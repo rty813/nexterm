@@ -119,6 +119,7 @@ import {
   movedGroupPath,
   parentGroup,
   rankSessionsByUse,
+  remapCollapsedPaths,
   remapTargets,
   removeGroupSessions,
   removeTargets,
@@ -230,6 +231,7 @@ export const App: React.FC = () => {
     setQuickBarRows,
     setSidebarRecentOpen,
     setSidebarFrequentOpen,
+    setCollapsedSessionPaths,
     setSenderOpen,
     setHistoryOpen,
     setFilesOpen,
@@ -2879,6 +2881,7 @@ export const App: React.FC = () => {
     }
     if (!(await applyGroupEdit(moveGroupSessions(sessionsRef.current, from, to), (targets) => remapTargets(targets, from, to)))) return false;
     updateFolders((folders) => relocateFolders(folders, from, to));
+    setCollapsedSessionPaths((paths) => remapCollapsedPaths(paths, from, to));
     return true;
   };
 
@@ -2898,6 +2901,7 @@ export const App: React.FC = () => {
     if (!answer.ok) return;
     if (await applyGroupEdit(dissolveGroupSessions(before, path), (targets) => dissolveTargets(targets, before, path))) {
       updateFolders((folders) => dissolveFolders(folders, path));
+      setCollapsedSessionPaths((paths) => remapCollapsedPaths(paths, path, parent));
     }
   };
 
@@ -2913,6 +2917,7 @@ export const App: React.FC = () => {
     if (!answer.ok) return;
     if (await applyGroupEdit(removeGroupSessions(before, path), (targets) => removeTargets(targets, removed, path))) {
       updateFolders((folders) => removeFolders(folders, path));
+      setCollapsedSessionPaths((paths) => paths.filter((p) => !isInGroupPath(p, path)));
     }
   };
 
@@ -3218,6 +3223,8 @@ export const App: React.FC = () => {
                 onQuickConnect={(raw) => handleQuickConnect(raw, false)}
                 onSaveQuickConnect={saveQuickConnect}
                 onForgetQuickConnect={forgetQuickConnect}
+                collapsedPaths={ui.collapsedSessionPaths}
+                setCollapsedPaths={setCollapsedSessionPaths}
                 recentOpen={ui.sidebarRecentOpen}
                 onToggleRecent={() => setSidebarRecentOpen((v) => !v)}
                 frequentOpen={ui.sidebarFrequentOpen}

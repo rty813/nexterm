@@ -24,10 +24,8 @@ import {
   buildSessionTree,
   groupNameError,
   isInGroupPath,
-  movedGroupPath,
   normalizeGroupPath,
   parentGroup,
-  remapGroupPath,
   renamedGroupPath,
   type SessionSortMode,
   type SessionTreeNode,
@@ -78,6 +76,8 @@ interface SessionSidebarProps {
   onSaveQuickConnect: (raw: string) => void;
   /** Drop an address from the quick connect history. */
   onForgetQuickConnect: (raw: string) => void;
+  collapsedPaths: string[];
+  setCollapsedPaths: React.Dispatch<React.SetStateAction<string[]>>;
   recentOpen: boolean;
   onToggleRecent: () => void;
   frequentOpen?: boolean;
@@ -145,6 +145,8 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onQuickConnect,
   onSaveQuickConnect,
   onForgetQuickConnect,
+  collapsedPaths,
+  setCollapsedPaths,
   recentOpen,
   onToggleRecent,
   frequentOpen = true,
@@ -178,7 +180,8 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [filter, setFilter] = useState("");
-  const [collapsedPaths, setCollapsedPaths] = useState<Record<string, boolean>>({});
+  const collapsed = useMemo(() => new Set(collapsedPaths), [collapsedPaths]);
+  const expandFolder = (path: string) => setCollapsedPaths((prev) => prev.filter((p) => p !== path));
   /** The group being renamed in place, and the typed name. */
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
   const renameError = renaming ? groupNameError(renaming.name) : null;
@@ -197,15 +200,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     } finally {
       committing.current = false;
     }
-    if (done) {
-      setRenaming(null);
-      // Keep the folders folded as they were.
-      if (to !== path) {
-        setCollapsedPaths((prev) =>
-          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
-        );
-      }
-    }
+    if (done) setRenaming(null);
   };
 
   const tree = useMemo(
@@ -225,7 +220,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     if (!onCreateGroup) return;
     // Empty folders are hidden while filtering.
     setFilter("");
-    if (parent) setCollapsedPaths((prev) => ({ ...prev, [parent]: false }));
+    if (parent) expandFolder(parent);
     setCreating({ parent, name: "" });
   };
   const commitCreate = () => {
@@ -332,31 +327,18 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     return Boolean(onMoveSession) && groupOfSession(src.id) !== "";
   };
 
-  const placeGroup = (path: string, parent: string, order?: string[]) => {
-    const to = movedGroupPath(path, parent);
-    if (!onPlaceGroup || to === null) return;
-    void onPlaceGroup(path, parent, order).then((done) => {
-      // Keep the folders folded as they were.
-      if (done && to !== path) {
-        setCollapsedPaths((prev) =>
-          Object.fromEntries(Object.entries(prev).map(([key, value]) => [remapGroupPath(key, path, to), value]))
-        );
-      }
-    });
-  };
-
   const dropOnFolder = (path: string, siblings: string[], pos: DropPos) => {
     const src = dragRef.current;
     if (!src) return;
     if (src.kind === "session") onMoveSession?.(src.id, path);
-    else if (pos === "into") placeGroup(src.path, path);
-    else placeGroup(src.path, parentGroup(path), siblingsAfterDrop(siblings, src.path, path, pos === "after"));
+    else if (pos === "into") void onPlaceGroup?.(src.path, path);
+    else void onPlaceGroup?.(src.path, parentGroup(path), siblingsAfterDrop(siblings, src.path, path, pos === "after"));
   };
 
   const dropOnSession = (s: SessionConfig, pos: DropPos) => {
     const src = dragRef.current;
     if (!src) return;
-    if (src.kind === "folder") placeGroup(src.path, normalizeGroupPath(s.group));
+    if (src.kind === "folder") void onPlaceGroup?.(src.path, normalizeGroupPath(s.group));
     else if (pos === "into") onMoveSession?.(src.id, s.group);
     else onMoveSession?.(src.id, s.group, { id: s.id, after: pos === "after" });
   };
@@ -364,7 +346,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const dropOnRoot = () => {
     const src = dragRef.current;
     if (!src) return;
-    if (src.kind === "folder") placeGroup(src.path, "");
+    if (src.kind === "folder") void onPlaceGroup?.(src.path, "");
     else onMoveSession?.(src.id, "");
   };
 
@@ -448,16 +430,14 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     ) : null;
 
   const toggleFolder = (fullPath: string) => {
-    setCollapsedPaths((prev) => ({
-      ...prev,
-      [fullPath]: !prev[fullPath],
-    }));
+    if (filter.trim()) return;
+    setCollapsedPaths((prev) => prev.includes(fullPath) ? prev.filter((p) => p !== fullPath) : [...prev, fullPath]);
   };
 
   /** `siblings`: the folder paths of the node's level, as shown (dropping between folders). */
   const renderNode = (node: SessionTreeNode, depth: number, siblings: string[]): React.ReactNode => {
     if (node.kind === "folder") {
-      const isCollapsed = Boolean(collapsedPaths[node.fullPath]) && !filter.trim();
+      const isCollapsed = collapsed.has(node.fullPath) && !filter.trim();
       const isRenaming = renaming?.path === node.fullPath;
       const startRename = () => onRelocateGroup && setRenaming({ path: node.fullPath, name: node.name });
       const icon = folders[node.fullPath]?.icon;
@@ -488,7 +468,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 const path = node.fullPath;
                 expandTimer.current = {
                   path,
-                  timer: window.setTimeout(() => setCollapsedPaths((prev) => ({ ...prev, [path]: false })), 700),
+                  timer: window.setTimeout(() => expandFolder(path), 700),
                 };
               }
             )}

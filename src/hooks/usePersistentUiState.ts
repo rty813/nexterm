@@ -12,6 +12,7 @@ export interface UiState {
   /** Collapsed sidebar sections ("recent", "frequent", ...). */
   sidebarRecentOpen: boolean;
   sidebarFrequentOpen: boolean;
+  collapsedSessionPaths: string[];
   /** Side panels left open at exit, reopened on the next start. */
   senderOpen: boolean;
   historyOpen: boolean;
@@ -90,6 +91,7 @@ export const UI_DEFAULTS: UiState = {
   quickBarRows: 1,
   sidebarRecentOpen: true,
   sidebarFrequentOpen: true,
+  collapsedSessionPaths: [],
   senderOpen: false,
   historyOpen: false,
   filesOpen: false,
@@ -108,8 +110,13 @@ export function mergeUiState(cur: UiState, saved: unknown): UiState {
   const src = saved as Record<string, unknown>;
   const next = { ...cur };
   for (const key of Object.keys(UI_DEFAULTS) as (keyof UiState)[]) {
-    if (key === "sidebarWidth" || key === "quickBarRows" || key === "monitorWidth" || key === "monitorIntervalMs" || key === "monitorAlerts" || key === "panelWidths") continue;
-    if (typeof src[key] === "boolean") (next as Record<string, unknown>)[key] = src[key];
+    if (typeof UI_DEFAULTS[key] === "boolean" && typeof src[key] === "boolean") {
+      (next as Record<string, unknown>)[key] = src[key];
+    }
+  }
+  if (Array.isArray(src.collapsedSessionPaths)) {
+    const paths = src.collapsedSessionPaths.filter((p): p is string => typeof p === "string" && !!p.trim());
+    next.collapsedSessionPaths = [...new Set(paths)];
   }
   const width = Number(src.sidebarWidth);
   if (Number.isFinite(width) && width > 0) next.sidebarWidth = Math.min(480, Math.max(190, width));
@@ -158,6 +165,7 @@ export function usePersistentUiState(persist: boolean) {
     setQuickBarRows: set("quickBarRows"),
     setSidebarRecentOpen: set("sidebarRecentOpen"),
     setSidebarFrequentOpen: set("sidebarFrequentOpen"),
+    setCollapsedSessionPaths: set("collapsedSessionPaths"),
     setSenderOpen: set("senderOpen"),
     setHistoryOpen: set("historyOpen"),
     setFilesOpen: set("filesOpen"),

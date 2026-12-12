@@ -2,6 +2,19 @@ import { describe, expect, it } from "vitest";
 import { UI_DEFAULTS, clampMonitorWidth, clampPanelWidth, mergeUiState, normalizeMonitorInterval } from "../hooks/usePersistentUiState";
 
 describe("mergeUiState", () => {
+  it("restores nested folder folds independently of the sidebar visibility", () => {
+    const collapsedSessionPaths = ["Prod", "Prod>East", "Dev>East"];
+    const saved = JSON.parse(JSON.stringify({ ...UI_DEFAULTS, sidebarOpen: false, collapsedSessionPaths }));
+    expect(mergeUiState(UI_DEFAULTS, saved).collapsedSessionPaths).toEqual(collapsedSessionPaths);
+    expect(mergeUiState(UI_DEFAULTS, { sidebarOpen: true }).collapsedSessionPaths).toEqual([]);
+  });
+
+  it("ignores invalid or duplicate collapsed folder paths", () => {
+    const saved = { collapsedSessionPaths: ["Dev", null, " ", 4, "Dev"] };
+    expect(mergeUiState(UI_DEFAULTS, saved).collapsedSessionPaths).toEqual(["Dev"]);
+    expect(mergeUiState(UI_DEFAULTS, { collapsedSessionPaths: true }).collapsedSessionPaths).toEqual([]);
+  });
+
   it("restores side panels left open", () => {
     const next = mergeUiState(UI_DEFAULTS, { senderOpen: true, filesOpen: true, monitorOpen: false });
     expect(next.senderOpen).toBe(true);
