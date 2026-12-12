@@ -1,6 +1,6 @@
 const zh = {
   recent:"最近", projects:"项目", today:"今天", yesterday:"昨天", week:"本周", past:"更早", undated:"时间未知",
-  pinned:"置顶项目", activeProjects:"最近项目", otherDirs:"其他目录", inactive:"超过 30 天未使用",
+  pinned:"置顶项目", activeProjects:"最近项目", inactive:"超过 30 天未使用",
   pin:"置顶项目", unpin:"取消置顶", organize:"管理项目", alias:"项目别名", merge:"合并到其他项目…", confirmMerge:"合并", unmerge:"拆分项目",
   cancel:"取消", save:"保存", current:"当前项目", scope:"选择项目", allProjects:"全部项目", anyHost:"全部已连接来源", agentFilter:"全部 Agent",
   reset:"清除筛选", missingProject:"当前范围内未找到该项目", segments:"前序会话 · {{count}}",
@@ -13,7 +13,7 @@ const zh = {
   unknownDir:"未记录目录", expand:"全部展开", collapse:"全部折叠", notFound:"当前会话还没有可读的历史记录。",
   noSession:"尚未关联会话", pendingUsage:"等待用量数据", readFailed:"读取会话用量失败", retry:"重试", screen:"从终端界面读取",
   title:"Agent 工作台", chats:"会话记录", tasks:"任务中心", search:"搜索会话、项目、路径、分支…", full:"搜索对话全文", hint:"全文搜索会按需读取所选来源的历史文件",
-  source:"会话来源", here:"本机 Windows", all:"全部", stars:"收藏", archive:"已归档", archived:"移出归档", putAway:"归档", star:"收藏会话", unstar:"取消收藏",
+  source:"会话来源", here:"本机 Windows", all:"全部", stars:"收藏", archive:"归档", archived:"移出归档", putAway:"归档", star:"收藏会话", unstar:"取消收藏",
   empty:"没有匹配的会话", emptyTasks:"没有正在跟踪的 Agent", start:"打开一个会话，查看消息和工具记录", startHint:"运行中的任务可以在任务中心查看。SSH 和 WSL 连接后可切换来源。",
   remote:"远端需安装 Python 3，查询只读取当前用户的历史。", loading:"正在读取…", refresh:"刷新", more:"加载更多", older:"上一页", newer:"下一页",
   unavailable:"没有可展示的消息。原始记录可能只包含摘要。", filter:"在此对话内查找…", jump:"跳转到终端", resume:"继续会话", split:"分屏恢复", fork:"分叉会话",
@@ -25,7 +25,7 @@ const zh = {
 };
 const en: Record<keyof typeof zh, string> = {
   recent:"Recent", projects:"Projects", today:"Today", yesterday:"Yesterday", week:"This week", past:"Earlier", undated:"Unknown date",
-  pinned:"Pinned projects", activeProjects:"Recent projects", otherDirs:"Other folders", inactive:"Inactive for over 30 days",
+  pinned:"Pinned projects", activeProjects:"Recent projects", inactive:"Inactive for over 30 days",
   pin:"Pin project", unpin:"Unpin project", organize:"Manage project", alias:"Project alias", merge:"Merge into another project…", confirmMerge:"Merge", unmerge:"Ungroup",
   cancel:"Cancel", save:"Save", current:"Current project", scope:"Select project", allProjects:"All projects", anyHost:"All connected sources", agentFilter:"All agents",
   reset:"Clear filters", missingProject:"Project not found in this scope", segments:"Earlier sessions · {{count}}",
@@ -38,7 +38,7 @@ const en: Record<keyof typeof zh, string> = {
   unknownDir:"No directory", expand:"Expand all", collapse:"Collapse all", notFound:"No history available yet for this session.",
   noSession:"No linked session", pendingUsage:"Waiting for usage", readFailed:"Could not read usage", retry:"Retry", screen:"Read from terminal",
   title:"Agent workbench", chats:"Conversations", tasks:"Tasks", search:"Search titles, folders, branches…", full:"Full text", hint:"Reads history files from this source on demand",
-  source:"Source", here:"Local Windows", all:"All", stars:"Starred", archive:"Archived", archived:"Unarchive", putAway:"Archive", star:"Star", unstar:"Unstar",
+  source:"Source", here:"Local Windows", all:"All", stars:"Starred", archive:"Archive", archived:"Unarchive", putAway:"Archive", star:"Star", unstar:"Unstar",
   empty:"No conversations found", emptyTasks:"No tracked agents", start:"Choose a conversation to read its messages and tool calls", startHint:"See live work in Tasks. Connect to SSH or WSL to add a source.",
   remote:"Requires Python 3. Reads history for the connected user only.", loading:"Loading…", refresh:"Refresh", more:"Load more", older:"Older", newer:"Newer",
   unavailable:"No messages available. The original record may contain only a summary.", filter:"Find in this conversation…", jump:"Go to terminal", resume:"Resume", split:"Open in split", fork:"Fork",

@@ -8,7 +8,8 @@ import type {AgentApp, Conversation, HistorySource} from "../utils/agentHistory"
 import {PROJECT_PAGE} from "../utils/agentProjects";
 import {paneCwd} from "../utils/paneCwd";
 import {
-  activeProject, bucketFor, groupProjects, includeProjectMatches, leafName, mergeProjects, projectEntries, splitBy, threads,
+  activeProject, bucketFor, groupProjects, includeProjectMatches, leafName, mergeProjects,
+  projectCategories, projectEntries, projectSections, splitBy, threads,
   type Marks, type Preferences, type Project, type Thread, type View,
 } from "../utils/agentBrowse";
 
@@ -137,9 +138,6 @@ function ProjectEditor({project,projects,prefs,save,close}:{
   </form>;
 }
 
-type Category = "pinned"|"activeProjects"|"otherDirs"|"inactive";
-const categories:Category[]=["pinned","activeProjects","otherDirs","inactive"];
-
 export function AgentHistoryList({sources,initial,enabled,activeId,activeStatus,activeDir,focus,open,selection,refresh,reload}:Props) {
   const {t}=useTranslation();
   const [sourceKey,setSource]=useState(initial);
@@ -196,15 +194,8 @@ export function AgentHistoryList({sources,initial,enabled,activeId,activeStatus,
     return ()=>window.clearTimeout(id);
   },[day]);
   const dates=useMemo(()=>splitBy(filtered,row=>bucketFor(row.updated,day)),[filtered,day]);
-  const sections=useMemo(()=>{
-    const cutoff=new Date(day.getFullYear(),day.getMonth(),day.getDate()-30).getTime();
-    return splitBy<Project,Category>(groupProjects(filtered),p=>{
-      if (prefs[p.key]?.pinned) return "pinned";
-      if (!p.isRepo && !prefs[p.key]?.alias && p.paths.size===1) return "otherDirs";
-      const updated=p.entries[0].updated;
-      return updated && updated<cutoff && p.key!==current ? "inactive" : "activeProjects";
-    });
-  },[filtered,day,prefs,current]);
+  const sections=useMemo(()=>view==="projects" ? projectSections(filtered,prefs,current,day) : undefined,
+    [view,filtered,day,prefs,current]);
   const isOpen=(id:string,defaultOpen=false)=>toggles[id] ?? all ?? (!!q || defaultOpen);
   const toggle=(id:string,expanded:boolean)=>setToggles(prev=>({...prev,[id]:!expanded}));
   const setExpanded=(value:boolean)=>{
@@ -313,7 +304,7 @@ export function AgentHistoryList({sources,initial,enabled,activeId,activeStatus,
         <div className="hub-line hub-filters">
           {views.map(k=><button key={k} className={view===k?"selected":""} aria-pressed={view===k}
             aria-label={t("hub."+k)} title={t("hub."+k)} onClick={()=>setView(k)}>
-            {k==="archive" ? <Archive size={14}/> : t("hub."+k)}
+            {t("hub."+k)}
           </button>)}
         </div>
         <div className="hub-line hub-scopes">
@@ -335,7 +326,7 @@ export function AgentHistoryList({sources,initial,enabled,activeId,activeStatus,
       <div className="hub-list" key={JSON.stringify([key,view,scope,app])}>
         {!isTauriRuntime() ? <p>{t("hub.browser")}</p> : !selected.length ? <p>{t("hub.offline")}</p> : <>
           {errors.map((error,i)=><button className="hub-error hub-load-error" key={i} onClick={reload}>{error} · {t("hub.retry")}</button>)}
-          {view==="projects" ? categories.map(category=>{
+          {sections ? projectCategories.map(category=>{
             const list=sections.get(category);
             if (!list) return null;
             const visible=category==="pinned" || category==="activeProjects" || sections.size===1 || list.some(p=>p.key===current);

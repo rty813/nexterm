@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {activeProject,bucketFor,groupProjects,includeProjectMatches,mergeProjects,projectEntries,threads,type Batch} from "../utils/agentBrowse";
+import {activeProject,bucketFor,groupProjects,includeProjectMatches,mergeProjects,projectEntries,projectSections,threads,type Batch} from "../utils/agentBrowse";
 import {type HistoryRef, validateHistoryPage} from "../utils/agentHistory";
 import {ProjectHistory} from "../utils/agentProjects";
 
@@ -15,6 +15,34 @@ const grouped=[
 ];
 
 describe("Agent history navigation",()=>{
+  it("shows ordinary folders even when a host supplies no Git metadata",()=>{
+    const now=new Date(2026,11,12);
+    const rows=threads(projectEntries([batch("server",[
+      ref("a","/srv/alpha",now.getTime()),
+      ref("b","/srv/beta",now.getTime()),
+      {app:"codex",id:"c",cwd:"/srv/legacy"},
+    ])],{},"?"));
+    const sections=projectSections(rows,{},"",now);
+    expect([...sections.keys()]).toEqual(["activeProjects"]);
+    expect(sections.get("activeProjects")?.map(p=>p.label)).toEqual(["alpha","beta","legacy"]);
+  });
+  it("uses pins and latest activity for Git and ordinary folders alike",()=>{
+    const now=new Date(2026,11,12);
+    const cutoff=new Date(2026,10,12).getTime();
+    const rows=threads(projectEntries([batch("server",[
+      ref("a","/alpha",cutoff-1),
+      ref("b","/beta",cutoff-1),
+      ref("c","/current",cutoff-1),
+      ref("d","/project/src",cutoff+1,{projectRoot:"/project"}),
+      ref("e","/alpha",cutoff),
+      ref("f","/pinned",cutoff-1),
+    ])],{},"?"));
+    const key=(id:string)=>rows.find(r=>r.id===id)!.project;
+    const sections=projectSections(rows,{[key("f")]:{pinned:true}},key("c"),now);
+    expect(sections.get("pinned")?.map(p=>p.label)).toEqual(["pinned"]);
+    expect(sections.get("activeProjects")?.map(p=>p.label)).toEqual(["project","alpha","current"]);
+    expect(sections.get("inactive")?.map(p=>p.label)).toEqual(["beta"]);
+  });
   it("merges worktrees without changing resume paths and disambiguates duplicate names",()=>{
     const rows=projectEntries([batch("host",grouped)],{},"?");
     const projects=groupProjects(threads(rows));

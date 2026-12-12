@@ -112,6 +112,19 @@ export function groupProjects(rows: Thread[]) {
   return [...groups.values()];
 }
 
+export const projectCategories = ["pinned","activeProjects","inactive"] as const;
+type ProjectCategory = typeof projectCategories[number];
+
+/** Git determines project identity and the folder icon, not visibility. */
+export function projectSections(rows:Thread[], prefs:Preferences, current:string, day:Date) {
+  const cutoff=new Date(day.getFullYear(),day.getMonth(),day.getDate()-30).getTime();
+  return splitBy<Project,ProjectCategory>(groupProjects(rows),project=>{
+    if (prefs[project.key]?.pinned) return "pinned";
+    const updated=project.entries[0].updated;
+    return updated && updated<cutoff && project.key!==current ? "inactive" : "activeProjects";
+  });
+}
+
 export function activeProject(entries: Entry[], source: string, cwd: string, session?: {app:string;sessionId?:string}) {
   const path = folderPath(cwd,"").key;
   let best = 0, key = "";

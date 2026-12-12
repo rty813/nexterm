@@ -55,8 +55,7 @@
 .hub-children {margin-left:12px;padding-left:6px;border-left:1px solid var(--border-subtle)}
 .hub-list .hub-more {width:100%;justify-content:center;margin:5px 0 9px;color:var(--fg-strong)}
 .hub-filters button {min-width:0; overflow:hidden; text-overflow:ellipsis}
-.hub-dock .hub-filters button {padding:5px 3px;font-size:12px}
-.hub-dock .hub-filters button:last-child {flex:0 0 26px;display:grid;place-items:center}
+.hub-dock .hub-filters button {padding:5px 1px;font-size:12px}
 .hub-dock .hub-line.hub-search,.hub-dock .hub-scopes {gap:4px}
 .hub-search>svg {color:var(--fg-muted);flex:none}
 .hub-search input {padding-left:5px}
