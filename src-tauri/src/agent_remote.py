@@ -1,0 +1,255 @@
+"""Read-only Python 3 helper sent over SSH/WSL stdin. Does not install files."""
+import base64
+import collections
+import json
+import os
+import re
+import sqlite3
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+HOME = Path.home()
+CODEX = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+AGY = Path(os.environ.get("ANTIGRAVITY_CLI_HOME") or HOME / ".gemini/antigravity-cli")
+OC = Path(os.environ.get("OPENCODE_DB_PATH") or Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "opencode/opencode.db")
+
+
+def obj(data):
+    try:
+        v = json.loads(data)
+        if isinstance(v, dict):
+            return v
+    except (ValueError, TypeError):
+        pass
+    return {}
+
+
+def text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(text(p) for p in value)
+    if isinstance(value, dict) and value.get("type") not in ("thinking", "reasoning", "redacted_thinking"):
+        return text(value.get("text") or value.get("content") or value.get("output"))
+    return ""
+
+
+def lines(path, brief):
+    with path.open("rb") as f:
+        size = path.stat().st_size
+        if brief and size > 262144:
+            buf = f.read(98304).splitlines()[:-1]
+            f.seek(-163840, 2)
+            for raw in buf + f.read().splitlines()[1:]:
+                yield obj(raw)
+        else:
+            while True:
+                raw = f.readline(4 * 1024 * 1024)
+                if not raw:
+                    break
+                if not raw.endswith(b"\n") and len(raw) >= 4 * 1024 * 1024:
+                    while raw and not raw.endswith(b"\n"):
+                        raw = f.readline(65536)
+                    continue
+                yield obj(raw)
+
+
+def blocks(row, meta):
+    kind = row.get("type")
+    if kind == "session_meta":
+        p = row["payload"]
+        meta.update(id=p["id"], cwd=p.get("cwd", ""), branch=(p.get("git") or {}).get("branch"))
+    elif kind == "turn_context":
+        p = row["payload"]
+        meta.update(model=p.get("model"), effort=p.get("effort"))
+    elif kind == "event_msg":
+        p = row["payload"]
+        if p.get("type") == "token_count":
+            info = p.get("info") or {}
+            stats = info.get("last_token_usage") or {}
+            meta.update(used=stats.get("total_tokens"), window=info.get("model_context_window"),
+                        input=stats.get("input_tokens"), output=stats.get("output_tokens"))
+            pct = ((p.get("rate_limits") or {}).get("primary") or {}).get("used_percent")
+            if pct is not None:
+                meta["quota"] = str(pct) + "% used"
+        if p.get("type") == "context_compacted":
+            yield "event", "/compact", ""
+    elif kind == "response_item":
+        p = row["payload"]
+        t = p.get("type")
+        if t == "message" and p.get("role") in ("user", "assistant"):
+            body = text(p.get("content"))
+            if not body.lstrip().startswith(("<environment_context>", "<permissions instructions>", "# AGENTS.md instructions")):
+                yield p["role"], body, ""
+        elif t in ("function_call", "custom_tool_call"):
+            name = p.get("name")
+            yield "diff" if name == "apply_patch" else "tool", text(p.get("arguments") or p.get("input")), name
+        elif t in ("function_call_output", "custom_tool_call_output"):
+            yield "result", text(p.get("output")), ""
+    elif kind in ("user", "assistant") and not row.get("isMeta"):
+        p = row.get("message") or {}
+        if row.get("cwd"):
+            meta["cwd"] = row["cwd"]
+        if row.get("gitBranch"):
+            meta["branch"] = row["gitBranch"]
+        if p.get("model"):
+            meta["model"] = p["model"]
+        u = p.get("usage") or {}
+        if u:
+            meta.update(input=u.get("input_tokens"), output=u.get("output_tokens"))
+            meta["used"] = sum(u.get(k) or 0 for k in ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"])
+        parts = p.get("content") or []
+        for part in parts if isinstance(parts, list) else [parts]:
+            tag = part.get("type") if isinstance(part, dict) else ""
+            if tag == "tool_use":
+                yield "tool", json.dumps(part.get("input"), ensure_ascii=False), part.get("name")
+            elif tag == "tool_result":
+                yield "result", text(part), ""
+            else:
+                yield kind, text(part), ""
+    elif kind == "custom-title":
+        meta["title"] = row.get("customTitle")
+    elif meta["app"] == "agy":
+        tag = str(kind or row.get("source") or row.get("role")).lower()
+        if row.get("model"):
+            meta["model"] = row["model"]
+        if "input_tokens" in row:
+            meta.update(input=row.get("input_tokens"), output=row.get("output_tokens"))
+            meta["used"] = sum(row.get(k) or 0 for k in ("input_tokens","cache_read_tokens","output_tokens"))
+        if "user" in tag:
+            yield "user", text(row), ""
+        elif "tool" in tag:
+            yield "result", text(row), row.get("name")
+        elif "model" in tag or "assistant" in tag or "response" in tag:
+            yield "assistant", text(row), ""
+
+
+def allowed(path, root):
+    return path.is_file() and not path.is_symlink() and root.resolve() in path.resolve().parents
+
+
+def database(path):
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
+def candidates(app):
+    if app in ("", "codex"):
+        titles = {}
+        try:
+            for r in lines(CODEX / "session_index.jsonl", False):
+                titles[r.get("id")] = r.get("thread_name")
+        except OSError:
+            pass
+        for root in (CODEX / "sessions", CODEX / "archived_sessions"):
+            for f in root.rglob("rollout-*.jsonl"):
+                if allowed(f, root):
+                    sid = f.stem[-36:]
+                    yield dict(app="codex", id=sid, title=titles.get(sid)), f, None
+    if app in ("", "claude"):
+        root = CLAUDE / "projects"
+        for f in root.glob("*/*.jsonl"):
+            if allowed(f, root) and not f.name.startswith("agent-"):
+                yield dict(app="claude", id=f.stem), f, None
+    if app in ("", "agy"):
+        try:
+            db = database(AGY / "conversation_summaries.db")
+            for sid, title, preview, uris, stamp in db.execute(
+                "SELECT conversation_id,title,preview,workspace_uris,last_modified_time FROM conversation_summaries WHERE app_data_dir='antigravity-cli'"
+            ):
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+                    continue
+                f = AGY / "brain" / sid / ".system_generated/logs/transcript.jsonl"
+                cwd = unquote((json.loads(uris or "[]") or [""])[0].partition("file://")[-1])
+                yield dict(app="agy", id=sid, title=title or preview, cwd=cwd, updated=stamp), f if allowed(f, AGY) else None, None
+        except (sqlite3.Error, ValueError, TypeError, OSError):
+            pass
+    if app in ("", "opencode") and OC.is_file():
+        try:
+            db = database(OC)
+            v2 = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2'").fetchone()
+            table = "session_v2" if v2 else "session"
+            for sid, parent, title, cwd, stamp in db.execute(
+                "SELECT id,parent_id,title,directory,time_updated FROM " + table + " WHERE time_archived IS NULL"
+            ):
+                yield dict(app="opencode", id=sid, title=title, cwd=cwd, updated=stamp, parentId=parent), None, (db, v2)
+        except sqlite3.Error:
+            pass
+
+
+def read(meta, path, oc, brief):
+    if path:
+        meta["updated"] = int(path.stat().st_mtime * 1000)
+        for row in lines(path, brief):
+            try:
+                yield from blocks(row, meta)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+    elif oc and not brief:
+        db, v2 = oc
+        if v2:
+            sql = "SELECT m.type,p.data FROM session_message m JOIN session_part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.seq,p.ordinal"
+        else:
+            sql = "SELECT m.data,p.data FROM message m JOIN part p ON m.id=p.message_id WHERE m.session_id=? ORDER BY m.time_created,p.time_created"
+        for msg, data in db.execute(sql, (meta["id"],)):
+            role = msg if v2 else obj(msg).get("role")
+            p = obj(data)
+            if p.get("type") == "tool":
+                state = p.get("state") or {}
+                yield "tool", json.dumps(state.get("input"), ensure_ascii=False), p.get("tool")
+                yield "result", text(state.get("output")), ""
+            elif role in ("user", "assistant") and p.get("type") == "text":
+                yield role, text(p), ""
+
+
+def query(req):
+    details = req["op"] == "messages"
+    q = (req.get("q") or "").casefold()
+    brief = not details and not (q and req.get("fullText"))
+    offset, limit = req.get("offset", 0), req.get("limit", 20)
+    sessions = {}
+    for meta, path, oc in candidates(req.get("app") or ""):
+        try:
+            if details and meta["id"] != req["id"]:
+                continue
+            messages = collections.deque(maxlen=limit + offset + 1)
+            hit = False
+            for role, body, name in read(meta, path, oc, brief):
+                if not body.strip():
+                    continue
+                if not meta.get("title") and role == "user":
+                    meta["title"] = body[:180].strip()
+                if q and q not in body.casefold() and q not in (name or "").casefold():
+                    continue
+                hit = True
+                if details:
+                    messages.append(dict(role=role, text=body[:24000] + ("\n[…]" if len(body) > 24000 else ""), name=name))
+            if details:
+                if not path and not oc:
+                    raise RuntimeError("No saved transcript")
+                end = max(0, len(messages) - offset)
+                return dict(messages=list(messages)[max(0, end-limit):end], more=end > limit)
+            if not re.fullmatch("[a-zA-Z0-9_-]{1,160}", meta.get("id") or ""):
+                continue
+            meta["title"] = str(meta.get("title") or meta["id"])[:240]
+            meta["cwd"] = str(meta.get("cwd") or "")[:4096]
+            meta["updated"] = int(meta.get("updated") or 0)
+            if meta["updated"] < 10**11:
+                meta["updated"] *= 1000
+            if not q or (not brief and hit) or any(q in str(v).casefold() for v in meta.values()):
+                sessions[(meta["app"], meta["id"])] = meta
+        except (ValueError, OSError, TypeError, sqlite3.Error):
+            if details:
+                raise
+    if details:
+        raise RuntimeError("Session unavailable")
+    rows = sorted(sessions.values(), key=lambda s: s["updated"], reverse=True)
+    return dict(sessions=rows[offset:offset+limit], total=len(rows))
+
+
+if __name__ == "__main__":
+    request = json.loads(base64.b64decode(sys.argv[1]))
+    print("NEXTERM-HISTORY " + json.dumps(query(request), separators=(",", ":")))

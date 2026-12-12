@@ -14,6 +14,13 @@ export const AGENT_STATE_SCRIPT = `#!/bin/sh
 # Usage: agent-state.sh <app> <hook-event>   (hook JSON on stdin)
 app="$1"; event="$2"; kind=""
 input=$(cat 2>/dev/null)
+sid=""
+if command -v python3 >/dev/null 2>&1; then
+  sid=$(printf '%s' "$input" | python3 -c 'import sys,json,re
+o=json.load(sys.stdin)
+s=o.get("session_id") or o.get("sessionId") or o.get("conversationId") or o.get("conversation_id") or ""
+if not o.get("agent_id") and re.fullmatch("[a-zA-Z0-9_-]{1,160}",s): print(s)' 2>/dev/null)
+fi
 case "$app" in claude|codex|agy) ;; *) exit 0 ;; esac
 case "$event" in
   SessionStart) state=idle ;;
@@ -48,7 +55,7 @@ elif [ "$event" = Stop ]; then printf '{"continue":true}\\n'
 fi
 
 if [ -n "$NEXTERM_AGENT_URL" ] && [ -n "$NEXTERM_PANE_ID" ]; then
-  url="$NEXTERM_AGENT_URL&pane=$NEXTERM_PANE_ID&app=$app&state=$state&kind=$kind"
+  url="$NEXTERM_AGENT_URL&pane=$NEXTERM_PANE_ID&app=$app&state=$state&kind=$kind&sid=$sid"
   # WSL NAT cannot normally reach the Windows loopback listener from Linux.
   if [ -n "$WSL_INTEROP" ] && command -v curl.exe >/dev/null 2>&1; then
     curl.exe --noproxy '*' -fsS -m 2 -o /dev/null "$url" 2>/dev/null && exit 0
@@ -58,7 +65,7 @@ if [ -n "$NEXTERM_AGENT_URL" ] && [ -n "$NEXTERM_PANE_ID" ]; then
   fi
 fi
 
-seq=$(printf '\\033]7501;:state=%s%s:app=%s\\033\\\\' "$state" "\${kind:+:kind=$kind}" "$app")
+seq=$(printf '\\033]7501;:state=%s%s:app=%s:sid=%s\\033\\\\' "$state" "\${kind:+:kind=$kind}" "$app" "$sid")
 # Hooks may run without a controlling terminal: find the agent's tty up the process tree.
 p=$PPID; i=0
 while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ $i -lt 8 ]; do
@@ -107,7 +114,17 @@ switch ($eventName) {
 if ($app -eq 'agy') { [Console]::Out.WriteLine('{}') }
 elseif ($eventName -eq 'Stop') { [Console]::Out.WriteLine('{"continue":true}') }
 if ($env:NEXTERM_AGENT_URL -and $env:NEXTERM_PANE_ID) {
+  $sid = ''
+  try {
+    $msg = $inputJson | ConvertFrom-Json
+    if (!$msg.agent_id) {
+      foreach ($id in @($msg.session_id, $msg.sessionId, $msg.conversationId, $msg.conversation_id)) {
+        if ($id -match '^[a-zA-Z0-9_-]{1,160}$') { $sid = $id; break }
+      }
+    }
+  } catch { }
   $url = $env:NEXTERM_AGENT_URL + '&pane=' + [uri]::EscapeDataString($env:NEXTERM_PANE_ID) + '&app=' + [uri]::EscapeDataString($app) + '&state=' + $state + '&kind=' + $kind
+  $url += '&sid=' + $sid
   try {
     $request = [System.Net.WebRequest]::Create($url)
     $request.Proxy = $null

@@ -687,12 +687,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     // The command running now, for the tab (see utils/runningCommand.ts).
     const tracker = new CommandTracker((cmd) => extrasRef.current.onRunningCommand(leaf.paneId, cmd));
     trackerRef.current = tracker;
-    // Shell integration reports when agy returns. Ignore its old screen until the next command.
+    // Clear stale hook/resume identities when the top-level CLI returns to the shell.
     let hookSeen = false;
     let agentScanPaused = false;
     const trackAgentShell = (data: string) => {
       if (/^C(?:;|$)/.test(data)) agentScanPaused = false;
-      if (!/^D(?:;|$)/.test(data) || extrasRef.current.agentStates[leaf.paneId]?.app !== "agy") return;
+      if (!/^D(?:;|$)/.test(data) || !extrasRef.current.agentStates[leaf.paneId]) return;
       hookSeen = false;
       agentScanPaused = true;
       extrasRef.current.onAgentState(leaf.paneId, null);
@@ -745,7 +745,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       hookSeen = p.state !== "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
-        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, source: "hook", since: Date.now() }
       );
       return true;
     });
@@ -793,6 +793,9 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       }
       if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") return;
       const next = detectFromScreen(lines, prev);
+      // On startup and between frames an explicitly resumed CLI can have a
+      // blank screen. Keep the binding until a shell prompt or end marker.
+      if (!next && prev?.sessionId && (buf.type === "alternate" || !looksLikePrompt(textBeforeCursor(term)))) return;
       if (!quietConfirmed && needsQuietConfirm(next, prev)) {
         doneTimer = window.setTimeout(() => scanScreen(true), SCREEN_DONE_QUIET_MS);
         return;

@@ -32,10 +32,11 @@ describe.skipIf(process.platform !== "win32")("real hook transports", () => {
       const env = { ...process.env, NEXTERM_AGENT_URL: `http://127.0.0.1:${port}/agent?token=test`, NEXTERM_PANE_ID: "pane 1" };
       const doc = JSON.parse(mergeClaudeSettings("{}", true, true));
       const command = doc.hooks.PreToolUse[0].hooks[0].command.replace("(Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nexterm/agent-state.ps1')", `'${path.replaceAll("'", "''")}'`);
-      const result = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], env, '{"tool_name":"AskUserQuestion"}');
+      const result = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], env, '{"tool_name":"AskUserQuestion","session_id":"x-123"}');
       expect(result, result.err).toMatchObject({ code: 0 });
       expect(requests, JSON.stringify(result)).toHaveLength(1);
       expect(new URL(requests[0], "http://localhost").searchParams.get("state")).toBe("blocked");
+      expect(new URL(requests[0], "http://localhost").searchParams.get("sid")).toBe("x-123");
       expect(new URL(requests[0], "http://localhost").searchParams.get("kind")).toBe("question");
     } finally { server.close(); await rm(dir, { recursive: true, force: true }); }
   }, 15000);

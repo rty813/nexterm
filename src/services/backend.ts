@@ -1472,7 +1472,11 @@ export const backend = {
   },
 
   /** Agent state reported by hooks of a local shell (through the app's local endpoint). */
-  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string }) => void): Promise<UnlistenFn> {
+  async agentHistory<T>(source: string, request: import("../utils/agentHistory").HistoryRequest): Promise<T> {
+    return invoke<T>("agent_history_query", { source, request });
+  },
+
+  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string; sessionId?: string }) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<{ paneId: string; state: string; kind: string; app: string }>("agent-state", (e) => handler(e.payload));
   },

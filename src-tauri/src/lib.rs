@@ -1,6 +1,7 @@
 pub mod adb;
 pub mod adb_conn;
 pub mod agent;
+mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
 pub mod background;
@@ -2547,6 +2548,7 @@ pub fn run() {
             mouse_primary_down,
             terminal_window_at,
             agent_hooks_read_local,
+            agent_reader::agent_history_query,
             show_notification,
             agent_hooks_write_local,
             mcp_controls,

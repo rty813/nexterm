@@ -174,7 +174,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "xs.tray",
     "xs.extra",
   ]),
-  ...entries("remote", ["remote.enabled", "remote.relayUrl", "remote.hostToken", "remote.readOnly", "remote.phones", "share.active"]),
+  ...entries("remote", ["remote.enabled", "remote.relayUrl", "remote.hostToken", "remote.readOnly", "remote.agentHistory", "remote.phones", "share.active"]),
   ...entries("nodes", ["nodes.add", "nodes.relay", "nodes.caps"]),
   ...entries("sync", [
     "cfgSync.provider",

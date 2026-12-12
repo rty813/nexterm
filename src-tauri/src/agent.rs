@@ -19,6 +19,7 @@ static ENDPOINT: OnceLock<String> = OnceLock::new();
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatePayload {
     pub pane_id: String,
+    pub session_id: Option<String>,
     pub state: String,
     pub kind: String,
     pub app: String,
@@ -66,6 +67,7 @@ fn decode(s: &str) -> String {
 
 /// Parse `GET /agent?token=..&pane=..&state=..` into a payload when the token matches.
 fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
+    let mut session_id = None;
     let target = line.strip_prefix("GET ")?.split_whitespace().next()?;
     let query = target.strip_prefix("/agent?")?;
     let (mut tok, mut pane, mut state, mut kind, mut app) = (None, None, None, String::new(), String::new());
@@ -75,6 +77,7 @@ fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
         match k {
             "token" => tok = Some(v),
             "pane" => pane = Some(v),
+            "sid" if !v.is_empty() && v.len() <= 160 && v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) => session_id = Some(v),
             "state" => state = Some(v),
             "kind" => kind = v,
             "app" => app = v,
@@ -86,7 +89,7 @@ fn parse_request(line: &str, token: &str) -> Option<AgentStatePayload> {
     }
     let pane = pane.filter(|p| !p.is_empty() && p.len() < 128)?;
     let state = state.filter(|s| !s.is_empty() && s.len() < 32)?;
-    Some(AgentStatePayload { pane_id: pane, state, kind, app })
+    Some(AgentStatePayload { pane_id: pane, session_id, state, kind, app })
 }
 
 pub fn start(app: AppHandle) {
@@ -234,6 +237,8 @@ mod tests {
         assert_eq!(p.state, "blocked");
         assert_eq!(p.kind, "permission");
         assert_eq!(p.app, "claude");
+        assert_eq!(parse_request("GET /agent?token=abc&pane=p&state=idle&sid=ses_123-a HTTP/1.1", "abc").unwrap().session_id.as_deref(), Some("ses_123-a"));
+        assert_eq!(parse_request("GET /agent?token=abc&pane=p&state=idle&sid=bad%0a HTTP/1.1", "abc").unwrap().session_id, None);
         assert!(parse_request("GET /agent?token=bad&pane=p&state=idle HTTP/1.1", "abc").is_none());
         assert!(parse_request("GET /agent?token=abc&state=idle HTTP/1.1", "abc").is_none());
         assert_eq!(decode("a%20b+c"), "a b c");

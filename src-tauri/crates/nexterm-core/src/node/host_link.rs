@@ -783,6 +783,14 @@ impl RpcHandler for HostRpc {
                 "device.trust" => trust_device(&inner, sid, &args),
                 "serial.list" => Ok(host_open::list_serial()),
                 "shell.list" => Ok(host_open::list_shells()),
+                "agent.history" => {
+                    {
+                        let st = inner.lock();
+                        let s = st.sessions.get(&sid).ok_or("连接已结束")?;
+                        st.policy_for(s).check_pty(false).map_err(|d| d.message)?;
+                    }
+                    crate::agent_access::transport_page(crate::agent_access::read(args).await?)
+                }
                 "adb.pair" => {
                     let policy = {
                         let st = inner.lock();

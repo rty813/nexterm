@@ -786,6 +786,7 @@ export interface SyncStateInfo {
 
 /** Mirrors Rust `remote::RemoteConfig`. */
 export interface RemoteSettings {
+  agentHistory?: boolean;
   enabled: boolean;
   /** Base address of the relay, e.g. https://relay.example.com */
   relayUrl: string;
