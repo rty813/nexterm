@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SyncLocalDirectory } from "./SftpSync";
 import {
   ArrowUp,
   ArrowUpFromLine,
@@ -155,6 +156,13 @@ export const LocalFilePane: React.FC<Props> = ({ fallbackDir, connected, onUploa
   const treeChildrenRef = useRef(treeChildren);
   treeChildrenRef.current = treeChildren;
   const treePending = useRef(new Set<string>());
+
+  const syncDir = React.useContext(SyncLocalDirectory);
+  useEffect(() => {
+    if (!syncDir) return;
+    syncDir.current = cwd ?? "";
+    return () => { syncDir.current = ""; };
+  }, [cwd, syncDir]);
 
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;

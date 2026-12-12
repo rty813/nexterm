@@ -45,6 +45,8 @@ import {
 import type { SftpBookmark, SftpSettings } from "../types/domain";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { SftpBookmarkBar, type BookmarkPopover } from "./SftpBookmarks";
+import { SftpSyncButton } from "./SftpSync";
+import { syncError } from "../utils/sftpSync";
 import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import type { PreviewRequest } from "./FilePreview";
 import { paneCwd } from "../utils/paneCwd";
@@ -952,6 +954,17 @@ export const SftpPanel: React.FC<{
             <button type="button" className="icon-btn-xs" title={t("sftp.download")} disabled={!selectedEntries.length} onClick={() => void download(selectedEntries)}>
               <Download size={13} />
             </button>
+            <SftpSyncButton
+              key={target.paneId}
+              compact
+              paneId={target.paneId}
+              title={target.title}
+              cwd={cwd}
+              protocol={mode}
+              localDir={settings.downloadDir}
+              transfers={transfers}
+              onQueued={() => { setQueueOpen(true); setQueueTab("transfers"); }}
+            />
             <button type="button" className="icon-btn-xs" title={t("sftp.newFolder")} onClick={() => setPrompt({ kind: "mkdir", value: "" })}>
               <FolderPlus size={13} />
             </button>
@@ -1452,7 +1465,7 @@ export const TransferRow: React.FC<{
       )}
       <div className="sftp-xfer-sub muted">
         {x.state === "error" ? (
-          <span className="warn">{x.error}</span>
+          <span className="warn">{x.error && syncError(x.error, t)}</span>
         ) : (
           <>
             {x.label && <span>{x.label} · </span>}

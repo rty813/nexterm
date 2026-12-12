@@ -78,6 +78,7 @@ import {
 import { addBookmark, bookmarksFor, expandHome, findBookmark, parseRecent, pushRecent, removeBookmark, tildePath, type RecentMap } from "../utils/sftpBookmarks";
 import { FolderTree } from "./FolderTree";
 import { DetailsPane } from "./DetailsPane";
+import { SftpSyncButton, SyncLocalDirectory } from "./SftpSync";
 import "../styles/explorer.css";
 
 /** Recent folders of every server (shared with the SSH file panel, this machine only). */
@@ -178,7 +179,18 @@ export interface FileExplorerProps {
  * details or icons view, and the transfer queue at the bottom. Uses the same `sftp_*`
  * commands and transfer queue as the SSH side panel (`SftpPanel`).
  */
-export const FileExplorer: React.FC<FileExplorerProps> = ({
+export const FileExplorer: React.FC<FileExplorerProps> = (props) => {
+  // The two browsers are siblings. Keep the local selection scoped to this
+  // explorer even when several panes are open in the same window.
+  const localDir = useRef("");
+  return (
+    <SyncLocalDirectory.Provider value={localDir}>
+      <ExplorerContent {...props} />
+    </SyncLocalDirectory.Provider>
+  );
+};
+
+const ExplorerContent: React.FC<FileExplorerProps> = ({
   paneId,
   title,
   connected,
@@ -1176,6 +1188,18 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         <button type="button" className="fx-cmd fx-cmd-icon" title={t("sftp.options")} onClick={optionsMenu}>
           <Settings2 size={15} />
         </button>
+        {connected && (
+          <SftpSyncButton
+            key={`${paneId}:${reloadKey}`}
+            paneId={paneId}
+            title={title}
+            cwd={cwd}
+            protocol={mode}
+            localDir={settings.downloadDir}
+            transfers={transfers}
+            onQueued={() => showQueue("transfers")}
+          />
+        )}
         {toolbarExtra}
       </div>
 

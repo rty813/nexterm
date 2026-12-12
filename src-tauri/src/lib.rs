@@ -52,6 +52,7 @@ pub mod share;
 pub mod socks;
 pub mod session_log;
 pub mod sftp;
+mod sftp_sync;
 pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
 pub mod storage;
@@ -2588,6 +2589,9 @@ pub fn run() {
             share_list,
             sftp_home,
             sftp_list,
+            sftp_sync::sftp_sync_scan,
+            sftp_sync::sftp_sync_apply,
+            sftp_sync::sftp_sync_discard,
             sftp_stat,
             sftp_mkdir,
             sftp_touch,

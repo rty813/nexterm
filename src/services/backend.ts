@@ -4,6 +4,7 @@ import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { utf8Base64 } from "../utils/zmodemDrop";
 import type { RemoteEntry } from "../utils/sftpPaths";
+import type { SyncChoice, SyncMode, SyncPreview } from "../utils/sftpSync";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -1085,6 +1086,18 @@ export const backend = {
   async sftpList(instanceId: string, path: string): Promise<SftpListing> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     return invoke<SftpListing>("sftp_list", { instanceId, path });
+  },
+
+  async sftpSyncScan(instanceId: string, token: string, localRoot: string, remoteRoot: string, mode: SyncMode, ignore: string) {
+    return invoke<SyncPreview>("sftp_sync_scan", { instanceId, token, localRoot, remoteRoot, mode, ignore });
+  },
+
+  async sftpSyncApply(instanceId: string, token: string, choices: SyncChoice[]) {
+    return invoke<TransferInfo[]>("sftp_sync_apply", { instanceId, token, choices });
+  },
+
+  sftpSyncDiscard(instanceId: string, token: string) {
+    void invoke("sftp_sync_discard", { instanceId, token }).catch(() => undefined);
   },
 
   async sftpStat(instanceId: string, path: string): Promise<RemoteEntry> {

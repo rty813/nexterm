@@ -536,6 +536,7 @@ pub fn shell_quote(s: &str) -> String {
 struct Job {
     info: TransferInfo,
     req: TransferRequest,
+    sync: Option<Arc<crate::sftp_sync::Item>>,
     ctl: Arc<Ctl>,
     /// Has a task (a paused job either waits in the queue or holds its open files).
     started: bool,
@@ -605,13 +606,22 @@ impl Hub {
     }
 
     pub fn enqueue(&'static self, reqs: Vec<TransferRequest>) -> Vec<TransferInfo> {
+        self.enqueue_jobs(reqs.into_iter().map(|req| (req, None)))
+    }
+
+    pub(crate) fn enqueue_jobs(
+        &'static self,
+        reqs: impl Iterator<Item = (TransferRequest, Option<Arc<crate::sftp_sync::Item>>)>,
+    ) -> Vec<TransferInfo> {
         let ctx = self.app.state::<crate::AppContext>();
         let mut added = Vec::new();
         {
             let mut jobs = lock(&self.jobs);
-            for req in reqs {
+            for (req, sync) in reqs {
                 let upload = req.direction == "upload";
-                let (name, is_dir) = if upload {
+                let (name, is_dir) = if let Some(item) = &sync {
+                    (item.relative_path().to_owned(), req.is_dir)
+                } else if upload {
                     let p = Path::new(&req.local_path);
                     (
                         p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
@@ -646,7 +656,7 @@ impl Hub {
                 };
                 self.emit(&info);
                 added.push(info.clone());
-                jobs.push(Job { info, req, ctl: Arc::default(), started: false, conflict_tx: None });
+                jobs.push(Job { info, req, sync, ctl: Arc::default(), started: false, conflict_tx: None });
             }
         }
         self.schedule();
@@ -676,16 +686,23 @@ impl Hub {
     }
 
     async fn run(&'static self, id: String) {
-        let Some((req, ctl)) = lock(&self.jobs)
+        let Some((req, ctl, sync)) = lock(&self.jobs)
             .iter()
             .find(|j| j.info.id == id)
-            .map(|j| (j.req.clone(), Arc::clone(&j.ctl)))
+            .map(|j| (j.req.clone(), Arc::clone(&j.ctl), j.sync.clone()))
         else {
             return;
         };
         let opts = &req.options;
         let mut meter = Meter::new(Some(id.clone()), ctl, Policy::parse(&opts.conflict), opts.preserve_times);
-        let result = self.execute(&id, &req, &mut meter).await;
+        // Sync jobs keep the original preview guards, including on retry. They cannot
+        // fall back to an unguarded transfer or a different protocol after reconnect.
+        let result = if let Some(item) = sync {
+            self.patch(&id, |i| i.protocol = "sftp".into());
+            item.execute(&self.app.state::<crate::AppContext>(), &req, &mut meter).await
+        } else {
+            self.execute(&id, &req, &mut meter).await
+        };
         meter.flush();
         let (state, error) = match &result {
             Ok(()) => ("done", None),
@@ -899,7 +916,7 @@ impl Hub {
             options: TransferOptions::default(),
         };
         self.emit(&info);
-        lock(&self.jobs).push(Job { info, req, ctl: Arc::default(), started: false, conflict_tx: None });
+        lock(&self.jobs).push(Job { info, req, sync: None, ctl: Arc::default(), started: false, conflict_tx: None });
     }
 }
 
