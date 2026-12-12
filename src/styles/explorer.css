@@ -1019,3 +1019,124 @@
 .has-term-bg .fx-link-badge {
   background: transparent;
 }
+
+/* ---- two panes: this computer on the left, the server on the right */
+.fx-dual {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.fx-dual-local {
+  flex-shrink: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+.fx-dual-split {
+  flex-shrink: 0;
+  width: 4px;
+  cursor: col-resize;
+  background: var(--border-subtle);
+}
+.fx-dual-split:hover {
+  background: var(--accent);
+}
+.fx-local {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+  color: var(--fg-primary);
+}
+.fx-local-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.fx-local-title {
+  font-weight: 600;
+  color: var(--fg-muted);
+  padding: 0 4px;
+}
+.fx-local-address {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-input, transparent);
+  color: inherit;
+}
+.fx-local-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+.fx-local-list.drop-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+.fx-local-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  cursor: default;
+  user-select: none;
+}
+.fx-local-row:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+.fx-local-row.selected {
+  background: var(--accent-soft);
+}
+.fx-local-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fx-local-meta {
+  flex-shrink: 0;
+  width: 64px;
+  text-align: right;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+}
+.fx-local-time {
+  width: 110px;
+}
+.fx-local-empty {
+  padding: 16px;
+  text-align: center;
+  color: var(--fg-muted);
+}
+
+/* ---- local pane body: nav + file list */
+.fx-local-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.fx-local-nav {
+  flex-shrink: 0;
+  width: 180px;
+  overflow-y: auto;
+  padding: 6px 4px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+}
+.fx-local-navsplit {
+  flex-shrink: 0;
+  width: 1px;
+  background: var(--border-subtle);
+}

@@ -122,30 +122,33 @@ Quick start: pack the [Hello template](plugins/hello/) with `node scripts/pack-p
 
 ## Performance
 
-Compared with WindTerm 2.7.0 using WindTerm's [throughput benchmark](https://github.com/kingToolbox/WindTerm#terminal-performance) (lower is better; Nexterm running with full scrollback enabled by default):
+Compared with WindTerm 2.7.0 and NyaTerm 2.1.0 on the same machine. All three connect to local WSL at an identical 40×120 grid (checked with `stty size` before and after every run), Consolas 14 px; Nexterm runs with full history enabled (the default). Mean of 3 runs, higher is better:
 
-| Test | Nexterm | WindTerm 2.7.0 |
-| --- | --- | --- |
-| `cat` 100 MB random base64 text | 5.53 s | **4.98 s** |
-| `seq 1 1000000` | **1.43 s** | 2.04 s |
-| `seq 1 2000000` | **2.23 s** | 2.97 s |
-| `seq 1 5000000` | 5.38 s | **4.73 s** |
-| `seq 1 10000000` | 10.15 s | **7.54 s** |
+| Test (throughput, MB/s) | Nexterm | WindTerm 2.7.0 | NyaTerm 2.1.0 |
+| --- | --- | --- | --- |
+| 132 MB random base64 text | **16.8** | 2.9 | 5.4 |
+| `seq 1 3000000` (short lines, heavy scrolling) | **6.0** | 0.43 | 5.8 |
+| 88 MB 256-color text | **17.9** | 1.8 | 7.2 |
+| 51 MB CJK wide characters | **20.5** | 2.2 | 1.2 |
+| DSR round trip (lower is better) | 3.08 ms | **0.45 ms** | 31.2 ms |
 
-Memory (private working set of the whole process tree, including WebView2):
+Memory (private memory of the whole process tree, including WebView2; lower is better) and startup:
 
-| State | Nexterm | WindTerm 2.7.0 |
-| --- | --- | --- |
-| Idle, one session open | 218 MB | **43 MB** |
-| After `seq 1 1000000` | 350 MB peak, 248 MB settled | **75 MB** |
+| State | Nexterm | WindTerm 2.7.0 | NyaTerm 2.1.0 |
+| --- | --- | --- | --- |
+| Idle, one session open | 594 MB | **168 MB** | 230 MB |
+| Peak while printing ~400 MB | 791 MB | **189 MB** | 249 MB |
+| 30 s after output ends | 586 MB | **185 MB** | 226 MB |
+| Launch to visible window | 0.86 s | 1.07 s | **0.39 s** |
 
 <details>
-<summary>Benchmark setup, memory breakdown, and reproduction</summary>
+<summary>Setup, conclusions, and reproduction</summary>
 
-- **Where memory goes**: ~170 MB is WebView2's fixed baseline. xterm.js keeps only the latest 10,000 lines; older output is compressed in Rust (~20 MB for `nexterm.exe` after `seq 1 1000000`). The peak is mostly uncollected JS garbage freed within seconds.
-- **Full-history cost**: A dedicated backend thread parses and compresses output (~1 extra CPU core during heavy streams). Throughput is nearly identical: in back-to-back runs, `seq 1 10000000` took 8.9 s on vs. 8.7 s off.
-- **Setup**: AMD Ryzen 7 5700G, 32 GB RAM, Windows. Both terminals connected over Telnet to local WSL at identical window size; 1 warm-up + median of 3 runs (timed via DSR reply, or CPU idle for WindTerm since it does not answer DSR over Telnet).
-- **Reproduce**: Run [`bench/bench.sh`](bench/bench.sh) inside the terminal under test and [`bench/mem.ps1`](bench/mem.ps1) on Windows.
+- **Conclusions**: Nexterm has the highest throughput in all four tests, and the ranking holds at a 24×80 grid. WindTerm has the lowest latency and memory. NyaTerm starts fastest but has much higher latency.
+- **Where memory goes**: Nexterm's baseline is mostly WebView2. xterm.js keeps only the latest 10,000 lines; older output is compressed in the backend (32 MB in memory per pane, the rest in encrypted temp files), so memory returns close to its starting point after heavy output instead of growing.
+- **Setup**: AMD Ryzen 7 5700G, 32 GB RAM, Windows 11. System memory use was high during the tests (78–88%), and some WindTerm and NyaTerm runs varied a lot, so read the throughput ratios as orders of magnitude.
+- **Full report (Chinese)**: [`bench/results/2026-12-11/REPORT.zh-CN.md`](bench/results/2026-12-11/REPORT.zh-CN.md), including the 24×80 round, per-run numbers and raw CSVs.
+- **Reproduce**: Run [`bench/compare.sh`](bench/compare.sh) inside the terminal under test and [`bench/mem-all.ps1`](bench/mem-all.ps1) on Windows.
 
 </details>
 

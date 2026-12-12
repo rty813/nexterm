@@ -286,15 +286,37 @@ pub struct SshShared {
     x11: Option<(Arc<X11Target>, u32)>,
     /// Keeps the jump host connection (the tunnel this connection runs through) open.
     _jump: Option<client::Handle<SshHandler>>,
+    /// Command that serves SFTP over an exec channel instead of the `sftp` subsystem
+    /// (`sudo /usr/lib/openssh/sftp-server`, to browse files as root). From `sftpCommand`.
+    sftp_command: Option<String>,
+}
+
+/// The session's `sftpCommand` (frontend-only field kept in `extra`), when set.
+fn sftp_command_of(session: &SessionConfig) -> Option<String> {
+    session
+        .extra
+        .get("sftpCommand")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 pub type SshLink = Arc<SshShared>;
 
 impl SshShared {
-    /// Start the SFTP subsystem on a channel of its own (file browser, transfers).
+    /// Whether SFTP is served by a custom command (no fallback to shell commands then).
+    pub fn has_sftp_command(&self) -> bool {
+        self.sftp_command.is_some()
+    }
+
+    /// Start SFTP on a channel of its own (file browser, transfers): the `sftp` subsystem,
+    /// or the session's custom command (the protocol is the same on stdin / stdout).
     pub async fn open_sftp(&self) -> Result<russh_sftp::client::SftpSession> {
         let ch = self.handle.channel_open_session().await.context("无法打开 SFTP 通道")?;
-        ch.request_subsystem(true, "sftp").await.context("无法请求 SFTP 子系统")?;
+        match &self.sftp_command {
+            Some(cmd) => ch.exec(true, cmd.as_str()).await.context("无法运行 SFTP 服务命令")?,
+            None => ch.request_subsystem(true, "sftp").await.context("无法请求 SFTP 子系统")?,
+        }
         // A server without the subsystem closes the channel: init fails instead of hanging.
         // Throughput is what is in flight per round trip: the defaults (16 requests, 32 KiB
         // writes) cap uploads at 512 KiB per RTT, about 2.5 MB/s at 200 ms.
@@ -308,7 +330,13 @@ impl SshShared {
         let sftp = tokio::time::timeout(Duration::from_secs(15), init)
             .await
             .context("SFTP 初始化超时")?
-            .context("服务器不支持 SFTP")?;
+            .with_context(|| {
+                if self.sftp_command.is_some() {
+                    "SFTP 服务命令未能启动（路径是否正确？sudo 是否需要密码？需要配置 NOPASSWD，且命令不能向终端输出）"
+                } else {
+                    "服务器不支持 SFTP"
+                }
+            })?;
         sftp.set_timeout(30);
         Ok(sftp)
     }
@@ -603,7 +631,7 @@ pub fn spawn_ssh_session(
                 establish_ssh_session(&instance_id, &session, &sink, x11.as_ref().map(|x| Arc::clone(&x.0)))
                     .await
                     .map(|(handle, forwards, channel, jump)| {
-                        (Arc::new(SshShared { handle: Arc::new(handle), forwards, x11, _jump: jump }), channel)
+                        (Arc::new(SshShared { handle: Arc::new(handle), forwards, x11, _jump: jump, sftp_command: sftp_command_of(&session) }), channel)
                     })
             }
         };
@@ -892,7 +920,7 @@ async fn establish_ssh_session(
 /// connection for SFTP / SCP channels only.
 pub async fn connect_link(instance_id: &str, session: &SessionConfig, sink: &Arc<dyn TerminalSink>) -> Result<SshLink> {
     let (handle, forwards, jump) = establish_handle(instance_id, session, sink, None).await?;
-    Ok(Arc::new(SshShared { handle: Arc::new(handle), forwards, x11: None, _jump: jump }))
+    Ok(Arc::new(SshShared { handle: Arc::new(handle), forwards, x11: None, _jump: jump, sftp_command: sftp_command_of(session) }))
 }
 
 async fn establish_handle(
