@@ -4,7 +4,7 @@ import { Columns3, Download, FileCode2, ListFilter, MessageSquareText, Play, Plu
 import { db } from "../services/db";
 import type { Cell, DbInfo, HeaderColumnInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
-import { addInsert, editCount, emptyEdits, removeInsert, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
+import { addInsert, editCount, emptyEdits, removeInsert, setCell, setCells, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
 import {
   activeRules,
   defaultValueType,
@@ -34,7 +34,7 @@ import { DbHistoryInput } from "./DbHistoryInput";
 import { confirmAsk } from "../utils/confirm";
 import { quoteAlways } from "../utils/dbDialect";
 import { DbResultGrid } from "./DbResultGrid";
-import { columnIndexes, loadHeaderNotes, saveHeaderNotes } from "../utils/dbGrid";
+import { columnIndexes, loadHeaderNotes, saveHeaderNotes, type GridBatch } from "../utils/dbGrid";
 import { DbCellViewer, DbExportDialog, DbImportDialog, DbModal, DbSqlPreviewDialog } from "./DbDialogs";
 import type { MenuItem } from "./ContextMenu";
 
@@ -208,10 +208,14 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
 
   const onEdit = (r: number, c: number, value: Cell) => {
     const col = columns[c];
-    if (!col || col.name === ROWID) return;
+    if (!col || col.name === ROWID || edits.deletes.has(r)) return;
     if (r >= loaded) setEdits((e) => setInsertCell(e, r - loaded, col.name, value));
     else setEdits((e) => setCell(e, r, col.name, value, page!.rows[r][c]));
   };
+
+  const onEditBatch = useCallback((batch: GridBatch) => {
+    if (page) setEdits((e) => setCells(e, page, slice.start, batch));
+  }, [page, slice.start]);
 
   const save = async () => {
     const list = toRowEdits(edits, keyOf);
@@ -458,7 +462,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 rowCount={slice.count}
                 rowAt={(r) => rowAt(abs(r))}
                 rowBase={offset + slice.start}
-                resetKey={`${offset}:${slice.page}`}
+                resetKey={`${offset}:${slice.start}:${pageSize}`}
                 hidden={hidden}
                 reveal={reveal}
                 layoutKey={layoutBase ? `${layoutBase}|${table.database}|${table.schema}|${table.name}` : undefined}
@@ -478,7 +482,10 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 onShowNotes={hasComments ? setShowNotes : undefined}
                 sort={order}
                 onSortSet={sortBy}
-                onEdit={editable ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
+                onEdit={editable && !loading ? (r, c, v) => onEdit(abs(r), c, v) : undefined}
+                onEditBatch={editable && !loading && visible && !preview ? onEditBatch : undefined}
+                sqlClipboard
+                onToast={onToast}
                 onOpenCell={(row, col) => setViewer({ row: abs(row), col })}
                 onOpenRow={(r) => setRowView(abs(r))}
                 extraMenu={(r, c, rows) => cellMenu(abs(r), c, rows.map(abs))}
@@ -530,7 +537,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           kind={viewerCol.kind}
           value={rowAt(viewer.row)[viewer.col]}
           onClose={() => setViewer(null)}
-          onSave={editable && viewerCol.name !== ROWID ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
+          onSave={editable && viewerCol.name !== ROWID && !edits.deletes.has(viewer.row) ? (v) => onEdit(viewer.row, viewer.col, v) : undefined}
         />
       )}
       {rowView !== null && rowView < rowCount && (

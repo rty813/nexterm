@@ -534,7 +534,7 @@ export const DbEditorTab: React.FC<Props> = ({
           </div>
           {shown ? (
             <>
-              <DbResultGrid key={shown.id} columns={shown.set.columns} rowCount={shown.set.rows.length} rowAt={(i) => shown.set.rows[i]} onOpenCell={(row, col) => setViewer({ set: shown.set, row, col })} />
+              <DbResultGrid key={shown.id} columns={shown.set.columns} rowCount={shown.set.rows.length} rowAt={(i) => shown.set.rows[i]} sqlClipboard onToast={onToast} onOpenCell={(row, col) => setViewer({ set: shown.set, row, col })} />
               {shown.set.truncated && <div className="db-truncated">{t("db.result.truncated", { count: MAX_ROWS })}</div>}
             </>
           ) : (

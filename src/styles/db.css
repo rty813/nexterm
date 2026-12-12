@@ -485,6 +485,9 @@
 .db-cell.changed {
   background: color-mix(in srgb, var(--warning, #d19a66) 22%, transparent);
 }
+.db-cell.changed.selected {
+  background: linear-gradient(to bottom left, var(--warning, #d19a66) 50%, transparent 50%) top right / 7px 7px no-repeat, var(--bg-selected);
+}
 .db-hcell {
   display: flex;
   flex-direction: column;
