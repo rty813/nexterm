@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {activeProject,bucketFor,groupProjects,includeProjectMatches,mergeProjects,projectEntries,projectSections,threads,type Batch} from "../utils/agentBrowse";
+import {activeProject,bucketFor,groupProjects,includeProjectMatches,mergeProjects,projectDirectory,projectEntries,projectSections,threads,type Batch} from "../utils/agentBrowse";
 import {type HistoryRef, validateHistoryPage} from "../utils/agentHistory";
 import {ProjectHistory} from "../utils/agentProjects";
 
@@ -48,10 +48,18 @@ describe("Agent history navigation",()=>{
     const projects=groupProjects(threads(rows));
     expect(projects.map(p=>p.label)).toEqual(["app · /work","test","app · /other"]);
     expect(projects[0].entries.map(e=>e.cwd)).toEqual(["/tree/goblin/src","/work/app/src"]);
+    expect(projects.map(projectDirectory)).toEqual(["/tree/goblin","/tmp/test","/other/app"]);
     expect(activeProject(rows,"host","/tree/goblin/features")).toBe(projects[0].key);
     expect(activeProject(rows,"host","/work/app2")).toBe("");
     expect(activeProject(rows,"host","/work/app",{app:"claude",sessionId:"third"})).toBe(projects[2].key);
     expect(activeProject(rows,"host","/tmp/test")).toBe(projects[1].key);
+  });
+  it("prefers the primary project over merged paths and never opens a placeholder",()=>{
+    const batches=[batch("local",[...grouped,ref("missing","")])];
+    const [tree,folder]=groupProjects(threads(projectEntries(batches,{},"?")));
+    const prefs=mergeProjects({[folder.key]:{alias:"Example"}},tree.key,folder.key);
+    const projects=groupProjects(threads(projectEntries(batches,prefs,"unknown")));
+    expect(projects.map(projectDirectory)).toEqual(["/tmp/test","/other/app",""]);
   });
   it("keeps identities, timestamps and manual merges scoped to a source",()=>{
     const sources=[batch("a",grouped),batch("b",[ref("first","/work/app",12)])];

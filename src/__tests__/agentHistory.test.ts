@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {contextPct, findOpenPane, historyKey, historySources, orderedTasks, projectOf, resumeCommand, resumeConfig, sourceKey, validateHistoryPage, type Conversation} from "../utils/agentHistory";
+import {contextPct, findOpenPane, historyKey, historySources, orderedTasks, projectOf, projectTerminalConfig, resumeCommand, resumeConfig, sourceKey, validateHistoryPage, type Conversation} from "../utils/agentHistory";
 import {parseOsc7501, type AgentStatus} from "../utils/agentStatus";
 import type {TerminalLeafNode} from "../types/domain";
 
@@ -20,6 +20,27 @@ describe("Agent history", () => {
     expect(findOpenPane([one,two],{a:status},sources[2],chat)).toBeUndefined();
     expect(findOpenPane([one],{a:{...status,app:"claude"}},sources[1],chat)).toBeUndefined();
     expect(sourceKey({...one.session,node:"234"})).not.toBe(sourceKey(one.session));
+  });
+  it("opens a fresh project terminal with the source host and no inherited startup action",()=>{
+    const pane={...one,session:{...one.session,startupCommand:"codex resume old"}};
+    for (const protocol of ["ssh","wsl"] as const) {
+      const source={...sources[1],leaf:{...pane,session:{...pane.session,protocol}}};
+      const result=projectTerminalConfig(source,chat.cwd,"demo","project-id");
+      expect(result).toMatchObject({protocol,host:"one",startupCommand:"cd '/home/me/it'\\''s mine'"});
+      expect(result?.workingDir).toBeUndefined();
+      for(const invalid of ["", "relative", "/a\nb", "C:\\local", "/"+"x".repeat(4096)]) {
+        expect(projectTerminalConfig(source,invalid,"name","id")).toBeNull();
+      }
+    }
+    expect(pane.session.startupCommand).toBe("codex resume old");
+  });
+  it("opens local and node project directories using the PTY directory parameter",()=>{
+    const local=projectTerminalConfig(sources[0],"C:\\My Project","example","project-id");
+    expect(local).toMatchObject({id:"project-id",label:"example",protocol:"powershell",workingDir:"C:\\My Project"});
+    expect(local?.startupCommand).toBeUndefined();
+    const node=projectTerminalConfig({...sources[0],node:"node-id"},"/opt/test","test","id");
+    expect(node).toMatchObject({node:"node-id",protocol:"custom",workingDir:"/opt/test"});
+    expect(node?.startupCommand).toBeUndefined();
   });
   it("validates id and escapes cwd before using a POSIX shell",()=>{
     expect(resumeConfig(sources[1],chat,false,"q")?.startupCommand).toBe("cd '/home/me/it'\\''s mine' && codex resume abc_22");

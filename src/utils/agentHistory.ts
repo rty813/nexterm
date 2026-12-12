@@ -92,20 +92,32 @@ export function resumeCommand(item: Conversation, fork: boolean) {
   return null;
 }
 
-/** Launch only a known CLI with an opaque id. Local and node PTYs receive cwd
- * as a directory parameter. Remote POSIX terminals must stop if cd fails. */
-export function resumeConfig(source: HistorySource, item: Conversation, fork: boolean, newId: string): SessionConfig | null {
-  const cmd = resumeCommand(item, fork);
-  const dir = item.cwd || "";
-  if (!cmd || /[\x00-\x1f\x7f-\x9f]/.test(dir) || dir.length > 4096) return null;
+export function validHistoryDir(source: HistorySource, dir: string) {
+  if (!dir || /[\x00-\x1f\x7f-\x9f]/.test(dir) || dir.length > 4096) return false;
+  return source.leaf ? dir.startsWith("/") : /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(dir);
+}
+
+/** Start in the recorded directory, replacing any startup command inherited from
+ * the source pane. Only a validated resume command may follow the POSIX cd. */
+function historyTerminal(source: HistorySource, dir: string, label: string, newId: string, cmd?: string): SessionConfig | null {
+  if (dir && !validHistoryDir(source,dir)) return null;
   const base = source.leaf?.session;
-  if (base && dir && !dir.startsWith("/")) return null;
-  const startupCommand = base && dir ? `cd '${dir.replace(/'/g, "'\\''")}' && ${cmd}` : cmd;
+  const cd = base && dir ? "cd '" + dir.replace(/'/g, "'\\''") + "'" : undefined;
+  const startupCommand = cd && cmd ? cd + " && " + cmd : cd || cmd;
   const fresh: SessionConfig = {
-    id: newId, label: item.app, group: "", protocol: source.node ? "custom" : "powershell",
+    id: newId, label, group: "", protocol: source.node ? "custom" : "powershell",
     node: source.node, host: "", port: 0, username: "", authType: "none", term: "xterm-256color", keepAliveSecs: 0,
   };
   return {...(base ?? fresh), startupCommand, workingDir: base ? undefined : dir || undefined};
+}
+
+export function projectTerminalConfig(source:HistorySource, dir:string, label:string, newId:string) {
+  return dir ? historyTerminal(source,dir,label,newId) : null;
+}
+
+export function resumeConfig(source: HistorySource, item: Conversation, fork: boolean, newId: string): SessionConfig | null {
+  const cmd = resumeCommand(item, fork);
+  return cmd ? historyTerminal(source,item.cwd || "",item.app,newId,cmd) : null;
 }
 
 export function contextPct(item: Conversation) {

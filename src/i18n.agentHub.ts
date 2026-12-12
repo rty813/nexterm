@@ -1,4 +1,5 @@
 const zh = {
+  openProject:"在新终端打开目录", copyDir:"复制目录路径", invalidDir:"没有可用的项目路径",
   recent:"最近", projects:"项目", today:"今天", yesterday:"昨天", week:"本周", past:"更早", undated:"时间未知",
   pinned:"置顶项目", activeProjects:"最近项目", inactive:"超过 30 天未使用",
   pin:"置顶项目", unpin:"取消置顶", organize:"管理项目", alias:"项目别名", merge:"合并到其他项目…", confirmMerge:"合并", unmerge:"拆分项目",
@@ -24,6 +25,7 @@ const zh = {
   noDir:"记录缺少工作目录，将在默认目录启动。", grouped:"按目录分组", groupRecent:"按最近更新排序", role:"角色", earlier:"更早的任务", approvals:"MCP 审批",
 };
 const en: Record<keyof typeof zh, string> = {
+  openProject:"Open folder in new terminal", copyDir:"Copy folder path", invalidDir:"Project path unavailable",
   recent:"Recent", projects:"Projects", today:"Today", yesterday:"Yesterday", week:"This week", past:"Earlier", undated:"Unknown date",
   pinned:"Pinned projects", activeProjects:"Recent projects", inactive:"Inactive for over 30 days",
   pin:"Pin project", unpin:"Unpin project", organize:"Manage project", alias:"Project alias", merge:"Merge into another project…", confirmMerge:"Merge", unmerge:"Ungroup",

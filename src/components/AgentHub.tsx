@@ -61,6 +61,7 @@ type Props = {
   peers:OtherTask[];
   link:(paneId:string,item:Conversation)=>void;
   jump:(paneId:string)=>void;
+  openProject:(source:HistorySource,dir:string,label:string)=>void;
   launch:(item:Conversation, source:HistorySource, mode:Mode)=>void;
   close:()=>void;
 };
@@ -134,7 +135,7 @@ function Reader({source, item, active, running, launch, refresh}:{
   </section>;
 }
 
-export default function AgentHub({sources, searchFocus, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, jump, close, link}:Props) {
+export default function AgentHub({sources, searchFocus, leaves, states, initial, tasks, setTasks, resize, activeId, request, consume, peers, launch, openProject, jump, close, link}:Props) {
   const {t} = useTranslation();
   const [reset,setReset] = useState(0);
   const [detail,setDetail] = useState<{item: Conversation;source:HistorySource}>();
@@ -176,12 +177,16 @@ export default function AgentHub({sources, searchFocus, leaves, states, initial,
     return ()=>{alive=false;};
   },[request,t]);
   const bound = detail && sources.find(s=>s.key===detail.source.key);
-  const active = detail && bound && findOpenPane(leaves,states,bound,detail.item);
+  const liveStatus = (item:Conversation,source:HistorySource) => {
+    const pane=findOpenPane(leaves,states,source,item);
+    return pane ? states[pane.paneId] : peers.find(p=>p.key===source.key &&
+      p.status.app===item.app && p.status.sessionId===item.id)?.status;
+  };
   const current = leaves.find(l=>l.paneId===activeId);
   const canLink = current && bound && detail && current.status==="connected" &&
     paneSourceKey(current.session)===bound.key && states[current.paneId]?.app===detail.item.app &&
     !states[current.paneId].sessionId && !detail.item.parentId;
-  const live = active ? states[active.paneId] : peers.find(p=>p.key===bound?.key && p.status.app===detail?.item.app && p.status.sessionId===detail?.item.id)?.status;
+  const live = detail && bound && liveStatus(detail.item,bound);
   return <aside className="side-panel agent-hub hub-dock" aria-label={t("hub.title")} style={{width:resize.width}}>
       <PanelResizeHandle {...resize}/>
       <div className="hub-top">
@@ -207,6 +212,7 @@ export default function AgentHub({sources, searchFocus, leaves, states, initial,
       <AgentHistoryList key={reset} sources={sources} initial={initial} enabled={!tasks} activeId={activeId}
         activeStatus={activeId ? states[activeId] : undefined} activeDir={current?.session.workingDir}
         focus={searchFocus} selection={selection} open={(item,source)=>setDetail({item,source})}
+        launch={launch} openProject={openProject} isLive={(item,source)=>!!liveStatus(item,source)}
         refresh={refresh} reload={()=>setRefresh(n=>n+1)}/>
       {detail && createPortal(<div className="modal-backdrop hub-backdrop"
         onMouseDown={e=>{if(e.target===e.currentTarget)setDetail(undefined);}}

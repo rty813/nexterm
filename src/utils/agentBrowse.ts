@@ -115,6 +115,13 @@ export function groupProjects(rows: Thread[]) {
 export const projectCategories = ["pinned","activeProjects","inactive"] as const;
 type ProjectCategory = typeof projectCategories[number];
 
+/** Use the latest checkout of the primary project, even when a manually
+ * merged folder had more recent activity. Never use a localized label as cwd. */
+export function projectDirectory(project:Project) {
+  const row=project.entries.find(e=>e.base===project.key) ?? project.entries[0];
+  return row.worktree || row.projectRoot || row.cwd;
+}
+
 /** Git determines project identity and the folder icon, not visibility. */
 export function projectSections(rows:Thread[], prefs:Preferences, current:string, day:Date) {
   const cutoff=new Date(day.getFullYear(),day.getMonth(),day.getDate()-30).getTime();

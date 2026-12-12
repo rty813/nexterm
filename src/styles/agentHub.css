@@ -79,8 +79,13 @@
 .hub-dock .hub-entry small {display:flex;align-items:baseline;gap:6px;font-size:11px}
 .hub-entry small span {min-width:0;overflow:hidden;text-overflow:ellipsis}
 .hub-entry time {margin-left:auto;flex:none;font-variant-numeric:tabular-nums}
-.hub-row-actions {display:flex;flex-direction:column;gap:0}
-.hub-row-actions .icon-btn {height:21px}
+.hub-row-actions {display:grid;flex:none;grid-template-columns:repeat(2,23px);align-items:center}
+.hub-row-actions .icon-btn {width:23px;height:22px}
+.hub-row-actions .icon-btn:last-child {grid-column:2}
+.hub-project {gap:1px}
+.hub-project .icon-btn {width:22px}
+.hub-project .hub-open-project,.hub-row .hub-resume:not(:disabled) {color:var(--fg-strong);opacity:.9}
+.hub-project .icon-btn:hover,.hub-row-actions .icon-btn:hover {color:var(--accent);background:var(--accent-soft);border-radius:4px}
 .hub-dock .hub-entry {padding:7px 6px}
 .hub-dock .hub-entry b {color:var(--fg-strong);font-weight:500}
 .hub-list .hub-group:hover,.hub-list .hub-entry:hover {background:transparent}
@@ -95,7 +100,7 @@
 .hub-group small {margin-left:auto}
 .hub-row {border-radius:6px;gap:0; padding-right:6px}
 .hub-row .icon-btn {opacity:.48}
-.hub-row .starred,.hub-row:hover .icon-btn {opacity:1}
+.hub-row .starred,.hub-row:hover .icon-btn:not(:disabled),.hub-row:focus-within .icon-btn:not(:disabled) {opacity:1}
 .hub-row .starred svg {fill:currentColor; color:var(--warning,#dba340)}
 .hub-entry {flex:1;min-width:0;text-align:left;padding:9px}
 .hub-entry b,.hub-entry small {display:block}

@@ -67,7 +67,7 @@ import { AgentStatusBar } from "./components/AgentStatusBar";
 import { useAgentTasks } from "./hooks/useAgentTasks";
 import { useAgentLive } from "./hooks/useAgentLive";
 import { mergeAgentStatus } from "./utils/agentUsage";
-import { findOpenPane, historySources, resumeConfig, sourceKey } from "./utils/agentHistory";
+import { findOpenPane, historySources, projectTerminalConfig, resumeConfig, sourceKey } from "./utils/agentHistory";
 import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
 import { SessionManager } from "./components/SessionManager";
@@ -3394,6 +3394,12 @@ export const App: React.FC = () => {
             tasks={ui.agentTasks} setTasks={setAgentTasks} activeId={activeLeaf?.paneId} resize={panelResize("agent")}
             request={hubRequest} consume={()=>setHubRequest(undefined)} close={closeAgentPanel}
             peers={peers} jump={focusAgent}
+            openProject={(source,dir,label)=>{
+              const session=projectTerminalConfig(source,dir,label,uid("quick"));
+              if (!session) return setToast(t("hub.invalidDir"));
+              openSessionInNewTab(session,undefined,session.protocol==="ssh" ? source.leaf?.paneId : undefined);
+              setZoomedGroupId(null);
+            }}
             launch={(item, source, mode) => {
               const open = findOpenPane(agentLeaves, live.tasks, source, item);
               if (open && mode !== "fork") return jumpAgent(open.paneId);
