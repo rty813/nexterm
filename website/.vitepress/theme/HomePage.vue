@@ -3,7 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { withBase, useData } from 'vitepress'
 import { VPNavBarSearch } from 'vitepress/theme'
 import Icon from './HomeIcon.vue'
-import { demos, features, tests } from './home'
+import { agentViews, demos, features, tests } from './home'
 import { version } from '../../package.json'
 
 const { lang, isDark } = useData()
@@ -12,12 +12,17 @@ const en = computed(() => locale.value === 'en')
 const repo = 'https://github.com/rty813/nexterm'
 const releases = repo + '/releases'
 const guide = (name: string) => withBase((en.value ? '/en' : '') + '/guide/' + name)
-const image = (name: string) => withBase('/media/' + name + '.jpg')
+const image = (name: string) => withBase('/media/' + name + (name.startsWith('agents/') ? '.png' : '.jpg'))
+const agentIndex = ref(0)
+const agent = computed(() => agentViews[agentIndex.value])
+const agentImage = computed(() => 'agents/' + agent.value.name + '-' + locale.value)
+const agentTitle = computed(() => (en.value ? 'Agent workbench · ' : 'Agent 工作台 · ') + agent.value[locale.value][0])
 const background = {
   '--morning': 'url(' + withBase('/media/morning.png') + ')',
   '--evening': 'url(' + withBase('/media/evening.png') + ')'
 }
 const nav = [
+  { id: 'agents', zh: 'Agent', en: 'Agents' },
   { id: 'demos', zh: '功能演示', en: 'Demos' },
   { id: 'bench', zh: '性能对比', en: 'Benchmarks' },
   { id: 'more', zh: '更多功能', en: 'Features' },
@@ -181,11 +186,11 @@ onBeforeUnmount(() => {
         <h1 id="heading">Nexterm</h1>
         <p v-if="en">
           An open-source Windows terminal for SSH, serial ports, ADB and local shells. Edit remote files,
-          query databases and open remote desktops.
+          query databases, open remote desktops and pick up past agent conversations.
         </p>
         <p v-else>
           一款开源的 Windows 终端，<wbr /><span>支持 SSH、串口、ADB 和本地 Shell。</span><br /><span
-            >也可以用它编辑远程文件、查数据库、连远程桌面。</span
+            >编辑远程文件、查数据库、连远程桌面，随时接着上次的 Agent 对话工作。</span
           >
         </p>
         <div class="actions">
@@ -214,8 +219,30 @@ onBeforeUnmount(() => {
           <span class="zoom"><Icon name="zoom" /></span>
         </button>
       </section>
+      <section class="wrap section agent-showcase" id="agents" aria-labelledby="agents-title">
+        <div class="copy">
+          <h2 id="agents-title">{{ en ? 'Agent workbench' : 'Agent 工作台' }}</h2>
+          <p v-if="en">Press <kbd>Ctrl+Shift+H</kbd> to search Claude Code, Codex, OpenCode and Antigravity CLI conversations across local terminals, SSH, WSL and connected nodes.</p>
+          <p v-else>按 <kbd>Ctrl+Shift+H</kbd>，跨本机、SSH、WSL 和在线节点查找 Claude Code、Codex、OpenCode 和 Antigravity CLI 的会话。</p>
+          <div class="switch" role="tablist" aria-labelledby="agents-title" @keydown="tabKeys">
+            <button v-for="(view, i) in agentViews" :id="'agent-tab-' + i" :key="view.name"
+              role="tab" :aria-selected="agentIndex === i" :tabindex="agentIndex === i ? 0 : -1"
+              aria-controls="agent-preview" @click="agentIndex = i">{{ view[locale][0] }}</button>
+          </div>
+          <p aria-live="polite">{{ agent[locale][1] }}</p>
+          <a class="text-link" :href="guide(en ? 'mcp#agent-workbench' : 'mcp#agent-工作台')">
+            {{ en ? 'Explore the workbench' : '查看工作台使用指南' }} <Icon name="arrow" />
+          </a>
+        </div>
+        <div id="agent-preview" role="tabpanel" :aria-labelledby="'agent-tab-' + agentIndex">
+          <button class="agent-picture" :aria-label="(en ? 'Enlarge ' : '放大查看') + agentTitle" @click="zoom(agentImage,agentTitle)">
+            <img :src="image(agentImage)" :alt="agentTitle" loading="lazy" />
+            <span class="zoom"><Icon name="zoom" /></span>
+          </button>
+        </div>
+      </section>
       <section class="wrap section" id="demos" aria-labelledby="demos-title">
-        <h2 id="demos-title">{{ nav[0][locale] }}</h2>
+        <h2 id="demos-title">{{ en ? 'Demos' : '功能演示' }}</h2>
         <div class="tabs" role="tablist" aria-labelledby="demos-title" @keydown="tabKeys">
           <button
             v-for="(d, i) in demos"

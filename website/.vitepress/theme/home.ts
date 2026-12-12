@@ -1,3 +1,21 @@
+export const agentViews = [
+  {
+    name: 'projects',
+    zh: ['按项目查找', '只记得仓库名？搜索 orders-api，就能一起看到不同分支和 Worktree 的讨论。点开会话可以回到原来的工作目录。'],
+    en: ['Projects', 'Search for orders-api to find conversations across its branches and Git worktrees. Resume a conversation in its original directory.']
+  },
+  {
+    name: 'detail',
+    zh: ['查看改动', '展开工具调用和代码差异，看看上次改了哪些文件。想保留当前终端，可以把之前的会话恢复到旁边的分屏。'],
+    en: ['Changes', 'Expand tool calls and diffs to see what changed. Resume the conversation in a split to keep your current terminal in view.']
+  },
+  {
+    name: 'tasks',
+    zh: ['任务中心', 'Claude Code 在等你回答，Codex 还在跑测试。任务中心把需要你处理的事情排在前面，点一下就能切回对应终端。'],
+    en: ['Tasks', 'Claude Code needs an answer while Codex runs tests. Tasks surfaces requests for input across windows. Click a task to return to its terminal.']
+  }
+] as const
+
 // Both locales share the same recordings, links and measurements.
 export const demos = [
   {
