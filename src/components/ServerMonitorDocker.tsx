@@ -598,7 +598,7 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number }> = ({ p
           </div>
           )}
           {subTab !== "compose" && snapshot.diskUsage.length > 0 && (
-            <>
+            <section className="mon-section-card">
               <h4 className="section-heading">{t("monitor.dockerDiskUsage")}</h4>
               <table className="mon-table">
                 <thead>
@@ -618,7 +618,7 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number }> = ({ p
                   ))}
                 </tbody>
               </table>
-            </>
+            </section>
           )}
         </>
       ) : null}

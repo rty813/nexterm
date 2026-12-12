@@ -279,6 +279,8 @@ export interface SessionConfig {
   term: string;
   keepAliveSecs: number;
   startupCommand?: string;
+  /** SSH: run this on an exec channel to serve SFTP instead of the `sftp` subsystem (e.g. `sudo /usr/lib/openssh/sftp-server`, to browse as root). Read by the backend from the session's extra fields. */
+  sftpCommand?: string;
   /** Exported into the shell by shell integration (SSH, WSL, Git Bash); values are literal. */
   env?: EnvVar[];
   workingDir?: string;

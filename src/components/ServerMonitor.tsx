@@ -66,7 +66,7 @@ const ThermalSection: React.FC<{ readings: ThermalReading[] }> = ({ readings }) 
   const key = keyThermal(readings);
   const expandable = readings.length > key.length;
   return (
-    <>
+    <section className="mon-section-card">
       <h4 className="section-heading">
         {expandable ? (
           <button type="button" className="mon-meter-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -104,7 +104,7 @@ const ThermalSection: React.FC<{ readings: ThermalReading[] }> = ({ readings }) 
           ))}
         </div>
       )}
-    </>
+    </section>
   );
 };
 
@@ -148,49 +148,51 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
   return (
     <div className="mon-scroll">
       {stale && <p className="adv-hint">{t("monitor.stale")}</p>}
-      {s.battery && (
+      <section className="mon-section-card">
+        {s.battery && (
+          <Meter
+            label={t("monitor.battery")}
+            percent={100 - s.battery.level}
+            detail={`${s.battery.level}% · ${t(`monitor.batteryStatus.${s.battery.status.replace(/ /g, "_")}`)}${
+              s.battery.plugged ? ` · ${s.battery.plugged}` : ""
+            }${s.battery.temperature != null ? ` · ${s.battery.temperature.toFixed(1)}°C` : ""}`}
+          />
+        )}
         <Meter
-          label={t("monitor.battery")}
-          percent={100 - s.battery.level}
-          detail={`${s.battery.level}% · ${t(`monitor.batteryStatus.${s.battery.status.replace(/ /g, "_")}`)}${
-            s.battery.plugged ? ` · ${s.battery.plugged}` : ""
-          }${s.battery.temperature != null ? ` · ${s.battery.temperature.toFixed(1)}°C` : ""}`}
+          label={
+            hasCores ? (
+              <button
+                type="button"
+                className="mon-meter-toggle"
+                onClick={() => setCoresOpen((v) => !v)}
+                title={coresOpen ? t("monitor.coresCollapse") : t("monitor.coresExpand")}
+                aria-expanded={coresOpen}
+              >
+                {coresOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {t("monitor.cpu")}
+              </button>
+            ) : (
+              t("monitor.cpu")
+            )
+          }
+          percent={s.cpuPercent}
+          detail={`${pct(s.cpuPercent)}${s.cores ? ` · ${t("monitor.cores", { count: s.cores })}` : ""}`}
         />
-      )}
-      <Meter
-        label={
-          hasCores ? (
-            <button
-              type="button"
-              className="mon-meter-toggle"
-              onClick={() => setCoresOpen((v) => !v)}
-              title={coresOpen ? t("monitor.coresCollapse") : t("monitor.coresExpand")}
-              aria-expanded={coresOpen}
-            >
-              {coresOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              {t("monitor.cpu")}
-            </button>
-          ) : (
-            t("monitor.cpu")
-          )
-        }
-        percent={s.cpuPercent}
-        detail={`${pct(s.cpuPercent)}${s.cores ? ` · ${t("monitor.cores", { count: s.cores })}` : ""}`}
-      />
-      {hasCores && coresOpen && <CoreGrid percents={s.corePercents} />}
-      <Meter label={t("monitor.memory")} percent={s.memPercent} detail={`${formatBytes(s.memUsed)} / ${formatBytes(s.memTotal)}`} />
-      {s.swapTotal > 0 && (
-        <Meter label={t("monitor.swap")} percent={s.swapPercent} detail={`${formatBytes(s.swapUsed)} / ${formatBytes(s.swapTotal)}`} />
-      )}
-      <div className="mon-kv">
-        <span>{t("monitor.load")}</span>
-        <span className="mono">{s.load ? s.load.map((n) => n.toFixed(2)).join("  ") : "-"}</span>
-        <span>{t("monitor.uptime")}</span>
-        <span className="mono">{formatServerUptime(s.uptime)}</span>
-      </div>
+        {hasCores && coresOpen && <CoreGrid percents={s.corePercents} />}
+        <Meter label={t("monitor.memory")} percent={s.memPercent} detail={`${formatBytes(s.memUsed)} / ${formatBytes(s.memTotal)}`} />
+        {s.swapTotal > 0 && (
+          <Meter label={t("monitor.swap")} percent={s.swapPercent} detail={`${formatBytes(s.swapUsed)} / ${formatBytes(s.swapTotal)}`} />
+        )}
+        <div className="mon-kv">
+          <span>{t("monitor.load")}</span>
+          <span className="mono">{s.load ? s.load.map((n) => n.toFixed(2)).join("  ") : "-"}</span>
+          <span>{t("monitor.uptime")}</span>
+          <span className="mono">{formatServerUptime(s.uptime)}</span>
+        </div>
+      </section>
 
       {history.length >= 2 && (
-        <>
+        <section className="mon-section-card">
           <h4 className="section-heading">
             <button type="button" className="mon-meter-toggle" aria-expanded={trendsOpen} onClick={toggleTrends}>
               {trendsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -237,52 +239,56 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
               ]}
             />
           )}
-        </>
+        </section>
       )}
 
-      <h4 className="section-heading">{t("monitor.network")}</h4>
-      {shownNics.length === 0 ? (
-        <p className="adv-hint">-</p>
-      ) : (
-        <table className="mon-table">
-          <thead>
-            <tr>
-              <th>{t("monitor.nic")}</th>
-              <th>↓ {t("monitor.rx")}</th>
-              <th>↑ {t("monitor.tx")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shownNics.map((n) => (
-              <tr key={n.name} title={t("monitor.nicTotal", { rx: formatBytes(n.rxTotal), tx: formatBytes(n.txTotal) })}>
-                <td className="mono">{n.name}</td>
-                <td className="mono">{formatRate(n.rxRate)}</td>
-                <td className="mono">{formatRate(n.txRate)}</td>
+      <section className="mon-section-card">
+        <h4 className="section-heading">{t("monitor.network")}</h4>
+        {shownNics.length === 0 ? (
+          <p className="adv-hint">-</p>
+        ) : (
+          <table className="mon-table mon-rates">
+            <thead>
+              <tr>
+                <th>{t("monitor.nic")}</th>
+                <th>↓ {t("monitor.rx")}</th>
+                <th>↑ {t("monitor.tx")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {shownNics.map((n) => (
+                <tr key={n.name} title={t("monitor.nicTotal", { rx: formatBytes(n.rxTotal), tx: formatBytes(n.txTotal) })}>
+                  <td className="mono">{n.name}</td>
+                  <td className="mono">{formatRate(n.rxRate)}</td>
+                  <td className="mono">{formatRate(n.txRate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
 
-      <h4 className="section-heading">{t("monitor.disks")}</h4>
-      {s.disks.length === 0 ? (
-        <p className="adv-hint">-</p>
-      ) : (
-        s.disks.map((d) => (
-          <div key={`${d.filesystem}-${d.mount}`} title={d.filesystem}>
-            <Meter
-              label={d.mount}
-              percent={d.percent}
-              detail={`${formatBytes(d.used)} / ${formatBytes(d.size)} · ${d.percent}%`}
-            />
-          </div>
-        ))
-      )}
+      <section className="mon-section-card">
+        <h4 className="section-heading">{t("monitor.disks")}</h4>
+        {s.disks.length === 0 ? (
+          <p className="adv-hint">-</p>
+        ) : (
+          s.disks.map((d) => (
+            <div key={`${d.filesystem}-${d.mount}`} title={d.filesystem}>
+              <Meter
+                label={d.mount}
+                percent={d.percent}
+                detail={`${formatBytes(d.used)} / ${formatBytes(d.size)} · ${d.percent}%`}
+              />
+            </div>
+          ))
+        )}
+      </section>
 
       {s.diskIo.length > 0 && (
-        <>
+        <section className="mon-section-card">
           <h4 className="section-heading">{t("monitor.diskIo")}</h4>
-          <table className="mon-table">
+          <table className="mon-table mon-rates">
             <thead>
               <tr>
                 <th>{t("monitor.disks")}</th>
@@ -304,11 +310,11 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
               ))}
             </tbody>
           </table>
-        </>
+        </section>
       )}
 
       {s.tcp && (
-        <>
+        <section className="mon-section-card">
           <h4 className="section-heading">
             {t("monitor.tcp")}
             <span className="mon-heading-sub">{t("monitor.tcpTotal", { n: s.tcp.total })}</span>
@@ -320,7 +326,7 @@ const StatsView: React.FC<{ s: ServerStats; stale: boolean; history: TrendPoint[
             <span className={`mon-stat${s.tcp.closeWait > 200 ? " warn" : ""}`}>{t("monitor.tcpCloseWait")} <b className="mono">{s.tcp.closeWait}</b></span>
             <span className="mon-stat">{t("monitor.tcpOther")} <b className="mono">{s.tcp.synSent + s.tcp.synRecv + s.tcp.finWait + s.tcp.other}</b></span>
           </div>
-        </>
+        </section>
       )}
 
       {s.thermal.length > 0 && <ThermalSection readings={s.thermal} />}

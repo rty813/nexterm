@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Columns3, Copy, KeyRound, PanelRightOpen, Search, X } from "lucide-react";
 import type { Cell, DbColumn, HeaderColumnInfo } from "../types/db";
-import { cellKind, cellText, editText, parseEditInput } from "../utils/dbCell";
+import { cellKind, cellText, editText, isCut, parseEditInput } from "../utils/dbCell";
+import { confirmAsk } from "../utils/confirm";
 import {
   ROW_HEIGHT,
   autoWidths,
   columnOffsets,
   dropIndex,
+  gridClipboard,
   headHeight,
   inSelection,
   loadGridLayout,
@@ -17,6 +19,7 @@ import {
   moveItem,
   nearestMatch,
   noteLine,
+  planGridEdit,
   rowsJson,
   saveGridLayout,
   searchCells,
@@ -25,10 +28,13 @@ import {
   visibleRange,
   MIN_COL_SHRINK,
   type CellPos,
+  type GridBatch,
+  type GridInput,
   type GridLayout,
   type Selection,
 } from "../utils/dbGrid";
 import { backend } from "../services/backend";
+import { readGridClipboard, writeGridClipboard } from "../services/dbClipboard";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 
 export interface GridRowState {
@@ -67,6 +73,11 @@ interface DbResultGridProps {
   hidden?: Set<string>;
   /** Present: cells can be edited. */
   onEdit?: (row: number, col: number, value: Cell) => void;
+  /** SQL tables opt into selection fills and paste. Other grids keep their own edit semantics. */
+  onEditBatch?: (batch: GridBatch) => void;
+  /** SQL result sets and tables have typed NULLs and may contain partial values. */
+  sqlClipboard?: boolean;
+  onToast?: (message: string) => void;
   /** The order shown in the header (arrows). */
   sort?: [string, boolean][];
   /** Present: right-clicking a header offers ascending / descending.
@@ -111,9 +122,18 @@ function fullLayout(l: GridLayout): Required<GridLayout> {
   return { order: l.order ?? [], hidden: l.hidden ?? [], widths: l.widths ?? {} };
 }
 
+type EditEnd = "commit" | "cancel" | "null" | "blur";
+
+/** Keep the active textarea mounted even if the user scrolls it out of the window. */
+function renderIndexes([start, end]: [number, number], count: number, active?: number) {
+  const indexes = Array.from({ length: end - start }, (_, i) => start + i);
+  if (active !== undefined && active >= 0 && active < count && (active < start || active >= end)) indexes.push(active);
+  return indexes;
+}
+
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource, columnInfo, showNotes = false, onShowNotes,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, onEditBatch, sqlClipboard, onToast, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource, columnInfo, showNotes = false, onShowNotes,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -198,7 +218,10 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
 
   const gutter = Math.max(44, String(rowBase + rowCount).length * 8 + 18) + (onOpenRow ? 20 : 0);
   const [sel, setSel] = useState<Selection | null>(null);
-  const [editing, setEditing] = useState<{ pos: CellPos; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ pos: CellPos; text: string; fill?: Selection } | null>(null);
+  // The menu, clipboard read and native confirmation can outlive the target page.
+  const target = useRef({ sel, editing, onEditBatch, rowCount });
+  target.current = { sel, editing, onEditBatch, rowCount };
 
   useEffect(() => {
     setSel(null);
@@ -267,14 +290,25 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
 
   const copy = useCallback(
     (header: boolean) => {
-      if (!sel) return;
+      if (!sel || !rowCount) return;
       const b = selectionBounds(sel);
       const cols = shownCols.slice(b.c0, b.c1 + 1);
-      const s: Selection = { anchor: { row: b.r0, col: 0 }, focus: { row: b.r1, col: cols.length - 1 } };
-      const text = selectionTsv(s, cols.map((x) => x.c), (r) => cols.map((x) => rowAt(r)[x.i]), header, nullText);
-      void backend.writeClipboard(text);
+      if (!cols.length || b.r1 >= rowCount) return;
+      const project = (r: number) => {
+        const row = rowAt(r);
+        return cols.map(({ i }) => row[i]);
+      };
+      const selected = cols.map((x) => x.c);
+      if (!sqlClipboard) {
+        const s = { anchor: { row: b.r0, col: 0 }, focus: { row: b.r1, col: cols.length - 1 } };
+        void backend.writeClipboard(selectionTsv(s, selected, project, header, nullText));
+        return;
+      }
+      const data = gridClipboard(selected, Array.from({ length: b.r1 - b.r0 + 1 }, (_, i) => project(b.r0 + i)), header);
+      if (!data) return onToast?.(t("db.grid.copyCut"));
+      void writeGridClipboard(data).catch(() => onToast?.(t("db.grid.copyFailed")));
     },
-    [sel, shownCols, rowAt, nullText]
+    [sel, rowCount, shownCols, rowAt, nullText, sqlClipboard, onToast, t]
   );
 
   const selectedRows = (): number[] => {
@@ -285,22 +319,71 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     return out;
   };
 
+  const applyBatch = async (selection: Selection, input: GridInput) => {
+    if (!onEditBatch) return;
+    const plan = planGridEdit(selection, input, rowCount, shownCols);
+    if ("error" in plan) {
+      onToast?.(t(`db.grid.${plan.error}`));
+      return;
+    }
+    const { batch } = plan;
+    const skipped = rowState ? batch.values.reduce((n, _, i) => n + Number(!!rowState(batch.row + i)?.deleted), 0) : 0;
+    if (skipped === batch.values.length) {
+      onToast?.(t("db.grid.deletedRow"));
+      return;
+    }
+    if (batch.values.length > 1) {
+      const keys = batch.columns.map((i) => columns[i].name).filter((name) =>
+        keyColumns.includes(name) || columnInfo?.get(name)?.indexes.some((ix) => ix.role !== "index")
+      );
+      if (keys.length && !(await confirmAsk(t("db.grid.fillKeys", { columns: keys.join(", ") })))) return;
+    }
+    if (!scroll.current || target.current.onEditBatch !== onEditBatch || target.current.rowCount !== rowCount) return;
+    onEditBatch(batch);
+    if (plan.selection !== selection && target.current.sel === selection) {
+      setSel(plan.selection);
+      onToast?.(t("db.grid.pastedBlock", { rows: batch.values.length - skipped, cols: batch.columns.length }));
+    }
+  };
+
+  const pasteFromMenu = async () => {
+    const data = await readGridClipboard().catch(() => null);
+    if (!sel || target.current.sel !== sel || target.current.editing || target.current.onEditBatch !== onEditBatch) return;
+    if (!data) return onToast?.(t("db.grid.pasteShortcut"));
+    void applyBatch(sel, data);
+  };
+
   const startEdit = (p: CellPos, initial?: string) => {
-    if (!shownCols.length) return;
+    if (!shownCols[p.col] || p.row < 0 || p.row >= rowCount) return;
     if (!onEdit) {
       onOpenCell?.(p.row, colAt(p.col));
       return;
     }
-    const v = rowAt(p.row)[colAt(p.col)];
-    setEditing({ pos: p, text: initial ?? editText(v) });
+    // Snapshot only for overtyping. Enter, F2 and double-click always edit one cell.
+    const fill = initial !== undefined && onEditBatch && sel ? sel : undefined;
+    if (onEditBatch && rowState?.(p.row)?.deleted && (!fill || fill.anchor.row === fill.focus.row)) {
+      onToast?.(t("db.grid.deletedRow"));
+      return;
+    }
+    if (onEditBatch && initial === undefined && isCut(rowAt(p.row)[colAt(p.col)])) {
+      onToast?.(t("db.cell.cut"));
+      return;
+    }
+    scrollIntoView(p);
+    setEditing({ pos: p, text: initial ?? editText(rowAt(p.row)[colAt(p.col)]), fill });
   };
 
-  const commitEdit = (text: string, setNull = false) => {
-    if (!editing || !onEdit) return;
-    const col = colAt(editing.pos.col);
-    onEdit(editing.pos.row, col, setNull ? null : rawEdit ? text : parseEditInput(text, columns[col].kind));
+  const finishEdit = (text: string, reason: EditEnd) => {
     setEditing(null);
-    scroll.current?.focus();
+    if (reason !== "blur") scroll.current?.focus({ preventScroll: true });
+    if (!editing || !onEdit || reason === "cancel") return;
+    const setNull = reason === "null";
+    if (editing.fill) {
+      void applyBatch(editing.fill, { fill: setNull ? null : text });
+    } else {
+      const col = colAt(editing.pos.col);
+      onEdit(editing.pos.row, col, setNull ? null : rawEdit ? text : parseEditInput(text, columns[col].kind));
+    }
   };
 
   // ---- Search: every cell of the source (or the grid) whose text contains the query.
@@ -379,7 +462,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (editing) return;
+    if (editing || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
@@ -405,10 +488,15 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     }
     if (ctrl && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      if (shownCols.length) setSel({ anchor: { row: 0, col: 0 }, focus: { row: rowCount - 1, col: shownCols.length - 1 } });
+      if (rowCount && shownCols.length) setSel({ anchor: { row: 0, col: 0 }, focus: { row: rowCount - 1, col: shownCols.length - 1 } });
       return;
     }
-    if (!sel || !shownCols.length) return;
+    if (!sel || !shownCols.length || !rowCount) return;
+    if (onEditBatch && ctrl && e.shiftKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      void applyBatch(sel, { fill: null });
+      return;
+    }
     if (e.key === "Enter" || e.key === "F2") {
       e.preventDefault();
       startEdit(sel.focus);
@@ -416,6 +504,10 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     }
     if (onEdit && (e.key === "Delete" || e.key === "Backspace") && !ctrl) {
       e.preventDefault();
+      if (onEditBatch) {
+        void applyBatch(sel, e.shiftKey ? { fill: null } : { clear: true });
+        return;
+      }
       const b = selectionBounds(sel);
       for (let r = b.r0; r <= b.r1; r++) for (let c = b.c0; c <= b.c1; c++) onEdit(r, colAt(c), e.shiftKey ? null : "");
       return;
@@ -436,12 +528,12 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
 
   const down = useRef<CellPos | null>(null);
   const onCellDown = (e: React.MouseEvent, p: CellPos) => {
+    // Moving focus blurs the current editor, which owns its value and commits once.
+    scroll.current?.focus({ preventScroll: true });
     if (e.button !== 0) {
       if (!inSelection(sel, p.row, p.col)) setSel({ anchor: p, focus: p });
       return;
     }
-    scroll.current?.focus({ preventScroll: true });
-    if (editing) commitEdit((document.querySelector(".db-cell-editor") as HTMLTextAreaElement | null)?.value ?? editing.text);
     down.current = p;
     setSel(e.shiftKey && sel ? { anchor: sel.anchor, focus: p } : { anchor: p, focus: p });
   };
@@ -465,7 +557,13 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       { label: t("db.grid.viewCell"), onClick: () => onOpenCell?.(p.row, col) },
       { label: t("db.grid.find"), shortcut: "Ctrl+F", onClick: openSearch },
     ];
-    if (onEdit) {
+    if (onEditBatch && sel) {
+      items.push(
+        { type: "separator" },
+        { label: t("db.menu.paste"), shortcut: "Ctrl+V", onClick: () => void pasteFromMenu() },
+        { label: t("db.grid.setNull"), shortcut: "Shift+Delete", onClick: () => void applyBatch(sel, { fill: null }) }
+      );
+    } else if (onEdit) {
       items.push({ type: "separator" }, { label: t("db.grid.setNull"), onClick: () => onEdit(p.row, col, null) });
     }
     const extra = extraMenu?.(p.row, col, selectedRows()) ?? [];
@@ -611,12 +709,13 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   }, [layoutKey]);
 
   const rows: React.ReactNode[] = [];
-  for (let r = range.rows[0]; r < range.rows[1]; r++) {
+  const renderedCols = renderIndexes(range.cols, shownCols.length, editing?.pos.col);
+  for (const r of renderIndexes(range.rows, rowCount, editing?.pos.row)) {
     const cells = rowAt(r);
     const st = rowState?.(r);
     const tr: React.ReactNode[] = [];
     const srcRow = source.base + r;
-    for (let c = range.cols[0]; c < range.cols[1]; c++) {
+    for (const c of renderedCols) {
       const { c: col, i } = shownCols[c];
       const v = cells[i];
       const selected = inSelection(sel, r, c);
@@ -645,10 +744,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
           onContextMenu={(e) => menu(e, { row: r, col: c })}
         >
           {isEditing ? (
-            <CellEditor
-              text={editing.text}
-              onDone={(text, cancelled, setNull) => (cancelled ? (setEditing(null), scroll.current?.focus()) : commitEdit(text, setNull))}
-            />
+            <CellEditor text={editing.text} onDone={finishEdit} />
           ) : v === null ? (
             nullText
           ) : (
@@ -693,7 +789,13 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
 
   return (
     <div ref={box} className="db-grid-box" style={{ "--db-head-h": `${head}px` } as React.CSSProperties}>
-      <div ref={scroll} className={`db-grid ${dragView ? "is-dragging" : ""}`} tabIndex={0} onKeyDown={onKeyDown} onScroll={(e) => {
+      <div ref={scroll} className={`db-grid ${dragView ? "is-dragging" : ""}`} tabIndex={0} onKeyDown={onKeyDown} onPaste={(e) => {
+        if (!onEditBatch || editing || !sel || e.target !== e.currentTarget) return;
+        e.preventDefault();
+        const paste = e.clipboardData.getData("text/plain");
+        const html = !paste || paste.includes("NULL") ? e.clipboardData.getData("text/html") : undefined;
+        void applyBatch(sel, { paste, html });
+      }} onScroll={(e) => {
         const el = e.currentTarget;
         if (card) hideCard(0);
         setVp({ top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight });
@@ -997,10 +1099,16 @@ const HeaderCard: React.FC<{
   );
 };
 
-const CellEditor: React.FC<{ text: string; onDone: (text: string, cancelled: boolean, setNull?: boolean) => void }> = ({ text, onDone }) => {
+const CellEditor: React.FC<{ text: string; onDone: (text: string, reason: EditEnd) => void }> = ({ text, onDone }) => {
   const [value, setValue] = useState(text);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
+  const finished = useRef(false);
+  const finish = (reason: EditEnd) => {
+    if (finished.current) return;
+    finished.current = true;
+    onDone(ref.current?.value ?? value, reason);
+  };
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.focus();
@@ -1014,19 +1122,22 @@ const CellEditor: React.FC<{ text: string; onDone: (text: string, cancelled: boo
       rows={Math.min(8, value.split("\n").length)}
       onChange={(e) => setValue(e.target.value)}
       onMouseDown={(e) => e.stopPropagation()}
-      onBlur={() => onDone(value, false)}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+      onBlur={() => finish("blur")}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape") onDone(value, true);
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Escape") finish("cancel");
         else if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
           e.preventDefault();
-          onDone(value, false);
+          finish("commit");
         } else if (e.key === "Enter" && e.altKey) {
           e.preventDefault();
           setValue((v) => `${v}\n`);
         } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
           e.preventDefault();
-          onDone("", false, true);
+          finish("null");
         }
       }}
     />

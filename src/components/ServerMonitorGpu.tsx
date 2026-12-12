@@ -124,53 +124,55 @@ export const GpuView: React.FC<{ paneId: string; intervalMs: number }> = ({ pane
               <Card key={g.index} card={g} open={openCards.has(g.index)} onToggle={() => toggle(g.index)} />
             ))}
           </div>
-          <h4 className="section-heading">
-            {t("monitor.gpuProcs")}
-            <span className="mon-heading-sub">
-              {query.trim() ? `${procs.length} / ${gpu.processes.length}` : gpu.processes.length}
-            </span>
-          </h4>
-          <div className="mon-tools">
-            <input
-              className="text-input input-sm"
-              placeholder={t("monitor.gpuProcFilter")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          {procs.length === 0 ? (
-            <p className="adv-hint">{query.trim() ? t("monitor.procEmpty") : t("monitor.gpuProcNone")}</p>
-          ) : (
-            <table className="mon-table mon-gpu-procs">
-              <colgroup>
-                <col style={{ width: 58 }} />
-                <col style={{ width: 32 }} />
-                <col style={{ width: 58 }} />
-                <col />
-                <col style={{ width: 66 }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>PID</th>
-                  <th>GPU</th>
-                  <th>{t("monitor.procUser")}</th>
-                  <th>{t("monitor.procName")}</th>
-                  <th>{t("monitor.gpuMem")} ▼</th>
-                </tr>
-              </thead>
-              <tbody>
-                {procs.map((p) => (
-                  <tr key={`${p.gpu}-${p.pid}`}>
-                    <td className="mono">{p.pid}</td>
-                    <td className="mono">{p.gpu < 0 ? "-" : p.gpu}</td>
-                    <td title={p.user}>{p.user}</td>
-                    <td className="mono" title={p.name}>{p.name.split("/").pop() || p.name}</td>
-                    <td className="mono">{mib(p.memUsed)}</td>
+          <section className="mon-section-card">
+            <h4 className="section-heading">
+              {t("monitor.gpuProcs")}
+              <span className="mon-heading-sub">
+                {query.trim() ? `${procs.length} / ${gpu.processes.length}` : gpu.processes.length}
+              </span>
+            </h4>
+            <div className="mon-tools">
+              <input
+                className="text-input input-sm"
+                placeholder={t("monitor.gpuProcFilter")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {procs.length === 0 ? (
+              <p className="adv-hint">{query.trim() ? t("monitor.procEmpty") : t("monitor.gpuProcNone")}</p>
+            ) : (
+              <table className="mon-table mon-gpu-procs">
+                <colgroup>
+                  <col style={{ width: 58 }} />
+                  <col style={{ width: 32 }} />
+                  <col style={{ width: 58 }} />
+                  <col />
+                  <col style={{ width: 66 }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>PID</th>
+                    <th>GPU</th>
+                    <th>{t("monitor.procUser")}</th>
+                    <th>{t("monitor.procName")}</th>
+                    <th>{t("monitor.gpuMem")} ▼</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody>
+                  {procs.map((p) => (
+                    <tr key={`${p.gpu}-${p.pid}`}>
+                      <td className="mono">{p.pid}</td>
+                      <td className="mono">{p.gpu < 0 ? "-" : p.gpu}</td>
+                      <td title={p.user}>{p.user}</td>
+                      <td className="mono" title={p.name}>{p.name.split("/").pop() || p.name}</td>
+                      <td className="mono">{mib(p.memUsed)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
         </div>
       )}
     </div>

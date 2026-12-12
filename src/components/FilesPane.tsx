@@ -126,10 +126,11 @@ export const FilesPane: React.FC<FilesPaneProps> = ({ leaf, visible, isActive, e
             onToast={extras.onToast}
             onPreview={host.onPreview}
             reloadKey={leaf.reconnectCount}
+            dualPane={ssh}
             toolbarExtra={
               ssh && ready ? (
-                <button type="button" className="fx-cmd" title={t("files.openTerminal")} onClick={() => host.onOpenTerminal(leaf)}>
-                  <SquareTerminal size={15} /> {t("files.openTerminalShort")}
+                <button type="button" className="fx-cmd fx-labeled" title={t("files.openTerminal")} onClick={() => host.onOpenTerminal(leaf)}>
+                  <SquareTerminal size={15} /> <span>{t("files.openTerminalShort")}</span>
                 </button>
               ) : undefined
             }

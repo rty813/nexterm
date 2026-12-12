@@ -83,6 +83,8 @@ interface SessionSidebarProps {
   frequentOpen?: boolean;
   onToggleFrequent?: () => void;
   onOpenInSplit: (session: SessionConfig) => void;
+  /** SSH sessions: open an SFTP file manager tab with the same login. */
+  onOpenFilesTab?: (session: SessionConfig) => void;
   onCreateSession: () => void;
   onEditSession: (session: SessionConfig) => void;
   /** Open the session form prefilled with `session`, as a new session (ADB devices). */
@@ -148,6 +150,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   frequentOpen = true,
   onToggleFrequent,
   onOpenInSplit,
+  onOpenFilesTab,
   onCreateSession,
   onEditSession,
   onNewSessionFrom,
@@ -608,6 +611,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             ...(open ? [{ label: t("sidebar.switchToTab"), onClick: () => onFocusSession(s) }] : []),
             { label: open ? t("sidebar.connectAnother") : t("sidebar.connectTab"), onClick: () => onOpenSession(s) },
             { label: t("sidebar.openSplit"), onClick: () => onOpenInSplit(s) },
+            ...(s.protocol === "ssh" && onOpenFilesTab ? [{ label: t("sidebar.openSftp"), onClick: () => onOpenFilesTab(s) }] : []),
             { type: "separator" },
             { label: t("sidebar.edit"), onClick: () => onEditSession(s) },
             ...(onSetSessionIcon ? [{ label: t("iconPicker.change"), onClick: () => setIconTarget({ kind: "session", session: s }) }] : []),
