@@ -664,9 +664,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   return (
     <aside className={`session-sidebar${showHoverActions ? "" : " no-hover-actions"}`}>
       <div className="sidebar-header">
-        <span className="sidebar-title">
-          {t("sidebar.title")} ({sessions.length + plugins.sessionSources().reduce((total, source) => total + source.catalog.items.length, 0)})
-        </span>
+        <span className="sidebar-title">{t("sidebar.title")}</span>
         <button
           type="button"
           className={`icon-btn-xs ${sortMode !== "default" ? "active" : ""}`}
@@ -706,6 +704,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           className="btn-primary btn-xs"
           onClick={onCreateSession}
           title={t("toolbar.newSession")}
+          aria-label={t("toolbar.newSession")}
           onContextMenu={(e) =>
             openMenu(
               e,
@@ -716,7 +715,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )
           }
         >
-          <Plus size={12} /> {t("sidebar.newBtn")}
+          <Plus size={12} /> <span>{t("sidebar.newBtn")}</span>
         </button>
       </div>
 
