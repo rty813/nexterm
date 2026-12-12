@@ -752,6 +752,7 @@ export const ServerMonitorPanel: React.FC<{
   };
   const [paneId, setPaneId] = useState<string | null>(preferredPaneId);
   const [tab, setTab] = useState<MonitorTab>("overview");
+  const [hardwareActions, setHardwareActions] = useState<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     if (preferredPaneId && targets.some((x) => x.paneId === preferredPaneId)) setPaneId(preferredPaneId);
@@ -766,15 +767,19 @@ export const ServerMonitorPanel: React.FC<{
       <div className="side-panel-header">
         <Activity size={14} />
         <span>{t("monitor.title")}</span>
-        <button
-          type="button"
-          className={`icon-btn-xs mon-rate-btn${intervalMs === 0 ? " paused" : ""}`}
-          onClick={openRateMenu}
-          title={`${t("monitor.refreshRate")}: ${intervalLabel(intervalMs)}`}
-        >
-          <Timer size={13} />
-          <span className="mon-rate-label">{intervalMs === 0 ? "II" : `${intervalMs / 1000}s`}</span>
-        </button>
+        {tab === "hardware" && current ? (
+          <span className="mon-hardware-actions" ref={setHardwareActions} />
+        ) : (
+          <button
+            type="button"
+            className={`icon-btn-xs mon-rate-btn${intervalMs === 0 ? " paused" : ""}`}
+            onClick={openRateMenu}
+            title={`${t("monitor.refreshRate")}: ${intervalLabel(intervalMs)}`}
+          >
+            <Timer size={13} />
+            <span className="mon-rate-label">{intervalMs === 0 ? "II" : `${intervalMs / 1000}s`}</span>
+          </button>
+        )}
         <button
           type="button"
           className={`icon-btn-xs mon-alert-btn${alerts.enabled ? " on" : ""}`}
@@ -828,7 +833,7 @@ export const ServerMonitorPanel: React.FC<{
               stateBody(state, t)
             )
           ) : tab === "hardware" ? (
-            <HardwareView key={current.paneId} paneId={current.paneId} />
+            <HardwareView key={current.paneId} paneId={current.paneId} actions={hardwareActions} />
           ) : tab === "processes" ? (
             <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
           ) : tab === "docker" ? (

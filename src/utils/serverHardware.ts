@@ -25,8 +25,20 @@ export function parseHardware(text: string): HardwareDevice[] {
     }
   }
   const busId = (value = "") => value.toLowerCase().replace(/^0{4}([0-9a-f]{4}:)/, "$1");
-  const gpuBuses = new Set(devices.filter((d) => d.kind === "gpu").map((d) => busId(d.fields.bus)));
+  const gpuBuses = new Set(devices.filter((d) => d.kind === "gpu" && d.fields.bus).map((d) => busId(d.fields.bus)));
   return devices.filter((d) =>
     Object.keys(d.fields).length > 0 && !(d.kind === "pci" && gpuBuses.has(busId(d.fields.bus))),
   );
+}
+
+/** Both NVIDIA and PCI display records belong to the same numbered list. */
+export function groupHardware(devices: HardwareDevice[]) {
+  const groups = new Map<string, HardwareDevice[]>();
+  for (const device of devices) {
+    const kind = device.kind === "pci" ? "gpu" : device.kind;
+    const items = groups.get(kind);
+    if (items) items.push(device);
+    else groups.set(kind, [device]);
+  }
+  return [...groups].map(([kind, items]) => ({ kind, items }));
 }

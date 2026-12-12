@@ -5709,6 +5709,10 @@ html.ctxmenu-host #root {
   color: var(--fg-strong);
   text-align: right;
 }
+.mon-hardware-actions {
+  display: flex;
+  margin-left: auto;
+}
 .mon-hardware-fields {
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
 }
@@ -5788,6 +5792,49 @@ html.ctxmenu-host #root {
 .mon-section-card > .mon-kv {
   border-top: 1px solid var(--border-subtle);
   padding-top: 6px;
+}
+.mon-hardware-group {
+  gap: 0;
+  padding: 0;
+}
+.mon-hardware-group details + details {
+  border-top: 1px solid var(--border-subtle);
+}
+.mon-hardware-group summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  color: var(--fg-strong);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.mon-hardware-group summary:hover {
+  background: var(--bg-hover);
+}
+.mon-hardware-group summary svg {
+  flex-shrink: 0;
+}
+.mon-hardware-group details[open] summary svg {
+  transform: rotate(90deg);
+}
+.mon-hardware-id {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-primary);
+  font-weight: 400;
+}
+.mon-hardware-group summary .mono {
+  font-weight: 400;
+  font-size: 11px;
+}
+.mon-hardware-group .mon-hardware-fields {
+  margin: 0 8px 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
 }
 .mon-rates {
   font-size: 11px;
