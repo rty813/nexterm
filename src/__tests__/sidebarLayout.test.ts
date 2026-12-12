@@ -176,6 +176,56 @@ describe("sidebar layout", () => {
     expect(swapGroups(moved, "left", a.id, "gone")).toBe(moved);
   });
 
+  it("closes the entire side on the last fold and reopens the same group", () => {
+    const split = movePanel(defaultSidebarLayout(), "history", "left", "left", "after");
+    for (const [first, last] of [["sessions", "history"], ["history", "sessions"]]) {
+      const folded = togglePanel(split, first);
+      expect(folded.left.open).toBe(true);
+      const closed = togglePanel(folded, last);
+      expect(closed.left.open).toBe(false);
+      expect(closed.left.groups).toEqual(folded.left.groups);
+      expect(toggleSide(restoreSidebarLayout(closed), "left")).toEqual(folded);
+      expect(togglePanel(closed, last)).toEqual(folded);
+    }
+  });
+
+  it("toggles the left dock independently after moving sessions to the right", () => {
+    const layout = movePanel(defaultSidebarLayout(), "sessions", "right", null, "inside");
+    const closed = toggleSide(layout, "left");
+    expect(closed.left.open).toBe(false);
+    expect(isPanelVisible(closed, "sessions")).toBe(true);
+    expect(toggleSide(closed, "left")).toEqual(layout);
+    const right = toggleSide(layout, "right");
+    expect(isPanelVisible(right, "history")).toBe(true);
+    expect(toggleSide(right, "right")).toEqual(layout);
+  });
+
+  it("ignores unavailable groups and recovers previously saved empty docks in one click", () => {
+    const split = movePanel(addPanels(defaultSidebarLayout(), [plugin]), plugin, "left", "left", "before");
+    const shown = availableLayout(split, builtins);
+    const closed = togglePanel(split, "sessions", shown);
+    expect(closed.left.open).toBe(false);
+    expect(closed.left.groups).toEqual(split.left.groups);
+    const old = togglePanel(split, "sessions");
+    const projected = availableLayout(old, builtins);
+    expect(projected.left.open).toBe(false);
+    const restored = toggleSide(old, "left", projected.left);
+    expect(isPanelVisible(restored, "sessions")).toBe(true);
+    expect(isPanelVisible(restored, plugin)).toBe(true);
+    const allFolded = restoreSidebarLayout({
+      ...split, left: { ...split.left, groups: split.left.groups.map(g => ({ ...g, collapsed: true })) },
+    });
+    expect(availableLayout(allFolded, builtins).left.open).toBe(false);
+    expect(isPanelVisible(toggleSide(allFolded, "left", availableLayout(allFolded, builtins).left), "sessions")).toBe(true);
+  });
+
+  it("releases the dock width when the last expanded group is hidden or moved away", () => {
+    const split = movePanel(defaultSidebarLayout(), "history", "left", "left", "after");
+    const folded = togglePanel(split, "sessions");
+    expect(hidePanel(folded, "history").left.open).toBe(false);
+    expect(movePanel(folded, "history", "right", null, "inside").left.open).toBe(false);
+  });
+
   it("ignores stale drops and resizes", () => {
     const layout = defaultSidebarLayout();
     expect(movePanel(layout, "files", "left", "stale", "before")).toBe(layout);

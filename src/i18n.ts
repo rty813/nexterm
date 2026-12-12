@@ -188,7 +188,7 @@ export const resources = {
       toolbarEdit: {
         "hint": "勾选要在顶部工具栏显示的按钮。也可以在工具栏上右键打开这里。",
         "reset": "恢复默认工具栏",
-        "item": {"sidebar":"会话侧边栏","newSession":"新建会话","reconnect":"重新连接","disconnect":"断开连接","quickConnect":"快速连接地址栏","splitRight":"向右分屏","splitDown":"向下分屏","sync":"同步输入","quickBar":"快捷命令栏","alwaysOnTop":"窗口置顶","opacity":"窗口透明度","theme":"配色主题","settings":"偏好设置","focusMode":"专注模式"},
+        "item": {"sidebar":"左侧栏","rightSidebar":"右侧栏","newSession":"新建会话","reconnect":"重新连接","disconnect":"断开连接","quickConnect":"快速连接地址栏","splitRight":"向右分屏","splitDown":"向下分屏","sync":"同步输入","quickBar":"快捷命令栏","alwaysOnTop":"窗口置顶","opacity":"窗口透明度","theme":"配色主题","settings":"偏好设置","focusMode":"专注模式"},
       },
       keys: {
         "search": "搜索命令或快捷键...",
@@ -259,7 +259,6 @@ export const resources = {
         "portForward": "端口转发",
         "alwaysOnTop": "窗口置顶",
         "opacity": "窗口透明度",
-        toggleSidebar: "显示/隐藏会话面板",
         newSession: "新建 SSH / 本地终端会话",
         reconnect: "重新连接当前窗格",
         disconnect: "断开当前窗格连接",
@@ -883,7 +882,7 @@ export const resources = {
       toolbarEdit: {
         "hint": "Choose which buttons the toolbar shows. Right-click the toolbar to get here.",
         "reset": "Reset Toolbar",
-        "item": {"sidebar":"Session Sidebar","newSession":"New Session","reconnect":"Reconnect","disconnect":"Disconnect","quickConnect":"Quick Connect Bar","splitRight":"Split Right","splitDown":"Split Down","sync":"Sync Input","quickBar":"QuickBar","alwaysOnTop":"Always on Top","opacity":"Window Opacity","theme":"Color Theme","settings":"Preferences","focusMode":"Focus Mode"},
+        "item": {"sidebar":"Left sidebar","rightSidebar":"Right sidebar","newSession":"New Session","reconnect":"Reconnect","disconnect":"Disconnect","quickConnect":"Quick Connect Bar","splitRight":"Split Right","splitDown":"Split Down","sync":"Sync Input","quickBar":"QuickBar","alwaysOnTop":"Always on Top","opacity":"Window Opacity","theme":"Color Theme","settings":"Preferences","focusMode":"Focus Mode"},
       },
       keys: {
         "search": "Filter commands or keys...",
@@ -954,7 +953,6 @@ export const resources = {
         "portForward": "Port Forwarding",
         "alwaysOnTop": "Always on Top",
         "opacity": "Window Opacity",
-        toggleSidebar: "Toggle sessions panel",
         newSession: "New SSH / Local Session",
         reconnect: "Reconnect Active Pane",
         disconnect: "Disconnect Active Pane",

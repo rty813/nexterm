@@ -107,8 +107,8 @@ import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
 import { SidebarWorkspace, builtinPanels, type PanelContent } from "./components/sidebar/SidebarWorkspace";
 import {
-  addPanels, availableLayout, defaultSidebarLayout, findPanel, isDevicePanel, isPanelVisible, showPanel,
-  toggleGroup, toggleSide, type SidebarLayout,
+  addPanels, availableLayout, defaultSidebarLayout, isDevicePanel, isPanelVisible, showPanel,
+  togglePanel, toggleSide, type Side as DockSide,
 } from "./utils/sidebarLayout";
 import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
@@ -250,12 +250,9 @@ export const App: React.FC = () => {
   const openPanel = useCallback((id: string) => {
     setSidebarLayout(cur => showPanel(addPanels(cur, [id]), id));
   }, [setSidebarLayout]);
-  const closePlugin = useCallback((id: string) => {
-    setSidebarLayout(cur => {
-      const slot = findPanel(cur, id);
-      return slot && isPanelVisible(cur, id) ? toggleGroup(cur, slot.side, slot.group.id) : cur;
-    });
-  }, [setSidebarLayout]);
+  const closePlugin = (id: string) => {
+    if (isPanelVisible(layout, id)) setSidebarLayout(cur => togglePanel(cur, id, layout));
+  };
   const sidebarPlugins = useSidebarPlugins(openPanel, closePlugin);
   const panelIds = useMemo(() => [...Object.keys(builtinPanels), ...sidebarPlugins.map(p => p.id)], [sidebarPlugins]);
   useEffect(() => setSidebarLayout(cur => addPanels(cur, panelIds)), [panelIds, setSidebarLayout]);
@@ -989,19 +986,13 @@ export const App: React.FC = () => {
     !isDevicePanel(id) || devicesAvailable || ui.sidebarLayout.pinned.includes(id)
   )), [ui.sidebarLayout, panelIds, devicesAvailable]);
   const visiblePanel = (id: string) => isPanelVisible(layout, id);
+  const toggleSidebar = (side: DockSide) => setSidebarLayout(cur => toggleSide(cur, side, layout[side]));
   const toggleTool = (id: string) => {
     if (!visiblePanel(id) && adbDefault) {
       if (id === "mirror" && !mirrorPaneId) setMirrorPaneId(adbDefault);
       if (id === "adb" && !adbPanelPaneId) setAdbPanelPaneId(adbDefault);
     }
-    // A saved active plugin can be temporarily missing. Toggle the group actually on screen.
-    const slot = findPanel(layout, id);
-    setSidebarLayout((cur: SidebarLayout) => {
-      if (!slot || !visiblePanel(id)) return showPanel(cur, id);
-      return layout[slot.side].groups.length === 1
-        ? toggleSide(cur, slot.side)
-        : toggleGroup(cur, slot.side, slot.group.id);
-    });
+    setSidebarLayout(cur => togglePanel(cur, id, layout));
   };
   const monitorTargets = [...forwardTargets, ...adbTargets];
   const alertTarget =
@@ -1707,7 +1698,7 @@ export const App: React.FC = () => {
         return true;
       case "view.toggleLeftSidebar":
       case "view.toggleRightSidebar":
-        setSidebarLayout(cur => toggleSide(cur, id === "view.toggleLeftSidebar" ? "left" : "right"));
+        toggleSidebar(id === "view.toggleLeftSidebar" ? "left" : "right");
         return true;
       case "view.resetSidebars":
         setSidebarLayout(addPanels(defaultSidebarLayout(), panelIds));
@@ -3347,7 +3338,7 @@ export const App: React.FC = () => {
         {!focusMode ? (
           <>
           <Toolbar
-            sidebarOpen={visiblePanel("sessions")}
+            sidebars={layout}
             quickBarOpen={quickBarOpen}
             focusMode={focusMode}
             syncScope={syncScope}
@@ -3356,7 +3347,7 @@ export const App: React.FC = () => {
             syncMembers={syncMembers}
             onToggleSyncPausePane={toggleSyncPausePane}
             hasActivePane={Boolean(activeLeaf)}
-            onToggleSidebar={() => toggleTool("sessions")}
+            onToggleSidebar={toggleSidebar}
             onToggleQuickBar={toggleQuickBar}
             onToggleFocusMode={toggleFocusMode}
             onChangeSyncScope={changeSyncScope}

@@ -10,8 +10,8 @@ export interface ActionDef {
 
 export const ACTIONS: ActionDef[] = [
   { id: "view.commandPalette", group: "view", defaultKey: "Ctrl+Shift+Space" },
-  { id: "view.toggleSidebar", group: "view", defaultKey: "Ctrl+Shift+B" },
-  { id: "view.toggleLeftSidebar", group: "view", defaultKey: "" },
+  { id: "view.toggleSidebar", group: "view", defaultKey: "" },
+  { id: "view.toggleLeftSidebar", group: "view", defaultKey: "Ctrl+Shift+B" },
   { id: "view.toggleRightSidebar", group: "view", defaultKey: "" },
   { id: "view.resetSidebars", group: "view", defaultKey: "" },
   { id: "view.toggleQuickBar", group: "view", defaultKey: "" },
@@ -135,6 +135,7 @@ export function actionForCombo(keymap: Record<string, string>, combo: string): s
 
 export const TOOLBAR_ITEMS = [
   "sidebar",
+  "rightSidebar",
   "newSession",
   "palette",
   "reconnect",

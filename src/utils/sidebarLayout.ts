@@ -156,7 +156,7 @@ export function availableLayout(layout: SidebarLayout, ids: string[]): SidebarLa
       const panels = g.panels.filter((id) => visible.has(id));
       return panels.length ? [{ ...g, panels, active: visible.has(g.active) ? g.active : panels[0] }] : [];
     });
-    return { ...dock, open: dock.open && groups.length > 0, groups };
+    return { ...dock, open: dock.open && groups.some(g => !g.collapsed), groups };
   };
   return { ...layout, left: project(layout.left), right: project(layout.right) };
 }
@@ -188,29 +188,32 @@ export function showPanel(layout: SidebarLayout, id: string): SidebarLayout {
   return updateSide({ ...layout, hidden: layout.hidden.filter((p) => p !== id) }, side, { open: true, groups });
 }
 
-export function toggleSide(layout: SidebarLayout, side: Side): SidebarLayout {
-  const { open, groups } = layout[side];
-  if (open) return updateSide(layout, side, { open: false });
-  const available = groups.filter((g) => g.panels.some((p) => !layout.hidden.includes(p)));
+/** Work from the visible groups, but write to the full layout so unavailable plugins retain their slots. */
+export function toggleSide(layout: SidebarLayout, side: Side, shown = layout[side]): SidebarLayout {
+  const available = shown.groups.filter(g => !layout.hidden.includes(g.active));
   if (!available.length) return layout;
-  if (available.every((g) => g.collapsed)) return showPanel(layout, available[0].active);
-  return updateSide(layout, side, { open: true });
+  // Older layouts can have every group folded. Open one on the first click.
+  if (available.every(g => g.collapsed)) return showPanel(layout, available[0].active);
+  return updateSide(layout, side, { open: !shown.open });
 }
 
-export function toggleGroup(layout: SidebarLayout, side: Side, groupId: string): SidebarLayout {
-  const dock = layout[side];
-  const target = dock.groups.find((g) => g.id === groupId);
+export function toggleGroup(layout: SidebarLayout, side: Side, groupId: string, shown = layout[side]): SidebarLayout {
+  const target = shown.groups.find(g => g.id === groupId);
   if (!target || layout.hidden.includes(target.active)) return layout;
-  if (!dock.open || target.collapsed) return showPanel(layout, target.active);
-  if (dock.groups.every((g) => g === target || layout.hidden.includes(g.active))) return toggleSide(layout, side);
+  if (!shown.open || target.collapsed) return showPanel(layout, target.active);
+  const anotherOpen = shown.groups.some(g => g.id !== groupId && !g.collapsed && !layout.hidden.includes(g.active));
+  // Closing the last expanded group closes its entire side. Keep that group expanded for next time.
+  if (!anotherOpen) return updateSide(layout, side, { open: false });
   return updateSide(layout, side, {
-    groups: dock.groups.map((g) => g === target ? { ...g, collapsed: true } : g),
+    groups: layout[side].groups.map(g => g.id === groupId ? { ...g, collapsed: true } : g),
   });
 }
 
-export function togglePanel(layout: SidebarLayout, id: string): SidebarLayout {
-  const found = findPanel(layout, id);
-  return found && isPanelVisible(layout, id) ? toggleGroup(layout, found.side, found.group.id) : showPanel(layout, id);
+export function togglePanel(layout: SidebarLayout, id: string, shown = layout): SidebarLayout {
+  const found = findPanel(shown, id);
+  return found && isPanelVisible(shown, id)
+    ? toggleGroup(layout, found.side, found.group.id, shown[found.side])
+    : showPanel(layout, id);
 }
 
 /** Keep the icon's slot when hiding it. Prefer its next neighbour, then the previous one. */
@@ -230,7 +233,7 @@ export function hidePanel(layout: SidebarLayout, id: string): SidebarLayout {
     ? { ...g, active: replacement(g, id, hidden), previous: g.active === id || g.previous === id ? undefined : g.previous }
     : g);
   return updateSide({ ...layout, hidden }, side, {
-    groups, open: layout[side].open && groups.some((g) => !hidden.includes(g.active)),
+    groups, open: layout[side].open && groups.some((g) => !g.collapsed && !hidden.includes(g.active)),
   });
 }
 
@@ -275,7 +278,7 @@ export function movePanel(
   }
   const next = updateSide(layout, source.side, {
     groups: sourceGroups,
-    open: layout[source.side].open && sourceGroups.some((g) => !layout.hidden.includes(g.active)),
+    open: layout[source.side].open && sourceGroups.some((g) => !g.collapsed && !layout.hidden.includes(g.active)),
   });
   const groups = [...next[side].groups];
   const at = groups.findIndex((g) => g.id === target?.id);

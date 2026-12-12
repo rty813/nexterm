@@ -2,12 +2,12 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity, ArrowLeftToLine, ArrowRightLeft, ArrowRightToLine, Boxes, ChevronDown, ChevronRight,
-  Ellipsis, FolderOpen, History, Layers, PanelLeft, PanelRight, PanelsTopLeft, Puzzle, Send, Smartphone, type LucideIcon,
+  Ellipsis, FolderOpen, History, Layers, PanelsTopLeft, Puzzle, Send, Smartphone, type LucideIcon,
 } from "lucide-react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { usePluginActivity } from "../StatusPlugins";
 import {
-  addPanels, defaultSidebarLayout, findPanel, hidePanel, isDevicePanel, togglePinned, movePanel, resizeGroups, setSideWidth, showPanel, swapGroups, toggleSide,
+  addPanels, defaultSidebarLayout, findPanel, hidePanel, isDevicePanel, togglePinned, movePanel, resizeGroups, setSideWidth, showPanel, swapGroups,
   type Side, type SidebarGroup, type SidebarLayout,
 } from "../../utils/sidebarLayout";
 import { dockWidths, groupBoxes, gutter, opposite, railWidth, sides, type GroupBox } from "../../utils/sidebarGeometry";
@@ -142,9 +142,6 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
 
   const rail = (side: Side) => {
     const dock = layout[side];
-    const Toggle = side === "left" ? PanelLeft : PanelRight;
-    const action = side === "left" ? "view.toggleLeftSidebar" : "view.toggleRightSidebar";
-    const label = t("actions." + action);
     return <nav key={side} className={"dock-rail dock-" + side} data-dock-side={side}
       aria-label={sideName(side)} hidden={suppressed || (!hasRail(side) && !drag)}
       data-empty={!hasRail(side)} onContextMenu={e => menu(e, iconMenu())}>
@@ -168,9 +165,6 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
       </div>
       <button className="dock-icon" type="button" title={t("dock.manage")} aria-label={t("dock.manage")}
         onClick={e => menu(e, iconMenu())}><Ellipsis size={17}/></button>
-      {dock.groups.length > 0 && <button className="dock-icon" type="button" aria-label={label} aria-pressed={dock.open}
-        title={keymap[action] ? label + " (" + keymap[action] + ")" : label}
-        onClick={() => edit(cur => toggleSide(cur, side))}><Toggle size={16}/></button>}
     </nav>;
   };
 

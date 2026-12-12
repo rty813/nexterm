@@ -14,6 +14,7 @@ import {
   Maximize2,
   Minimize2,
   PanelLeft,
+  PanelRight,
   Pause,
   Play,
   PlugZap,
@@ -25,6 +26,7 @@ import {
   MonitorSmartphone,
   Zap,
 } from "lucide-react";
+import type { Side, SidebarSide } from "../utils/sidebarLayout";
 import type { SplitDirection, SyncInputScope } from "../types/domain";
 import { backend, type RemoteStatus } from "../services/backend";
 import { TOOLBAR_ITEMS, type ToolbarItem } from "../utils/actions";
@@ -39,7 +41,7 @@ export interface SyncMember {
 }
 
 interface ToolbarProps {
-  sidebarOpen: boolean;
+  sidebars: Record<Side, SidebarSide>;
   quickBarOpen: boolean;
   focusMode: boolean;
   syncScope: SyncInputScope;
@@ -52,7 +54,7 @@ interface ToolbarProps {
   hidden: string[];
   /** actionId -> shortcut, shown in tooltips. */
   keymap: Record<string, string>;
-  onToggleSidebar: () => void;
+  onToggleSidebar: (side: Side) => void;
   onToggleQuickBar: () => void;
   onToggleFocusMode: () => void;
   onChangeSyncScope: (scope: SyncInputScope) => void;
@@ -91,7 +93,7 @@ interface ToolbarProps {
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({
-  sidebarOpen,
+  sidebars,
   quickBarOpen,
   focusMode,
   syncScope,
@@ -195,9 +197,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     ]);
   };
 
+  const dockButtons = [
+    { item: "sidebar", side: "left", Icon: PanelLeft, action: "view.toggleLeftSidebar" },
+    { item: "rightSidebar", side: "right", Icon: PanelRight, action: "view.toggleRightSidebar" },
+  ] as const;
   // Buttons not on the toolbar are one click away in "More".
   const overflowItem: Partial<Record<ToolbarItem, MenuItem>> = {
-    sidebar: { label: t("toolbar.toggleSidebar"), shortcut: keymap["view.toggleSidebar"], checked: sidebarOpen, onClick: onToggleSidebar },
     newSession: { label: t("toolbar.newSession"), onClick: onNewSessionModal },
     palette: { label: t("actions.view.commandPalette"), shortcut: keymap["view.commandPalette"], onClick: onOpenPalette },
     reconnect: { label: t("toolbar.reconnect"), shortcut: keymap["tab.reconnect"], disabled: !hasActivePane, onClick: onReconnectActive },
@@ -215,6 +220,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     settings: { label: t("toolbar.settings"), shortcut: keymap["view.settings"], onClick: onOpenSettings },
     focusMode: { label: t("toolbar.focusMode"), shortcut: keymap["view.focusMode"], checked: focusMode, onClick: onToggleFocusMode },
   };
+  for (const { item, side, action } of dockButtons) {
+    overflowItem[item] = {
+      label: t("actions." + action), shortcut: keymap[action], checked: sidebars[side].open,
+      disabled: !sidebars[side].groups.length, onClick: () => onToggleSidebar(side),
+    };
+  }
   const showOverflow = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items = TOOLBAR_ITEMS.filter((i) => !show(i)).map((i) => overflowItem[i]).filter((x): x is MenuItem => Boolean(x));
@@ -244,16 +255,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       }}
     >
       <div className="toolbar-group">
-        {show("sidebar") && (
+        {dockButtons.map(({ item, side, Icon, action }) => show(item) && (
           <button
+            key={item}
             type="button"
-            className={`icon-btn ${sidebarOpen ? "active" : ""}`}
-            onClick={onToggleSidebar}
-            title={tip(t("toolbar.toggleSidebar"), "view.toggleSidebar")}
+            className={`icon-btn ${sidebars[side].open ? "active" : ""}`}
+            aria-pressed={sidebars[side].open}
+            aria-label={t("actions." + action)}
+            disabled={!sidebars[side].groups.length}
+            onClick={() => onToggleSidebar(side)}
+            title={tip(t("actions." + action), action)}
           >
-            <PanelLeft size={15} />
+            <Icon size={15} />
           </button>
-        )}
+        ))}
         {show("newSession") && (
           <button type="button" className="icon-btn" onClick={onNewSessionModal} title={t("toolbar.newSession")}>
             <Plus size={15} />
