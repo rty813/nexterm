@@ -1,12 +1,33 @@
-# Nexterm
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" alt="Nexterm" width="88" />
+</p>
 
-[简体中文](README.zh-CN.md) | English
+<h1 align="center">Nexterm</h1>
 
-**Nexterm** is a Windows terminal and remote operations client. It puts SSH, WSL, local shells, serial ports, Android devices, RDP/VNC, databases, and remote files in one workspace, with AI agent integration and browser-based remote access.
+<p align="center">
+  A Windows client for connecting to machines, working with databases and files, and keeping terminal work together.
+</p>
 
-Windows 10 / 11 · Rust + Tauri v2 + React · [Download](https://github.com/rty813/nexterm/releases) · [Documentation](https://rty813.github.io/nexterm/en/)
+<p align="center">
+  <a href="https://github.com/rty813/nexterm/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/rty813/nexterm?style=flat-square&logo=github&label=release" /></a>
+  <a href="https://github.com/rty813/nexterm/actions/workflows/build.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/rty813/nexterm/build.yml?branch=main&style=flat-square&label=build" /></a>
+  <a href="https://github.com/rty813/nexterm/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/rty813/nexterm?style=flat-square&logo=github&label=stars" /></a>
+  <a href="LICENSE-MIT"><img alt="Dual license" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2563eb?style=flat-square" /></a>
+</p>
 
-![Nexterm main window with split terminal panes, a session tree and the file browser](docs/media/screenshot.jpg)
+<p align="center">
+  <a href="https://rty813.github.io/nexterm/en/"><strong>Documentation</strong></a>
+  · <a href="https://github.com/rty813/nexterm/releases"><strong>Download</strong></a>
+  · <a href="https://github.com/rty813/nexterm/issues"><strong>Report an issue</strong></a>
+</p>
+
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+
+<p align="center"><sub>Windows 10 / 11 · Rust + Tauri v2 + React</sub></p>
+
+<p align="center">
+  <img src="docs/media/screenshot.jpg" alt="Nexterm main window with split terminal panes, a session tree and the file browser" width="920" />
+</p>
 
 ## What it covers
 

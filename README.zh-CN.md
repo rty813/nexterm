@@ -1,12 +1,33 @@
-# Nexterm
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" alt="Nexterm" width="88" />
+</p>
 
-[English](README.md) | 简体中文
+<h1 align="center">Nexterm</h1>
 
-**Nexterm** 是 Windows 上的终端与远程运维客户端。它把 SSH、WSL、本地 Shell、串口、Android 设备、RDP/VNC、数据库和远程文件放进同一个工作区，并提供 AI Agent 协同与手机 / 浏览器远程访问。
+<p align="center">
+  一款用来连接机器、处理数据库和文件，并把终端工作放在一起的 Windows 客户端。
+</p>
 
-Windows 10 / 11 · Rust + Tauri v2 + React · [下载](https://github.com/rty813/nexterm/releases) · [使用文档](https://rty813.github.io/nexterm/)
+<p align="center">
+  <a href="https://github.com/rty813/nexterm/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/rty813/nexterm?style=flat-square&logo=github&label=release" /></a>
+  <a href="https://github.com/rty813/nexterm/actions/workflows/build.yml"><img alt="构建状态" src="https://img.shields.io/github/actions/workflow/status/rty813/nexterm/build.yml?branch=main&style=flat-square&label=build" /></a>
+  <a href="https://github.com/rty813/nexterm/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/rty813/nexterm?style=flat-square&logo=github&label=stars" /></a>
+  <a href="LICENSE-MIT"><img alt="双许可证" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2563eb?style=flat-square" /></a>
+</p>
 
-![Nexterm 主界面，包含分屏终端、会话树和文件浏览器](docs/media/screenshot.jpg)
+<p align="center">
+  <a href="https://rty813.github.io/nexterm/"><strong>使用文档</strong></a>
+  · <a href="https://github.com/rty813/nexterm/releases"><strong>下载</strong></a>
+  · <a href="https://github.com/rty813/nexterm/issues"><strong>反馈问题</strong></a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+
+<p align="center"><sub>Windows 10 / 11 · Rust + Tauri v2 + React</sub></p>
+
+<p align="center">
+  <img src="docs/media/screenshot.jpg" alt="Nexterm 主界面，包含分屏终端、会话树和文件浏览器" width="920" />
+</p>
 
 ## 主要能力
 
