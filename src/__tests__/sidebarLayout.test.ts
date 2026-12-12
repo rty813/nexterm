@@ -83,6 +83,25 @@ describe("sidebar layout", () => {
     expect(restoreSidebarLayout(JSON.parse(JSON.stringify(folded)))).toEqual(folded);
   });
 
+  it("returns space on group removal so repeated splits do not shrink unaffected groups", () => {
+    let layout = movePanel(defaultSidebarLayout(), "files", "left", "left", "after");
+    for (let i = 0; i < 3; i++) {
+      layout = movePanel(layout, "sessions", "left", "left", "before");
+      layout = movePanel(layout, "sessions", "left", "left", "inside");
+      expect(layout.left.groups.map((g) => g.weight)).toEqual([0.5, 0.5]);
+    }
+    layout = movePanel(layout, "files", "right", "right", "inside");
+    expect(layout.left.groups[0].weight).toBe(1);
+  });
+
+  it("keeps a fully hidden group stable and reveals newly registered tabs without showing hidden ones", () => {
+    const hidden = hidePanel(hidePanel(defaultSidebarLayout(), "sessions"), "history");
+    expect(restoreSidebarLayout(hidden)).toEqual(hidden);
+    const added = addPanels(hidden, [plugin]);
+    expect(isPanelVisible(toggleSide(added, "left"), plugin)).toBe(true);
+    expect(added.hidden).toEqual(["sessions", "history"]);
+  });
+
   it("hides icons without losing assigned groups, including hidden singletons", () => {
     const split = movePanel(defaultSidebarLayout(), "files", "left", "left", "before");
     const hidden = hidePanel(hidePanel(split, "sessions"), "files");

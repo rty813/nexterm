@@ -88,8 +88,8 @@ export function restoreSidebarLayout(saved: unknown): SidebarLayout {
       if (!panels.length) continue;
       const id = typeof g.id === "string" && /^[\w.-]{1,96}$/.test(g.id) && !used.has(g.id) ? g.id : nextId(used);
       used.add(id);
-      const active = typeof g.active === "string" && panels.includes(g.active) && !hidden.has(g.active)
-        ? g.active : panels.find((p) => !hidden.has(p)) ?? panels[0];
+      const savedActive = typeof g.active === "string" && panels.includes(g.active) ? g.active : panels[0];
+      const active = hidden.has(savedActive) ? panels.find((p) => !hidden.has(p)) ?? savedActive : savedActive;
       const weight = typeof g.weight === "number" && Number.isFinite(g.weight) && g.weight > 0 && g.weight <= 1e6 ? g.weight : 1;
       groups.push({ id, panels, active, weight, collapsed: g.collapsed === true });
     }
@@ -151,7 +151,7 @@ export function addPanels(layout: SidebarLayout, ids: string[]): SidebarLayout {
     if (!missing.length) continue;
     const [first, ...rest] = layout[side].groups;
     const head = first
-      ? { ...first, panels: [...first.panels, ...missing] }
+      ? { ...first, panels: [...first.panels, ...missing], active: layout.hidden.includes(first.active) ? missing[0] : first.active }
       : group(nextId(new Set(layout.left.groups.concat(layout.right.groups).map((g) => g.id))), missing);
     layout = updateSide(layout, side, { groups: [head, ...rest] });
   }
@@ -238,7 +238,14 @@ export function movePanel(
 
   const active = replacement(from, id, layout.hidden);
   const trimmed = { ...from, panels: remaining, active: active === id ? remaining[0] : active };
-  const sourceGroups = layout[source.side].groups.flatMap((g) => g !== from ? [g] : remaining.length ? [trimmed] : []);
+  const original = layout[source.side].groups;
+  const sourceGroups = original.flatMap((g) => g !== from ? [g] : remaining.length ? [trimmed] : []);
+  // When a whole stack leaves the dock, return its space to an adjacent stack.
+  if (!remaining.length && source.side !== side && sourceGroups.length) {
+    const neighbour = Math.min(original.indexOf(from), sourceGroups.length - 1);
+    const g = sourceGroups[neighbour];
+    sourceGroups[neighbour] = { ...g, weight: g.weight + from.weight };
+  }
   const next = updateSide(layout, source.side, {
     groups: sourceGroups,
     open: layout[source.side].open && sourceGroups.some((g) => !layout.hidden.includes(g.active)),
@@ -248,7 +255,8 @@ export function movePanel(
   if (target && position === "inside") {
     const panels = [...target.panels];
     panels.splice(gap, 0, id);
-    groups[at] = { ...target, active: id, panels, collapsed: false };
+    const merged = !remaining.length && source.side === side;
+    groups[at] = { ...target, active: id, panels, collapsed: false, weight: target.weight + (merged ? from.weight : 0) };
   } else {
     const singleton = !remaining.length;
     const newId = singleton ? from.id : nextId(new Set(layout.left.groups.concat(layout.right.groups).map((g) => g.id)));
