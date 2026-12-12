@@ -201,6 +201,7 @@ impl Fs {
 
 /// Close the pane's session (pane closed, or its channel broke).
 pub fn forget(instance_id: &str) {
+    crate::sftp_sync::forget(instance_id);
     if let Some(c) = lock(sessions()).remove(instance_id) {
         tauri::async_runtime::spawn(async move {
             let _ = c.sftp.close().await;
@@ -217,7 +218,7 @@ pub fn is_link_error(e: &anyhow::Error) -> bool {
     })
 }
 
-fn no_such_file(e: &SftpError) -> bool {
+pub(crate) fn no_such_file(e: &SftpError) -> bool {
     matches!(e, SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile)
 }
 
@@ -582,6 +583,24 @@ async fn ensure_remote_dir(sftp: &SftpSession, path: &str) -> Result<()> {
     }
 }
 
+/// Shared SFTP copy loop for normal transfers and staged directory sync writes.
+pub(crate) async fn copy_stream(
+    src: &mut (impl tokio::io::AsyncRead + Unpin),
+    dst: &mut (impl tokio::io::AsyncWrite + Unpin),
+    m: &mut Meter,
+) -> Result<()> {
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        m.checkpoint().await?;
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        dst.write_all(&buf[..n]).await?;
+        m.add(n as u64);
+    }
+}
+
 /// Copy one local file to `remote` (written in place; the old file is replaced).
 async fn put_file(sftp: &SftpSession, local: &Path, remote: &str, m: &mut Meter) -> Result<()> {
     let meta = std::fs::metadata(local).with_context(|| format!("无法读取 {}", local.display()))?;
@@ -590,16 +609,7 @@ async fn put_file(sftp: &SftpSession, local: &Path, remote: &str, m: &mut Meter)
         .open_with_flags(remote, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE)
         .await
         .ctx(|| format!("无法写入 {}", remote))?;
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        m.checkpoint().await?;
-        let n = src.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        dst.write_all(&buf[..n]).await.with_context(|| format!("写入 {} 失败", remote))?;
-        m.add(n as u64);
-    }
+    copy_stream(&mut src, &mut dst, m).await.with_context(|| format!("写入 {} 失败", remote))?;
     dst.shutdown().await.with_context(|| format!("写入 {} 失败", remote))?;
     drop(dst);
     if m.preserve_times {
@@ -678,17 +688,8 @@ async fn get_file(sftp: &SftpSession, remote: &str, local: &Path, meta: &Metadat
     let mut src = sftp.open(remote).await.ctx(|| format!("无法读取 {}", remote))?;
     let part = part_path(local);
     let mut dst = tokio::fs::File::create(&part).await.with_context(|| format!("无法写入 {}", local.display()))?;
-    let mut buf = vec![0u8; CHUNK];
     let copied: Result<()> = async {
-        loop {
-            m.checkpoint().await?;
-            let n = src.read(&mut buf).await.with_context(|| format!("读取 {} 失败", remote))?;
-            if n == 0 {
-                break;
-            }
-            dst.write_all(&buf[..n]).await?;
-            m.add(n as u64);
-        }
+        copy_stream(&mut src, &mut dst, m).await.with_context(|| format!("读取 {} 失败", remote))?;
         dst.flush().await?;
         Ok(())
     }

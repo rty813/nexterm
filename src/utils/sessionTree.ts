@@ -231,6 +231,12 @@ export function remapGroupPath(group: string | undefined, from: string, to: stri
   return [normalizeGroupPath(to), rest].filter(Boolean).join(">");
 }
 
+/** Keep collapsed descendants with a moved folder. Dissolving it leaves its parent unchanged. */
+export function remapCollapsedPaths(paths: string[], from: string, to: string): string[] {
+  const retained = to === parentGroup(from) ? paths.filter((path) => path !== from) : paths;
+  return [...new Set(retained.map((path) => remapGroupPath(path, from, to)))];
+}
+
 /** Why a new group name can't be used, or null. */
 export function groupNameError(name: string): "empty" | "separator" | null {
   if (!name.trim()) return "empty";

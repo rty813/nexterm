@@ -419,43 +419,6 @@ textarea {
   overflow: hidden;
 }
 
-/* The gutter between sidebar and workspace is the resize handle. */
-.sidebar-resizer {
-  width: var(--gutter);
-  flex-shrink: 0;
-  position: relative;
-  cursor: col-resize;
-}
-.sidebar-resizer::after {
-  content: "";
-  position: absolute;
-  top: 12px;
-  bottom: 12px;
-  left: calc(50% - 1px);
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  opacity: 0;
-  transition: opacity 0.15s var(--ease);
-}
-.sidebar-resizer:hover::after {
-  opacity: 1;
-}
-
-.sidebar-header {
-  height: 40px;
-  padding: 0 8px 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-.sidebar-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-strong);
-}
-
 .sidebar-search {
   margin: 0 8px 6px;
   height: 28px;
@@ -1108,7 +1071,7 @@ textarea {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 32px 24px;
   overflow-y: auto;
@@ -2244,13 +2207,6 @@ html.ctxmenu-host #root {
   color: var(--fg-muted);
 }
 
-.sidebar-header {
-  gap: 6px;
-}
-.sidebar-header .sidebar-title {
-  margin-right: auto;
-}
-
 /* ---------- Split groups: each group is a panel with its own tab bar ---------- */
 .workspace-tabs-stage.group-stage {
   position: relative;
@@ -2804,6 +2760,7 @@ html.ctxmenu-host #root {
 
 /* ---------- Docked side panel (port forwarding) ---------- */
 .side-panel {
+  position: relative;
   width: 330px;
   flex-shrink: 0;
   display: flex;
@@ -2826,9 +2783,6 @@ html.ctxmenu-host #root {
   font-weight: 600;
   color: var(--fg-strong);
 }
-.side-panel-header .icon-btn-xs {
-  margin-left: auto;
-}
 .side-panel-body {
   flex: 1;
   overflow-y: auto;
@@ -2846,25 +2800,6 @@ html.ctxmenu-host #root {
   color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.6;
-}
-/* Docked panels can be dragged wider on their left edge (double-click resets). */
-.side-panel {
-  position: relative;
-}
-.panel-resize {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  cursor: ew-resize;
-  z-index: 6;
-}
-.panel-resize:hover {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-.monitor-panel {
-  min-width: 260px;
 }
 .fwd-row {
   display: flex;
@@ -5454,14 +5389,6 @@ html.ctxmenu-host #root {
 }
 
 /* tmux sessions panel */
-.tmux-panel .side-panel-header .tmux-header-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-}
-.tmux-panel .side-panel-header .tmux-header-actions .icon-btn-xs {
-  margin-left: 0;
-}
 .tmux-target {
   display: flex;
   align-items: center;
@@ -5709,6 +5636,17 @@ html.ctxmenu-host #root {
   color: var(--fg-strong);
   text-align: right;
 }
+.mon-hardware-actions {
+  display: flex;
+  margin-left: auto;
+}
+.mon-hardware-fields {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+}
+.mon-hardware-fields .mono {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .mon-table {
   width: 100%;
   border-collapse: collapse;
@@ -5781,6 +5719,49 @@ html.ctxmenu-host #root {
 .mon-section-card > .mon-kv {
   border-top: 1px solid var(--border-subtle);
   padding-top: 6px;
+}
+.mon-hardware-group {
+  gap: 0;
+  padding: 0;
+}
+.mon-hardware-group details + details {
+  border-top: 1px solid var(--border-subtle);
+}
+.mon-hardware-group summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  color: var(--fg-strong);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.mon-hardware-group summary:hover {
+  background: var(--bg-hover);
+}
+.mon-hardware-group summary svg {
+  flex-shrink: 0;
+}
+.mon-hardware-group details[open] summary svg {
+  transform: rotate(90deg);
+}
+.mon-hardware-id {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-primary);
+  font-weight: 400;
+}
+.mon-hardware-group summary .mono {
+  font-weight: 400;
+  font-size: 11px;
+}
+.mon-hardware-group .mon-hardware-fields {
+  margin: 0 8px 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
 }
 .mon-rates {
   font-size: 11px;
@@ -8101,15 +8082,4 @@ html.ctxmenu-host #root {
   font-size: 10.5px;
   white-space: pre-wrap;
   word-break: break-all;
-}
-/* Title-bar monitor icon while a threshold alert is active. */
-.icon-btn.mon-alert-warn {
-  color: var(--warning);
-}
-.icon-btn.mon-alert-crit {
-  color: #f87171;
-  animation: mon-alert-pulse 1.6s ease-in-out infinite;
-}
-@keyframes mon-alert-pulse {
-  50% { opacity: 0.55; }
 }

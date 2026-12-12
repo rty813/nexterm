@@ -4,7 +4,9 @@ import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { utf8Base64 } from "../utils/zmodemDrop";
 import type { RemoteEntry } from "../utils/sftpPaths";
+import type { SyncChoice, SyncMode, SyncPreview } from "../utils/sftpSync";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { validateHistoryPage, type HistoryRequest } from "../utils/agentHistory";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -1025,6 +1027,11 @@ export const backend = {
     return invoke<string>("server_stats_service_action", { instanceId, unit, action });
   },
 
+  async serverStatsHardware(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_hardware", { instanceId });
+  },
+
   /** NVIDIA GPU cards and compute processes of the SSH host behind a pane. */
   async serverStatsGpu(instanceId: string): Promise<string> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
@@ -1085,6 +1092,18 @@ export const backend = {
   async sftpList(instanceId: string, path: string): Promise<SftpListing> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     return invoke<SftpListing>("sftp_list", { instanceId, path });
+  },
+
+  async sftpSyncScan(instanceId: string, token: string, localRoot: string, remoteRoot: string, mode: SyncMode, ignore: string) {
+    return invoke<SyncPreview>("sftp_sync_scan", { instanceId, token, localRoot, remoteRoot, mode, ignore });
+  },
+
+  async sftpSyncApply(instanceId: string, token: string, choices: SyncChoice[]) {
+    return invoke<TransferInfo[]>("sftp_sync_apply", { instanceId, token, choices });
+  },
+
+  sftpSyncDiscard(instanceId: string, token: string) {
+    void invoke("sftp_sync_discard", { instanceId, token }).catch(() => undefined);
   },
 
   async sftpStat(instanceId: string, path: string): Promise<RemoteEntry> {
@@ -1472,7 +1491,13 @@ export const backend = {
   },
 
   /** Agent state reported by hooks of a local shell (through the app's local endpoint). */
-  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string }) => void): Promise<UnlistenFn> {
+  async agentHistory<T>(source: string, request: HistoryRequest): Promise<T> {
+    const data = await invoke<T>("agent_history_query", { source, request });
+    validateHistoryPage(data, request.op, request.op==="list" && request.index);
+    return data;
+  },
+
+  async onAgentStateEvent(handler: (p: { paneId: string; state: string; kind: string; app: string; sessionId?: string }) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<{ paneId: string; state: string; kind: string; app: string }>("agent-state", (e) => handler(e.payload));
   },
@@ -1844,6 +1869,11 @@ export const backend = {
   async commandCatalog(scheme: string): Promise<{ name: string; description: string }[]> {
     if (!isTauriRuntime()) return [];
     return invoke<{ name: string; description: string }[]>("command_catalog", { scheme }).catch(() => []);
+  },
+
+  async directoryCommands(instanceId: string, cwd: string): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>("directory_commands", { instanceId, cwd }).catch(() => []);
   },
 
   async commandOptions(scheme: string, name: string): Promise<{ flags: string[]; label: string; description: string }[]> {

@@ -80,7 +80,7 @@ export function validName(name: string): boolean {
 
 /** Directory of an OSC 7 report (`file://host/path`), percent-decoded. */
 export function cwdFromOsc7(data: string): string | null {
-  const m = /^file:\/\/[^/]*(\/.*)$/i.exec(data.trim());
+  const m = /^file:\/\/[^/]*(\/.*)$/i.exec(data.trimStart());
   if (!m) return null;
   try {
     return decodeURIComponent(m[1]);

@@ -1,11 +1,14 @@
 pub mod adb;
 pub mod adb_conn;
 pub mod agent;
+mod agent_reader;
 pub mod anti_idle;
 pub mod app_paths;
 pub mod background;
+pub mod batch;
 pub mod charset;
 pub mod commands;
+mod cwd_commands;
 pub mod credentials;
 pub mod db;
 pub mod desktop;
@@ -49,6 +52,7 @@ pub mod share;
 pub mod socks;
 pub mod session_log;
 pub mod sftp;
+mod sftp_sync;
 pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
 pub mod storage;
@@ -1023,23 +1027,10 @@ async fn ssh_exec(ctx: State<'_, AppContext>, instance_id: String, command: Stri
 #[tauri::command]
 async fn wsl_agent_exec(ctx: State<'_, AppContext>, instance_id: String, command: String) -> Result<String, String> {
     let runtime = ctx.connections.pane_runtime(&instance_id).ok_or("该窗格没有活动的连接")?;
-    if runtime.protocol != "wsl" || runtime.status != "connected" {
+    if runtime.protocol != "wsl" || runtime.on_node || runtime.status != "connected" {
         return Err("该窗格不是已连接的 WSL 会话".into());
     }
-    let mut child = tokio::process::Command::new("wsl.exe");
-    child.args(["--exec", "sh", "-c", &command]);
-    #[cfg(windows)]
-    child.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    child.kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), child.output())
-        .await.map_err(|_| "WSL 命令执行超时".to_string())?
-        .map_err(|e| format!("无法启动 WSL: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("WSL 命令失败: {}", if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }));
-    }
-    Ok(stdout)
+    agent::wsl_script(&command).await
 }
 
 /// Integration markers observed on a connection, queried when opening its menu.
@@ -1439,6 +1430,16 @@ async fn server_stats_service_action(
     crate::server_stats::service_action(&link, &unit, &action)
         .await
         .map_err(|e| format!("{:#}", e))
+}
+
+#[tauri::command]
+async fn server_stats_hardware(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    let script = crate::server_stats::hardware_script();
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return device.exec_output(&script).await.map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    link.exec_output(&script).await.map_err(|e| format!("{:#}", e))
 }
 
 /// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
@@ -2352,6 +2353,7 @@ pub fn run() {
                 let _ = window.run_on_main_thread(move || crate::window_opacity::ensure(&w));
             }
             WindowEvent::Destroyed => {
+                batch::close_window(window.label());
                 crate::window_opacity::forget(window.label());
                 crate::plugin_http::forget_window(window.label());
                 if let Ok(mut m) = locked_counts().lock() {
@@ -2368,6 +2370,13 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            batch::batch_start,
+            batch::batch_describe,
+            batch::batch_status,
+            batch::batch_cancel,
+            batch::batch_templates,
+            batch::batch_save_templates,
+            batch::batch_export,
             close_main_window,
             git_bash::find_git_bash,
             set_window_background,
@@ -2506,6 +2515,7 @@ pub fn run() {
             write_text_file,
             open_external,
             command_catalog,
+            cwd_commands::directory_commands,
             command_options,
             xserver_status,
             xserver_start,
@@ -2532,6 +2542,7 @@ pub fn run() {
             server_stats_service_action,
             server_stats_logins,
             server_stats_gpu,
+            server_stats_hardware,
             server_stats_compose,
             server_stats_compose_action,
             zmodem_cancel,
@@ -2547,6 +2558,7 @@ pub fn run() {
             mouse_primary_down,
             terminal_window_at,
             agent_hooks_read_local,
+            agent_reader::agent_history_query,
             show_notification,
             agent_hooks_write_local,
             mcp_controls,
@@ -2575,6 +2587,9 @@ pub fn run() {
             share_list,
             sftp_home,
             sftp_list,
+            sftp_sync::sftp_sync_scan,
+            sftp_sync::sftp_sync_apply,
+            sftp_sync::sftp_sync_discard,
             sftp_stat,
             sftp_mkdir,
             sftp_touch,

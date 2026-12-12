@@ -24,6 +24,7 @@ export const DEFAULT_AUTOCOMPLETE: AutoCompleteSettings = {
   history: true,
   quickCommands: true,
   commandNames: true,
+  directory: true,
   commandOptions: true,
 };
 

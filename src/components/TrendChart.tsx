@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MonitorVisible } from "../hooks/useServerMonitor";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, X } from "lucide-react";
 
@@ -316,11 +317,13 @@ export const TrendDialog: React.FC<{
   onClose: () => void;
 }> = ({ title, at, series, max, fmt, onClose }) => {
   const { t } = useTranslation();
+  const visible = React.useContext(MonitorVisible);
   useEffect(() => {
+    if (!visible) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, visible]);
 
   const stats = series.map((s) => {
     const vals = s.values.filter((v): v is number => v != null);

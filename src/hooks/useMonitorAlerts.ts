@@ -6,7 +6,7 @@ import { alertLevel, evaluateAlerts, newlyCrossed, type AlertHit, type MonitorAl
 
 /**
  * Watch one host against the alert limits, even while the monitor panel is closed.
- * Returns the colour level for the title-bar icon ("" / "warn" / "crit"). A system notification is
+ * Returns the alert level for the monitor activity badge ("" / "warn" / "crit"). A system notification is
  * shown once when a metric crosses its limit, and again only after it has dropped below it.
  */
 export function useMonitorAlerts(paneId: string | null, hostLabel: string, settings: MonitorAlertSettings): "" | "warn" | "crit" {

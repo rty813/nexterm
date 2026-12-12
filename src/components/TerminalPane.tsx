@@ -74,6 +74,7 @@ import { looksLikePrompt, osc133Exit, type CommandDone } from "../utils/commandW
 import { hostFromOsc7, hostFromPrompt, hostFromTitle } from "../utils/hostname";
 import { cwdFromOsc7 } from "../utils/sftpPaths";
 import { paneCwd } from "../utils/paneCwd";
+import { withFooter } from "../utils/agentUsage";
 import { canInjectShellIntegration, CommandTracker, type RunningCommand } from "../utils/runningCommand";
 import { anyInstalled, posixHookCommand, type HookStatus } from "../utils/agentHooks";
 import { TerminalSearch, type SearchOptionsState } from "./TerminalSearch";
@@ -191,6 +192,7 @@ export interface PaneExtras {
   onInjectShellIntegration: (paneId: string) => void;
   /** Install (or remove) the agent status hooks on this SSH session's host. */
   onAgentHooks: (leaf: TerminalLeafNode, install: boolean) => void;
+  onClaudeContext: (leaf:TerminalLeafNode)=>void;
   /** Hook install status on the session's host (cached; fresh re-reads it). */
   agentHookStatus: (leaf: TerminalLeafNode, fresh?: boolean) => Promise<HookStatus | null>;
   /** Panes waiting to notify when their current (or next) command finishes. */
@@ -336,8 +338,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const trackerRef = useRef<CommandTracker | null>(null);
+  const shellPid = useRef<number>();
   // A dropped / reconnected connection runs nothing.
   useEffect(() => {
+    if (leaf.status === "disconnected" || leaf.status === "error") shellPid.current = undefined;
     if (leaf.status !== "connected") trackerRef.current?.reset();
   }, [leaf.status]);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -646,6 +650,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         scheme: () => schemeRef.current,
         sessionLabel: () => sessionRef.current.label,
         sessionKey: () => historyKeyOf(sessionRef.current),
+        session: () => sessionRef.current,
+        connected: () => leafStatusRef.current === "connected",
         quickCommands: () => extrasRef.current.quickCommands,
         colors: () => ({ fg: themeRef.current.termFg, bg: themeRef.current.termBg }),
         sendInput: (data) => onUserInputRef.current(leaf.paneId, translateInput(data, termOptionsRef.current)),
@@ -687,12 +693,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     // The command running now, for the tab (see utils/runningCommand.ts).
     const tracker = new CommandTracker((cmd) => extrasRef.current.onRunningCommand(leaf.paneId, cmd));
     trackerRef.current = tracker;
-    // Shell integration reports when agy returns. Ignore its old screen until the next command.
+    // Clear stale hook/resume identities when the top-level CLI returns to the shell.
     let hookSeen = false;
     let agentScanPaused = false;
     const trackAgentShell = (data: string) => {
       if (/^C(?:;|$)/.test(data)) agentScanPaused = false;
-      if (!/^D(?:;|$)/.test(data) || extrasRef.current.agentStates[leaf.paneId]?.app !== "agy") return;
+      if (!/^D(?:;|$)/.test(data) || !extrasRef.current.agentStates[leaf.paneId]) return;
       hookSeen = false;
       agentScanPaused = true;
       extrasRef.current.onAgentState(leaf.paneId, null);
@@ -716,6 +722,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       tracker.onEnter(text);
     };
     const osc633Disp = term.parser.registerOscHandler(633, (data) => {
+      const pid = data.match(/^P;NextermShellPid=([1-9]\d{0,6})$/);
+      if (pid && +pid[1] > 1 && +pid[1] <= 4194304) shellPid.current = +pid[1];
       if (data.startsWith("C")) readEnterLine();
       tracker.onShellMark(data, 633);
       trackAgentShell(data);
@@ -743,9 +751,10 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       const p = parseOsc7501(data);
       if (!p) return true;
       hookSeen = p.state !== "clear";
+      agentScanPaused = p.state === "clear";
       extrasRef.current.onAgentState(
         leaf.paneId,
-        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, source: "hook", since: Date.now() }
+        p.state === "clear" ? null : { state: p.state, kind: p.kind, app: p.app, sessionId: p.sessionId, shellPid:shellPid.current, source: "hook", since: Date.now() }
       );
       return true;
     });
@@ -773,6 +782,11 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         lines.push(buf.getLine(buf.baseY + y)?.translateToString(true) ?? "");
       }
       const prev = extrasRef.current.agentStates[leaf.paneId];
+      const publish = (status:AgentStatus) => {
+        if (shellPid.current && status.shellPid !== shellPid.current) status = {...status,shellPid:shellPid.current};
+        const next = settingsRef.current.agentScreenDetect === false ? status : withFooter(status, lines);
+        if (next !== prev) extrasRef.current.onAgentState(leaf.paneId,next);
+      };
       if (prev?.app === "codex" && codexDetachedFromTerminal(lines, textBeforeCursor(term), buf.type === "normal")) {
         hookSeen = false;
         extrasRef.current.onAgentState(leaf.paneId, null);
@@ -785,19 +799,26 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         const guessed = detectFromScreen(lines, prev);
         const blocked = guessed?.state === "blocked";
         if (blocked !== (prev.state === "blocked")) {
-          extrasRef.current.onAgentState(leaf.paneId, {
+          publish({
             ...prev, state: blocked ? "blocked" : "working", kind: blocked ? "permission" : undefined, since: Date.now(),
           });
-        }
+        } else publish(prev);
         return;
       }
-      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") return;
+      if (hookSeen || settingsRef.current.agentScreenDetect === false || prev?.source === "hook") {
+        if (prev) publish(prev);
+        return;
+      }
       const next = detectFromScreen(lines, prev);
+      // On startup and between frames an explicitly resumed CLI can have a
+      // blank screen. Keep the binding until a shell prompt or end marker.
+      if (!next && prev?.sessionId && (buf.type === "alternate" || !looksLikePrompt(textBeforeCursor(term)))) return;
       if (!quietConfirmed && needsQuietConfirm(next, prev)) {
         doneTimer = window.setTimeout(() => scanScreen(true), SCREEN_DONE_QUIET_MS);
         return;
       }
-      if (next !== prev) extrasRef.current.onAgentState(leaf.paneId, next ?? null);
+      if (next) publish(next);
+      else if (prev) extrasRef.current.onAgentState(leaf.paneId, null);
     };
     // Current host: OSC 7, the window title, or the prompt once output settles.
     const reportHost = (host: string | null) => host && extrasRef.current.onHostname(leaf.paneId, host);
@@ -1176,6 +1197,8 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     let waitingTimer: number | undefined;
     const connect = () => {
       if (cancelled) return;
+      paneCwd.forget(leaf.paneId);
+      featuresRef.current?.resetCompletion();
       // Duplicated SSH tab: open a channel on the source pane's connection (first connect only).
       const reuse = leaf.reconnectCount === 0 ? leaf.reuseFrom ?? null : null;
       void backend
@@ -1609,6 +1632,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
             ...(hooks?.outdated ? [{ label: t("agent.outdatedHint"), disabled: true }] : []),
             { type: "separator" as const },
             { label: hooksOn ? t("agent.reinstallRemote") : t("agent.installRemote"), onClick: () => extras.onAgentHooks(leaf, true) },
+            { label: t("hub.contextLine"), disabled: !!hooks && hooks.claude!=="installed", onClick:()=>extras.onClaudeContext(leaf) },
             { label: t("agent.uninstallRemote"), disabled: Boolean(hooks) && !hooksOn, onClick: () => extras.onAgentHooks(leaf, false) },
             {
               label: t("agent.recheck"),
@@ -2370,6 +2394,7 @@ function paneSliceEqual(a: TerminalPaneProps, b: TerminalPaneProps): boolean {
   const y = b.extras;
   return (
     x.commandWatches[id] === y.commandWatches[id] &&
+    x.agentStates[id] === y.agentStates[id] &&
     x.logPaths[id] === y.logPaths[id] &&
     x.pausedLogs[id] === y.pausedLogs[id] &&
     x.syncChannels[id] === y.syncChannels[id] &&

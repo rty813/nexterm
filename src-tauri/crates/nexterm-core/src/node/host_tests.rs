@@ -174,6 +174,22 @@ fn audit_lines(f: &Fixture) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn history_rpc_requires_shell_access_and_is_read_only() {
+    for enabled in [false, true] {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.pty = enabled;
+        let f = fixture("history-access", cfg, None);
+        let code = f.host.one_time_code().unwrap();
+        let (mux, mut ev, _task) = pw_login(&f.host, &code).await.map_err(|e| e.0).unwrap();
+        hello(&mut ev).await;
+        // Invalid requests must be denied before any local history is read.
+        let err = mux.rpc("agent.history", json!({"op":"delete"})).await.unwrap_err();
+        assert_eq!(err.to_string().contains("Invalid Agent history request"), enabled);
+        mux.close("done");
+    }
+}
+
+#[tokio::test]
 async fn one_time_login_opens_tcp_and_rotates_code() {
     let f = fixture("otp", NodeConfig::default(), None);
     let port = echo_server().await;

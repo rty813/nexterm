@@ -7,7 +7,12 @@ if ($Host.Name -eq 'ConsoleHost' -and -not $Global:__wtSi) {
         $ok = $?
         $code = if ($ok) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
         $e = [char]27; $b = [char]7
-        "$e]133;D;$code$b$e]133;A$b" + (& $Global:__wtPrompt)
+        $cwd = ''
+        if ($PWD.Provider.Name -eq 'FileSystem' -and $PWD.ProviderPath -match '^[a-z]:\\') {
+            $path = $PWD.ProviderPath.Replace('\', '/').Replace('%', '%25').Replace(' ', '%20')
+            $cwd = "$e]7;file:///$path$b"
+        }
+        "$e]133;D;$code$b$cwd$e]133;A$b" + (& $Global:__wtPrompt)
     }
     if (Get-Module PSReadLine) {
         # Called for every accepted line, right before it runs; the profile's handler still decides.
