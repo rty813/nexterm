@@ -5709,6 +5709,13 @@ html.ctxmenu-host #root {
   color: var(--fg-strong);
   text-align: right;
 }
+.mon-hardware-fields {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+}
+.mon-hardware-fields .mono {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .mon-table {
   width: 100%;
   border-collapse: collapse;

@@ -1025,6 +1025,11 @@ export const backend = {
     return invoke<string>("server_stats_service_action", { instanceId, unit, action });
   },
 
+  async serverStatsHardware(instanceId: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error("Browser preview mode");
+    return invoke<string>("server_stats_hardware", { instanceId });
+  },
+
   /** NVIDIA GPU cards and compute processes of the SSH host behind a pane. */
   async serverStatsGpu(instanceId: string): Promise<string> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");

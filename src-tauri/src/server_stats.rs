@@ -112,6 +112,11 @@ echo "@@end"
 exit 0
 "#;
 
+/// On-demand inventory only. Normalize CRLF checkouts before sending to sh.
+pub fn hardware_script() -> String {
+    include_str!("hardware.sh").replace('\r', "")
+}
+
 pub fn gpu_script() -> String {
     GPU_SCRIPT.replace('\r', "")
 }

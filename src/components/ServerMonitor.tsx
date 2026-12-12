@@ -21,6 +21,7 @@ import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { DockerView } from "./ServerMonitorDocker";
 import { LoginsView, PortsView, ServicesView, SignalDialog } from "./ServerMonitorExtras";
 import { GpuView } from "./ServerMonitorGpu";
+import { HardwareView } from "./ServerMonitorHardware";
 import { level, Meter, pct } from "./ServerMonitorMeter";
 import { TrendStrip } from "./TrendChart";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -36,7 +37,7 @@ export interface MonitorTarget {
   summary: string;
 }
 
-type MonitorTab = "overview" | "processes" | "docker" | "gpu" | "ports" | "services" | "logins";
+type MonitorTab = "overview" | "hardware" | "processes" | "docker" | "gpu" | "ports" | "services" | "logins";
 
 
 
@@ -806,6 +807,7 @@ export const ServerMonitorPanel: React.FC<{
             {(
               [
                 ["overview", "tabOverview"],
+                ["hardware", "tabHardware"],
                 ["processes", "tabProcesses"],
                 ["docker", "tabDocker"],
                 ["gpu", "tabGpu"],
@@ -825,6 +827,8 @@ export const ServerMonitorPanel: React.FC<{
             ) : (
               stateBody(state, t)
             )
+          ) : tab === "hardware" ? (
+            <HardwareView key={current.paneId} paneId={current.paneId} />
           ) : tab === "processes" ? (
             <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
           ) : tab === "docker" ? (

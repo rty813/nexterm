@@ -1441,6 +1441,16 @@ async fn server_stats_service_action(
         .map_err(|e| format!("{:#}", e))
 }
 
+#[tauri::command]
+async fn server_stats_hardware(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
+    let script = crate::server_stats::hardware_script();
+    if let Ok(device) = ctx.connections.adb_device(&instance_id) {
+        return device.exec_output(&script).await.map_err(|e| format!("{:#}", e));
+    }
+    let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
+    link.exec_output(&script).await.map_err(|e| format!("{:#}", e))
+}
+
 /// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
 #[tauri::command]
 async fn server_stats_gpu(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
@@ -2532,6 +2542,7 @@ pub fn run() {
             server_stats_service_action,
             server_stats_logins,
             server_stats_gpu,
+            server_stats_hardware,
             server_stats_compose,
             server_stats_compose_action,
             zmodem_cancel,
