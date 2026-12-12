@@ -4,15 +4,6 @@ In an SSH session to a Linux server, click **Server Resources** above the termin
 
 <VideoDemo src="/media/server-monitor.mp4" poster="/media/server-monitor.jpg" caption="Inspect CPU activity, find a process and check containers, GPUs and services over SSH." width="1124" height="680" />
 
-## Where to look first
-
-| Symptom | Start here |
-| --- | --- |
-| A server is suddenly slow | Compare CPU, memory and disk I/O in Overview. Sort Processes by the busy resource. |
-| A container stopped responding | Search by name in Docker and check its status and published ports. |
-| A GPU is out of memory | Open GPU and filter processes by device number or user. |
-| A service failed to start | Filter Services by failures, read its status and check the listening port. |
-
 The panel refreshes only while it and the application window are visible. The SSH account determines which operations are available.
 
 ## Overview
