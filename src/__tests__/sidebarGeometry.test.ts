@@ -27,12 +27,24 @@ describe("dock geometry", () => {
     expect(rows()[0].height).toBe(112);
     expect(rows()[1]).toMatchObject({top:120,height:388});
     layout = toggleGroup(layout,"left",a.id);
-    expect(rows()[0].height).toBe(32);
-    expect(rows()[1].height).toBe(468);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ group: {id:b.id}, top:0, height:508 });
     layout = toggleGroup(layout,"left",a.id);
     expect(rows()[0].height).toBe(112);
     const small = groupBoxes(layout.left.groups,170);
     expect(small[0].height+small[1].height+gutter).toBeCloseTo(170);
+  });
+
+  it("reclaims the hidden middle row and its gutter without changing group order", () => {
+    const two = movePanel(defaultSidebarLayout(), "history", "left", "left", "after");
+    const three = movePanel(two, "files", "left", "left", "before");
+    const [a,b,c] = three.left.groups;
+    const hidden = toggleGroup(three,"left",b.id);
+    const boxes = groupBoxes(hidden.left.groups, 608);
+    expect(boxes.map(box => box.group.id)).toEqual([a.id, c.id]);
+    expect(boxes.map(box => box.height)).toEqual([200, 400]);
+    expect(boxes[1].top).toBe(208);
+    expect(groupBoxes(toggleGroup(hidden,"left",b.id).left.groups,608)).toEqual(groupBoxes(three.left.groups,608));
   });
 
   it("uses limited top and bottom split targets around the stack target", () => {

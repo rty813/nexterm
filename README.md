@@ -66,11 +66,13 @@ Use the welcome screen's **Import** action to bring in sessions from WindTerm, X
 
 ## Arrange sidebars
 
-The two buttons in the top left toggle the entire left and right sidebars and preserve their groups. **Ctrl+Shift+B** toggles the left sidebar by default. Folding the last expanded group closes its sidebar. Reopening the sidebar restores that group.
+The two buttons in the top left toggle the entire left and right sidebars and preserve their groups. **Ctrl+Shift+B** toggles the left sidebar by default. Click a lit icon or **×** in its header to hide a group. Other groups fill the space. Click the icon again to restore the group at its previous position and height. Hiding the last group closes the sidebar.
+
+**Double-click the title** to temporarily fill that sidebar. Double-click again or use the restore button to bring back the other groups. Each sidebar can be maximized independently. Maximization is not saved across restarts.
 
 Use the activity bars on either side to open the file browser, server resources, port forwarding, sender, command history and tmux sessions. Drag an icon or panel title to the opposite side to move it. Drop it on the top or bottom edge of a panel to create a group, or in the middle to join that group. Drag icons to reorder them within a group. Drag a divider to resize, or double-click a horizontal divider to give the adjacent groups equal height. Press Esc to cancel a panel drag.
 
-Use **…** in a panel header to arrange groups. The **…** menu at the bottom of either activity bar restores hidden tools or resets the layout. The main window remembers your layout. File transfers, screen recordings and sender jobs continue when you switch or collapse panels. Dots on the icons indicate active jobs or alerts. Stop a job in its panel.
+Hover over a header to see **…** and **×**. Use **…** to arrange groups or to open the session and credential managers from the sessions panel. Right-click an activity icon to hide it. Use **…** at the bottom of either activity bar to restore hidden icons or reset the layout. The main window remembers your layout. File transfers, screen recordings and sender jobs continue when you switch or hide panels. Dots on the icons indicate active jobs or alerts. Stop a job in its panel.
 
 ## Build from source
 

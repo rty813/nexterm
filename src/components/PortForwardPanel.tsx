@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRightLeft, Copy, Play, Save, Square, X } from "lucide-react";
+import { Copy, Play, Save, Square } from "lucide-react";
 import { backend, isTauriRuntime, type TunnelStatus } from "../services/backend";
 import type { TunnelConfig } from "../types/domain";
 
@@ -43,10 +44,9 @@ function describe(c: TunnelConfig, boundPort?: number): { from: string; to: stri
 export const PortForwardPanel: React.FC<{
   targets: ForwardTarget[];
   preferredPaneId: string | null;
-  onClose: () => void;
   onSaveRule: (sessionId: string, rule: TunnelConfig) => void;
   visible?: boolean;
-}> = ({ targets, preferredPaneId, onClose, onSaveRule, visible = true }) => {
+}> = ({ targets, preferredPaneId, onSaveRule, visible = true }) => {
   const { t } = useTranslation();
   const [paneId, setPaneId] = useState<string | null>(null);
   const [running, setRunning] = useState<TunnelStatus[]>([]);
@@ -114,13 +114,7 @@ export const PortForwardPanel: React.FC<{
 
   return (
     <aside className="side-panel forward-panel">
-      <div className="side-panel-header">
-        <ArrowRightLeft size={14} />
-        <span>{t("forward.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("forward.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
 
       {targets.length === 0 ? (
         <div className="side-panel-empty">{isTauriRuntime() ? t("forward.noSsh") : t("forward.preview")}</div>

@@ -202,7 +202,8 @@ export const resources = {
       dock: {
         drag: "拖到面板上沿或下沿新建分组，拖到中间合并",
         groupUp: "整组上移", groupDown: "整组下移",
-        left: "左侧栏", right: "右侧栏", move: "移至{{side}}", fold: "收起当前组",
+        left: "左侧栏", right: "右侧栏", move: "移至{{side}}", hideGroup: "隐藏{{title}}",
+        maximize: "在侧栏内最大化", restore: "还原分组布局", doubleClick: "{{title}} · 双击{{action}}",
         above: "移到上方新组", below: "移到下方新组", join: "并入「{{title}}」组",
         up: "在组内上移", down: "在组内下移", hide: "隐藏面板图标", manage: "自定义活动栏",
         pin: "无设备时也显示", options: "分组与位置", width: "拖动调整侧栏宽度，双击恢复默认宽度",
@@ -896,7 +897,8 @@ export const resources = {
       dock: {
         drag: "Drop at the top or bottom to split, or in the center to stack",
         groupUp: "Move group up", groupDown: "Move group down",
-        left: "Left sidebar", right: "Right sidebar", move: "Move to {{side}}", fold: "Collapse group",
+        left: "Left sidebar", right: "Right sidebar", move: "Move to {{side}}", hideGroup: "Hide {{title}}",
+        maximize: "Maximize in sidebar", restore: "Restore groups", doubleClick: "{{title}} · Double-click to {{action}}",
         above: "New group above", below: "New group below", join: "Move into {{title}} group",
         up: "Move up in group", down: "Move down in group", hide: "Hide panel icon", manage: "Customize activity bar",
         pin: "Show without a connected device", options: "Group and position", width: "Drag to resize sidebar, double-click to reset",

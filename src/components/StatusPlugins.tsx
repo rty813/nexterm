@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -176,18 +177,13 @@ export function useSidebarPlugins(onOpen: (id: string) => void, onClose: (id: st
   return useMemo(() => plugins.sidebarPanels(), [version]);
 }
 
-export function PluginSidebarPanel({id, onClose}: {id: string; onClose: () => void}) {
+export function PluginSidebarPanel({id}: {id: string}) {
   usePluginPlatform();
-  const { t } = useTranslation();
   const panel = plugins.sidebarView(id);
   if (!panel) return null;
   const {runtime, view} = panel;
   return <aside className="side-panel plugin-sidebar-panel">
-    <div className="side-panel-header">
-      <Puzzle size={14} />
-      <span title={view.title}>{view.title}</span>
-      <button type="button" className="icon-btn-xs" onClick={onClose} title={t("plugin.close")} aria-label={t("plugin.closeView", {title: view.title})}><X size={13} /></button>
-    </div>
+    <DockHeader />
     <div className="plugin-view-content">
       <PluginFrame key={runtime.entry.revision + ":" + view.id} runtime={runtime} view={view} />
     </div>

@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Pause, Play, Plus, Save, Send, Square, Trash2, X } from "lucide-react";
+import { Copy, Pause, Play, Plus, Save, Send, Square, Trash2 } from "lucide-react";
 import type { SenderItem } from "../types/domain";
 import { joinPackets, parseHexPackets, withEol } from "../utils/hexSend";
 
@@ -46,17 +47,14 @@ export const SenderPanel: React.FC<{
   items: SenderItem[];
   targets: SenderTarget[];
   activePaneId: string | null;
-  /** Pane the panel was opened for (pane menu). */
-  preferredPaneId: string | null;
   onChange: (items: SenderItem[]) => void;
   /** Send raw text or bytes (no line ending added) to the given panes. */
   onSend: (paneIds: string[], data: string | Uint8Array) => void;
-  onClose: () => void;
   onRunningChange?: (running: boolean) => void;
-}> = ({ items, targets, activePaneId, preferredPaneId, onChange, onSend, onClose, onRunningChange }) => {
+}> = ({ items, targets, activePaneId, onChange, onSend, onRunningChange }) => {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SenderItem>(() => items[0] ?? newSender());
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(preferredPaneId ? [preferredPaneId] : []));
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [running, setRunning] = useState<Running | null>(null);
   const stopRef = useRef(false);
   const pauseRef = useRef(false);
@@ -65,9 +63,6 @@ export const SenderPanel: React.FC<{
   const activeRef = useRef(activePaneId);
   activeRef.current = activePaneId;
 
-  useEffect(() => {
-    if (preferredPaneId) setSelected(new Set([preferredPaneId]));
-  }, [preferredPaneId]);
   useEffect(() => () => void (stopRef.current = true), []);
 
   const resolveTargets = (item: SenderItem): string[] => {
@@ -80,7 +75,7 @@ export const SenderPanel: React.FC<{
       case "selected":
         return live.filter((x) => selected.has(x.paneId)).map((x) => x.paneId);
       default: {
-        const id = preferredPaneId && live.some((x) => x.paneId === preferredPaneId) ? preferredPaneId : activeRef.current;
+        const id = activeRef.current;
         return id ? [id] : [];
       }
     }
@@ -169,12 +164,7 @@ export const SenderPanel: React.FC<{
 
   return (
     <aside className="side-panel sender-panel">
-      <div className="side-panel-header">
-        <Send size={14} /> {t("sender.title")}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       <div className="side-panel-body">
         <div className="sender-list">
           {items.map((item) => (

@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -685,10 +686,13 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
 
   return (
     <aside className={`session-sidebar${showHoverActions ? "" : " no-hover-actions"}`}>
-      <div className="sidebar-header">
-        <span className="sidebar-title">
-          {t("sidebar.title")} ({sessions.length + plugins.sessionSources().reduce((total, source) => total + source.catalog.items.length, 0)})
-        </span>
+      <DockHeader
+        title={`${t("sidebar.title")} (${sessions.length + plugins.sessionSources().reduce((total, source) => total + source.catalog.items.length, 0)})`}
+        items={[
+          { label: t("sidebar.manager"), icon: <LayoutList size={13} />, onClick: onOpenManager },
+          { label: t("credentials.title"), icon: <KeyRound size={13} />, onClick: onOpenCredentials },
+        ]}
+      >
         <button
           type="button"
           className={`icon-btn-xs ${sortMode !== "default" ? "active" : ""}`}
@@ -701,22 +705,6 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
           }
         >
           <ArrowDownUp size={13} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          onClick={onOpenManager}
-          title={t("sidebar.manager")}
-        >
-          <LayoutList size={13} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn-xs"
-          onClick={onOpenCredentials}
-          title={t("credentials.title")}
-        >
-          <KeyRound size={13} />
         </button>
         {onCreateGroup && (
           <button type="button" className="icon-btn-xs" onClick={() => startCreate("")} title={t("sidebar.group.newGroup")}>
@@ -740,7 +728,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         >
           <Plus size={12} /> {t("sidebar.newBtn")}
         </button>
-      </div>
+      </DockHeader>
 
       <div className="sidebar-search">
         <Search size={13} className="muted-icon" />

@@ -419,20 +419,6 @@ textarea {
   overflow: hidden;
 }
 
-.sidebar-header {
-  height: 40px;
-  padding: 0 8px 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-.sidebar-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-strong);
-}
-
 .sidebar-search {
   margin: 0 8px 6px;
   height: 28px;
@@ -2221,13 +2207,6 @@ html.ctxmenu-host #root {
   color: var(--fg-muted);
 }
 
-.sidebar-header {
-  gap: 6px;
-}
-.sidebar-header .sidebar-title {
-  margin-right: auto;
-}
-
 /* ---------- Split groups: each group is a panel with its own tab bar ---------- */
 .workspace-tabs-stage.group-stage {
   position: relative;
@@ -2803,9 +2782,6 @@ html.ctxmenu-host #root {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--fg-strong);
-}
-.side-panel-header .icon-btn-xs {
-  margin-left: auto;
 }
 .side-panel-body {
   flex: 1;
@@ -5413,14 +5389,6 @@ html.ctxmenu-host #root {
 }
 
 /* tmux sessions panel */
-.tmux-panel .side-panel-header .tmux-header-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-}
-.tmux-panel .side-panel-header .tmux-header-actions .icon-btn-xs {
-  margin-left: 0;
-}
 .tmux-target {
   display: flex;
   align-items: center;

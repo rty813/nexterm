@@ -1,16 +1,17 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Activity, ArrowLeftToLine, ArrowRightLeft, ArrowRightToLine, Boxes, ChevronDown, ChevronRight,
+  Activity, ArrowRightLeft, Boxes,
   Ellipsis, FolderOpen, History, Layers, PanelsTopLeft, Puzzle, Send, Smartphone, type LucideIcon,
 } from "lucide-react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
 import { usePluginActivity } from "../StatusPlugins";
 import {
   addPanels, defaultSidebarLayout, findPanel, hidePanel, isDevicePanel, togglePinned, movePanel, resizeGroups, setSideWidth, showPanel, swapGroups,
-  type Side, type SidebarGroup, type SidebarLayout,
+  type Side, type SidebarGroup, type SidebarLayout, type SidebarZoom,
 } from "../../utils/sidebarLayout";
 import { dockWidths, groupBoxes, gutter, opposite, railWidth, sides, type GroupBox } from "../../utils/sidebarGeometry";
+import { DockHeaderContext } from "./DockHeader";
 import { useDockDrag, type EditLayout } from "./useDockDrag";
 
 export const builtinPanels = {
@@ -34,6 +35,8 @@ interface Props {
   /** Raw persisted state and its current projection (excluding missing plugins/hidden icons). */
   saved: SidebarLayout;
   layout: SidebarLayout;
+  zoom: SidebarZoom;
+  toggleZoom: (side: Side, groupId: string) => void;
   edit: EditLayout;
   toggle: (id: string) => void;
   plugins: {id: string; title: string}[];
@@ -47,16 +50,16 @@ interface Props {
 }
 
 // This host stays in a single flat keyed list. Only geometry changes, even for cross-dock moves.
-function PanelHost({visible, render, children, ...props}: React.HTMLAttributes<HTMLDivElement> & {
+function PanelHost({visible, render, ...props}: React.HTMLAttributes<HTMLDivElement> & {
   visible: boolean; render: () => React.ReactNode;
 }) {
   const mounted = useRef(false);
   useLayoutEffect(() => { if (visible) mounted.current = true; }, [visible]);
   if (!mounted.current && !visible) return null;
-  return <div {...props} hidden={!visible}>{children}{render()}</div>;
+  return <div {...props} hidden={!visible}>{render()}</div>;
 }
 
-export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWindow, suppressed, keymap,
+export function SidebarWorkspace({saved, layout, zoom, toggleZoom, edit, toggle, plugins, mainWindow, suppressed, keymap,
   badges, panels, pluginPanel, children}: Props) {
   const { t } = useTranslation();
   const menu = useContextMenu();
@@ -85,6 +88,8 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
   const boxes = { left: groupBoxes(layout.left.groups, size.height), right: groupBoxes(layout.right.groups, size.height) };
   const sideName = (s: Side) => t("dock." + s);
   const title = (id: string) => catalog.get(id)?.title ?? id;
+  const canMaximize = (side: Side, group: SidebarGroup) =>
+    boxes[side].some(box => box.group === group) && (zoom[side] === group.id || boxes[side].length > 1);
   const badge = (id: string) => badges[id as BuiltinPanel];
   const reset = () => edit(() => addPanels(defaultSidebarLayout(), plugins.map(p => p.id)));
   const toggleIcon = (id: string) => edit(cur => {
@@ -122,6 +127,10 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
       };
     };
     return [
+      ...(canMaximize(side, group) ? [{
+        label: t(zoom[side] === group.id ? "dock.restore" : "dock.maximize"),
+        onClick: () => toggleZoom(side, group.id),
+      }] : []),
       {label: t("dock.move", {side:sideName(dest)}), onClick: () => across(id,side)},
       {label: t("dock.above"), disabled: group.panels.length === 1, onClick: move(group, "before")},
       {label: t("dock.below"), disabled: group.panels.length === 1, onClick: move(group, "after")},
@@ -146,7 +155,8 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
       aria-label={sideName(side)} hidden={suppressed || (!hasRail(side) && !drag)}
       data-empty={!hasRail(side)} onContextMenu={e => menu(e, iconMenu())}>
       <div className="dock-icons">
-        {dock.groups.map(group => <div key={group.id} role="group" aria-label={title(group.active)} className="dock-stack">
+        {dock.groups.map(group => <div key={group.id} role="group" aria-label={title(group.active)}
+          className="dock-stack" data-drop-target={drag?.marker?.target.groupId === group.id || undefined}>
           {group.panels.map(id => {
             const {Icon, title, shortcut} = catalog.get(id)!;
             const status = badge(id);
@@ -190,57 +200,44 @@ export function SidebarWorkspace({saved, layout, edit, toggle, plugins, mainWind
   const groups = (side: Side) => {
     if (suppressed || !layout[side].open) return;
     const rows = boxes[side];
-    return rows.map((box, i) => {
+    return rows.slice(0, -1).map((box, i) => {
       const {group} = box;
-      const next = rows.slice(i+1).find(r => !r.group.collapsed);
-      const Icon = catalog.get(group.active)!.Icon;
-      const resize = (fraction: number) => {
-        if (next) edit(cur => resizeGroups(cur, side, group.id, next.group.id, fraction));
-      };
-      return <React.Fragment key={group.id}>
-        {group.collapsed && <button type="button" style={groupStyle(side,box)}
-          className="dock-collapsed" onClick={() => toggle(group.active)} data-dock-group={group.id} data-dock-side={side}
-          onContextMenu={e => menu(e,panelMenu(group.active,side,group))}>
-          <ChevronRight size={14}/><Icon size={13}/><span>{title(group.active)}</span>
-        </button>}
-        {!group.collapsed && next && <div className="dock-height" data-dock-height={group.id}
-          style={{...groupStyle(side,box), marginTop: box.top + box.height, height:gutter}}
-          title={t("dock.height")} onDoubleClick={() => resize(0.5)}
-          onPointerDown={e => track(e, ev => {
-            const total = box.height + next.height;
-            const min = Math.min(112, total/2);
-            resize(Math.max(min, Math.min(total-min, box.height + ev.clientY - e.clientY)) / total);
-          })}/>}
-      </React.Fragment>;
+      const next = rows[i + 1];
+      const resize = (fraction: number) => edit(cur => resizeGroups(cur, side, group.id, next.group.id, fraction));
+      return <div key={group.id} className="dock-height" data-dock-height={group.id}
+        style={{...groupStyle(side,box), marginTop: box.top + box.height, height:gutter}}
+        title={t("dock.height")} onDoubleClick={() => resize(0.5)}
+        onPointerDown={e => track(e, ev => {
+          const total = box.height + next.height;
+          const min = Math.min(112, total/2);
+          resize(Math.max(min, Math.min(total-min, box.height + ev.clientY - e.clientY)) / total);
+        })}/>;
     });
   };
 
   const host = (id: string) => {
-    const found = findPanel(layout,id);
+    const found = findPanel(layout, id);
     const side = found?.side ?? "left";
     const group = found?.group;
     const box = boxes[side].find(b => b.group === group);
-    const visible = !!(box && !suppressed && layout[side].open && group && !group.collapsed && group.active === id);
-    const Move = side === "left" ? ArrowRightToLine : ArrowLeftToLine;
-    const moveLabel = t("dock.move", {side:sideName(opposite(side))});
-    const menuItems = () => group ? panelMenu(id, side, group) : [];
-    const header = (target: EventTarget) => target instanceof Element &&
-      target.closest(".side-panel-header,.sidebar-header") && !target.closest("button,select,input");
+    const visible = !!(box && !suppressed && layout[side].open && group?.active === id);
+    const maximized = !!group && zoom[side] === group.id;
     return <PanelHost key={id} className="sidebar-content" data-dock-panel={id}
       data-dock-side={side} data-dock-group={group?.id} style={box ? groupStyle(side,box) : undefined}
       visible={visible}
-      onPointerDown={e => { if (header(e.target)) start(e,id); }}
-      onContextMenu={e => { if (header(e.target)) menu(e,menuItems()); }}
-      render={() => id.startsWith("plugin:") ? pluginPanel(id) : panels[id as BuiltinPanel](visible)}>
-      {visible && <div className="dock-tools" onContextMenu={e => menu(e,menuItems())}>
-        <button type="button" className="icon-btn-xs" title={t("dock.fold")} aria-label={t("dock.fold")}
-          onClick={() => toggle(id)}><ChevronDown size={14}/></button>
-        <button type="button" className="icon-btn-xs" title={moveLabel} aria-label={moveLabel}
-          onClick={() => across(id,side)}><Move size={13}/></button>
-        <button type="button" className="icon-btn-xs" title={t("dock.options")} aria-label={t("dock.options")}
-          onClick={e => menu(e,menuItems())}><Ellipsis size={14}/></button>
-      </div>}
-    </PanelHost>;
+      render={() => (
+        <DockHeaderContext.Provider value={visible && group ? {
+          title: title(id),
+          maximized,
+          toggleMaximize: canMaximize(side, group) ? () => toggleZoom(side, group.id) : undefined,
+          options: () => panelMenu(id, side, group),
+          hide: () => toggle(id),
+          drag: e => start(e, id),
+        } : null}>
+          {id.startsWith("plugin:") ? pluginPanel(id) : panels[id as BuiltinPanel](visible)}
+        </DockHeaderContext.Provider>
+      )}
+    />;
   };
   const col = (side: Side) => [
     hasRail(side) ? railWidth : 0, widths[side], layout[side].open ? gutter : 0,

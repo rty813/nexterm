@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addPanels, availableLayout, defaultSidebarLayout, findPanel, hidePanel, isPanelVisible, movePanel,
+  addPanels, availableLayout, zoomLayout, defaultSidebarLayout, findPanel, hidePanel, isPanelVisible, movePanel,
   resizeGroups, restoreSidebarLayout, swapGroups, togglePinned, setSideWidth, showPanel, toggleGroup, togglePanel, toggleSide,
   type SidebarLayout,
 } from "../utils/sidebarLayout";
@@ -224,6 +224,26 @@ describe("sidebar layout", () => {
     const folded = togglePanel(split, "sessions");
     expect(hidePanel(folded, "history").left.open).toBe(false);
     expect(movePanel(folded, "history", "right", null, "inside").left.open).toBe(false);
+  });
+
+  it("maximizes independently without discarding hidden groups, icon order or sizes", () => {
+    let layout = movePanel(defaultSidebarLayout(), "history", "left", "left", "after");
+    layout = movePanel(layout, "monitor", "right", "right", "before");
+    layout = movePanel(layout, "sender", "right", "right", "after");
+    layout = togglePanel(layout, "sender");
+    const before = JSON.stringify(layout);
+    const left = zoomLayout(layout, {left: "left"});
+    expect(left.right).toBe(layout.right);
+    expect(isPanelVisible(left, "history")).toBe(false);
+    expect(findPanel(left,"history")).toBeDefined();
+    const both = zoomLayout(layout, {left:"left", right:"right"});
+    expect(isPanelVisible(both,"sessions")).toBe(true);
+    expect(isPanelVisible(both,"files")).toBe(true);
+    expect(isPanelVisible(both,"monitor")).toBe(false);
+    expect(zoomLayout(layout, {left:"gone"})).toBe(layout);
+    expect(zoomLayout(layout, {})).toBe(layout);
+    expect(isPanelVisible(layout, "sender")).toBe(false);
+    expect(JSON.stringify(layout)).toEqual(before);
   });
 
   it("ignores stale drops and resizes", () => {

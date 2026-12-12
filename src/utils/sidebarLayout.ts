@@ -8,6 +8,7 @@ export interface SidebarGroup {
   previous?: string;
   /** Relative height, shared with the new group when this one splits. */
   weight: number;
+  /** The v1 storage key is retained. Hidden groups keep their icons but take no space. */
   collapsed: boolean;
 }
 
@@ -159,6 +160,22 @@ export function availableLayout(layout: SidebarLayout, ids: string[]): SidebarLa
     return { ...dock, open: dock.open && groups.some(g => !g.collapsed), groups };
   };
   return { ...layout, left: project(layout.left), right: project(layout.right) };
+}
+
+/** Temporary, per-window maximization. Keep the other groups in the rail and never save this projection. */
+export type SidebarZoom = Partial<Record<Side, string>>;
+
+export function zoomLayout(layout: SidebarLayout, zoom: SidebarZoom): SidebarLayout {
+  let result = layout;
+  for (const side of sides) {
+    const id = zoom[side];
+    const dock = layout[side];
+    if (!id || !dock.open || !dock.groups.some(g => g.id === id && !g.collapsed)) continue;
+    result = updateSide(result, side, {
+      groups: dock.groups.map(g => g.id === id || g.collapsed ? g : { ...g, collapsed: true }),
+    });
+  }
+  return result;
 }
 
 /** Add new built-ins or newly installed plugins once, leaving saved placement intact. */

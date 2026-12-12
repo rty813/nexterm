@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { downloadDir as systemDownloadDir } from "@tauri-apps/api/path";
@@ -19,7 +20,6 @@ import {
   FolderOpen,
   FolderPlus,
   FolderUp,
-  HardDrive,
   Home,
   Link2,
   Locate,
@@ -173,7 +173,6 @@ export const SftpPanel: React.FC<{
   onPreview: (req: PreviewRequest) => void;
   /** Type a command into the pane (cd to the browsed folder). */
   onTerminalInput: (paneId: string, text: string) => void;
-  onClose: () => void;
   /** Shown as a file manager pane's content (no header, fills the pane) instead of a side panel. */
   embedded?: boolean;
   /** Bumped when the embedded pane reconnects: list again. */
@@ -182,7 +181,7 @@ export const SftpPanel: React.FC<{
   requestKey?: number;
   visible?: boolean;
   onTransferChange?: (transferring: boolean) => void;
-}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, onClose, embedded, reloadKey, requestKey, visible: shown = true, onTransferChange }) => {
+}> = ({ targets, preferredPaneId, settings, onSettings, ask, onToast, onPreview, onTerminalInput, embedded, reloadKey, requestKey, visible: shown = true, onTransferChange }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
 
@@ -919,24 +918,20 @@ export const SftpPanel: React.FC<{
       tabIndex={-1}
     >
       {!embedded && (
-      <div className="side-panel-header">
-        <HardDrive size={14} /> {t("sftp.title")}
-        {targets.length > 1 ? (
-          <select className="text-input input-sm sftp-target" value={paneId ?? ""} onChange={(e) => setPaneId(e.target.value)}>
-            {targets.map((x) => (
-              <option key={x.paneId} value={x.paneId}>
-                {x.title}
-                {x.connected ? "" : ` (${t("sftp.offline")})`}
-              </option>
-            ))}
-          </select>
-        ) : (
-          target && <span className="sftp-target-name">{target.title}</span>
-        )}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+        <DockHeader>
+          {targets.length > 1 ? (
+            <select className="text-input input-sm sftp-target" value={paneId ?? ""} onChange={(e) => setPaneId(e.target.value)}>
+              {targets.map((x) => (
+                <option key={x.paneId} value={x.paneId}>
+                  {x.title}
+                  {x.connected ? "" : ` (${t("sftp.offline")})`}
+                </option>
+              ))}
+            </select>
+          ) : (
+            target && <span className="sftp-target-name">{target.title}</span>
+          )}
+        </DockHeader>
       )}
 
       {!target ? (

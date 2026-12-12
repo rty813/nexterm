@@ -1,3 +1,4 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -10,12 +11,10 @@ import {
   MonitorOff,
   Power,
   RotateCw,
-  Smartphone,
   Square,
   Video,
   Volume1,
   Volume2,
-  X,
 } from "lucide-react";
 import { adb, mirrorOptions, type MirrorQuality } from "../services/adb";
 import { backend } from "../services/backend";
@@ -44,10 +43,9 @@ export const AdbScreenPanel: React.FC<{
   paneId: string;
   onPane: (paneId: string) => void;
   onToast: (message: string) => void;
-  onClose: () => void;
   visible?: boolean;
   onRecordingChange?: (recording: boolean) => void;
-}> = ({ targets, paneId, onPane, onToast, onClose, visible = true, onRecordingChange }) => {
+}> = ({ targets, paneId, onPane, onToast, visible = true, onRecordingChange }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [phase, setPhase] = useState<Phase>({ kind: "starting" });
@@ -344,13 +342,7 @@ export const AdbScreenPanel: React.FC<{
 
   return (
     <aside className="side-panel mirror-panel">
-      <div className="side-panel-header">
-        <Smartphone size={14} />
-        <span title={deviceName}>{deviceName || t("mirror.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("mirror.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader title={deviceName || t("mirror.title")} />
       <div className="mirror-target">
         {(targets.length > 1 || (!current && targets.length > 0)) && (
           <select className="text-input input-sm" value={current?.paneId ?? ""} onChange={(e) => onPane(e.target.value)}>

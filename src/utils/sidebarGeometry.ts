@@ -27,23 +27,21 @@ export interface GroupBox {
 
 /** Groups share the same grid row so moving a panel never reparents its DOM (in particular iframes). */
 export function groupBoxes(groups: SidebarGroup[], height: number): GroupBox[] {
-  const usable = Math.max(0, height - (groups.length - 1) * gutter);
   const expanded = groups.filter(g => !g.collapsed);
-  const collapsed = Math.min(32, usable / Math.max(groups.length, 1));
-  let room = usable - (groups.length - expanded.length) * collapsed;
+  let room = Math.max(0, height - (expanded.length - 1) * gutter);
   let weight = expanded.reduce((sum, g) => sum + g.weight, 0);
   const min = Math.min(112, room / Math.max(expanded.length, 1));
   const sizes = new Map<SidebarGroup, number>();
   // Reserve short rows first, then distribute remaining space by the saved ratios.
-  for (const g of expanded.sort((a, b) => a.weight - b.weight)) {
+  for (const g of [...expanded].sort((a, b) => a.weight - b.weight)) {
     const h = Math.min(room, Math.max(min, weight > g.weight ? room * g.weight / weight : room));
     sizes.set(g, h);
     room -= h;
     weight -= g.weight;
   }
   let top = 0;
-  return groups.map(group => {
-    const height = sizes.get(group) ?? collapsed;
+  return expanded.map(group => {
+    const height = sizes.get(group)!;
     const box = { group, top, height };
     top += height + gutter;
     return box;

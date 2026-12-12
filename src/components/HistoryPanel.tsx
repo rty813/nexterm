@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, History, Play, Trash2, X } from "lucide-react";
+import { Copy, Play, Trash2 } from "lucide-react";
 import { commandHistory } from "../utils/commandHistory";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
@@ -14,9 +15,8 @@ export const HistoryPanel: React.FC<{
   perSessionDefault: boolean;
   /** Type the command into the active pane; `run` adds Enter. */
   onInsert: (command: string, run: boolean) => void;
-  onClose: () => void;
   visible?: boolean;
-}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, onClose, visible = true }) => {
+}> = ({ hasActivePane, activeKey, activeLabel, perSessionDefault, onInsert, visible = true }) => {
   const { t } = useTranslation();
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
@@ -36,12 +36,7 @@ export const HistoryPanel: React.FC<{
 
   return (
     <aside className="side-panel history-panel">
-      <div className="side-panel-header">
-        <History size={14} /> {t("history.title")}
-        <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       <div className="side-panel-body">
         <input
           className="text-input input-sm"

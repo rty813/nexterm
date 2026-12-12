@@ -105,10 +105,11 @@ import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
+import { useSidebarZoom } from "./components/sidebar/useSidebarZoom";
 import { SidebarWorkspace, builtinPanels, type PanelContent } from "./components/sidebar/SidebarWorkspace";
 import {
   addPanels, availableLayout, defaultSidebarLayout, isDevicePanel, isPanelVisible, showPanel,
-  togglePanel, toggleSide, type Side as DockSide,
+  togglePanel, toggleSide, zoomLayout, type Side as DockSide,
 } from "./utils/sidebarLayout";
 import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
@@ -247,9 +248,11 @@ export const App: React.FC = () => {
   const [transferring, setTransferring] = useState(false);
   const [filesRequest, setFilesRequest] = useState(0);
   const [tmuxRequest, setTmuxRequest] = useState(0);
+  const { zoom, toggleZoom: toggleDockZoom, reveal } = useSidebarZoom(ui.sidebarLayout);
   const openPanel = useCallback((id: string) => {
+    reveal(id);
     setSidebarLayout(cur => showPanel(addPanels(cur, [id]), id));
-  }, [setSidebarLayout]);
+  }, [setSidebarLayout, reveal]);
   const closePlugin = (id: string) => {
     if (isPanelVisible(layout, id)) setSidebarLayout(cur => togglePanel(cur, id, layout));
   };
@@ -283,9 +286,6 @@ export const App: React.FC = () => {
   };
   /** Update download in progress. */
   const [updateProgress, setUpdateProgress] = useState<{ version: string; progress: UpdateProgress } | null>(null);
-  /** Pane the forwarding panel was opened for (pane menu); falls back to the active pane. */
-  const [forwardPaneId, setForwardPaneId] = useState<string | null>(null);
-
   const [sessionModalState, setSessionModalState] = useState<{
     open: boolean;
     editing: SessionConfig | null;
@@ -325,7 +325,6 @@ export const App: React.FC = () => {
   );
   const [quickVars, setQuickVars] = useState<(QuickVarsRequest & { paneId: string }) | null>(null);
   const [pasteRequest, setPasteRequest] = useState<{ text: string; paste: (text: string) => void } | null>(null);
-  const [senderPaneId, setSenderPaneId] = useState<string | null>(null);
   /** SFTP file browser: the pane it was opened on, and the open file previews. */
   const [filesPaneId, setFilesPaneId] = useState<string | null>(null);
   /** tmux sessions panel: the pane it was opened on from the pane menu. */
@@ -985,14 +984,16 @@ export const App: React.FC = () => {
   const layout = useMemo(() => availableLayout(ui.sidebarLayout, panelIds.filter(id =>
     !isDevicePanel(id) || devicesAvailable || ui.sidebarLayout.pinned.includes(id)
   )), [ui.sidebarLayout, panelIds, devicesAvailable]);
-  const visiblePanel = (id: string) => isPanelVisible(layout, id);
+  const displayed = useMemo(() => zoomLayout(layout, zoom), [layout, zoom]);
   const toggleSidebar = (side: DockSide) => setSidebarLayout(cur => toggleSide(cur, side, layout[side]));
   const toggleTool = (id: string) => {
-    if (!visiblePanel(id) && adbDefault) {
+    const visible = isPanelVisible(displayed, id);
+    if (!visible && adbDefault) {
       if (id === "mirror" && !mirrorPaneId) setMirrorPaneId(adbDefault);
       if (id === "adb" && !adbPanelPaneId) setAdbPanelPaneId(adbDefault);
     }
-    setSidebarLayout(cur => togglePanel(cur, id, layout));
+    if (visible) setSidebarLayout(cur => togglePanel(cur, id, layout));
+    else openPanel(id);
   };
   const monitorTargets = [...forwardTargets, ...adbTargets];
   const alertTarget =
@@ -1856,7 +1857,6 @@ export const App: React.FC = () => {
         if (leaf && logPaths[leaf.paneId]) paneExtrasRef.current.onPauseLog(leaf.paneId, !pausedLogs[leaf.paneId]);
         return Boolean(leaf);
       case "view.sender":
-        setSenderPaneId(null);
         toggleTool("sender");
         return true;
       case "view.history":
@@ -3204,10 +3204,6 @@ export const App: React.FC = () => {
           void backend.writeTerminal(paneId, text);
           paneApis.current.get(paneId)?.focus();
         }}
-        onClose={() => {
-          toggleTool("files");
-          setFilesPaneId(null);
-        }}
       />
     ),
     monitor: (visible) => (
@@ -3219,7 +3215,6 @@ export const App: React.FC = () => {
             ? activeLeaf.paneId
             : null
         }
-        onClose={() => toggleTool("monitor")}
         intervalMs={ui.monitorIntervalMs}
         onIntervalChange={setMonitorIntervalMs}
         alerts={ui.monitorAlerts}
@@ -3230,17 +3225,7 @@ export const App: React.FC = () => {
       <PortForwardPanel
         visible={visible}
         targets={forwardTargets}
-        preferredPaneId={
-          forwardPaneId && forwardTargets.some((x) => x.paneId === forwardPaneId)
-            ? forwardPaneId
-            : activeLeaf?.session.protocol === "ssh"
-            ? activeLeaf.paneId
-            : null
-        }
-        onClose={() => {
-          toggleTool("forward");
-          setForwardPaneId(null);
-        }}
+        preferredPaneId={activeLeaf?.session.protocol === "ssh" ? activeLeaf.paneId : null}
         onSaveRule={saveTunnelRule}
       />
     ),
@@ -3250,7 +3235,6 @@ export const App: React.FC = () => {
         items={senders}
         targets={allLeaves(ws.root).filter((l) => isTerminalSession(l.session)).map((l) => ({ paneId: l.paneId, title: tabTitle(l), visible: visiblePaneIds.has(l.paneId) }))}
         activePaneId={activeLeaf?.paneId ?? null}
-        preferredPaneId={senderPaneId}
         onChange={(next) => {
           setSenders(next);
           void backend.saveDataFile("senders", next);
@@ -3258,10 +3242,6 @@ export const App: React.FC = () => {
         onSend={(ids, text) => {
           if (ids.length === 1) void backend.writeTerminal(ids[0], text);
           else void backend.broadcastTerminal(ids, text);
-        }}
-        onClose={() => {
-          toggleTool("sender");
-          setSenderPaneId(null);
         }}
       />
     ),
@@ -3277,7 +3257,6 @@ export const App: React.FC = () => {
           dispatchTerminalInput(activeLeaf.paneId, run ? `${command}\r` : command);
           paneApis.current.get(activeLeaf.paneId)?.focus();
         }}
-        onClose={() => toggleTool("history")}
       />
     ),
     tmux: (visible) => (
@@ -3289,10 +3268,6 @@ export const App: React.FC = () => {
         preferredPaneId={tmuxPaneId}
         onType={typeTmux}
         onOpenInNewTab={openTmuxInNewTab}
-        onClose={() => {
-          toggleTool("tmux");
-          setTmuxPaneId(null);
-        }}
       />
     ),
     adb: (visible) => (
@@ -3303,7 +3278,6 @@ export const App: React.FC = () => {
         onPane={setAdbPanelPaneId}
         ask={ask}
         onToast={setToast}
-        onClose={() => toggleTool("adb")}
       />
     ),
     mirror: (visible) => (
@@ -3314,11 +3288,6 @@ export const App: React.FC = () => {
         paneId={mirrorPaneId ?? ""}
         onPane={setMirrorPaneId}
         onToast={setToast}
-        onClose={() => {
-          toggleTool("mirror");
-          setMirrorPaneId(null);
-          setMirrorSerial(null);
-        }}
       />
     ),
   };
@@ -3398,7 +3367,9 @@ export const App: React.FC = () => {
 
       <SidebarWorkspace
         saved={ui.sidebarLayout}
-        layout={layout}
+        layout={displayed}
+        zoom={zoom}
+        toggleZoom={toggleDockZoom}
         edit={setSidebarLayout}
         toggle={toggleTool}
         mainWindow={isMainWindow}
@@ -3412,7 +3383,7 @@ export const App: React.FC = () => {
           files: transferring ? "busy" : "",
         }}
         panels={panelContent}
-        pluginPanel={id => <PluginSidebarPanel id={id} onClose={() => toggleTool(id)} />}
+        pluginPanel={id => <PluginSidebarPanel id={id} />}
       >
         <main className="center-column">
           {isMainWindow && <PluginViews location="tab" />}

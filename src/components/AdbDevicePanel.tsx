@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Boxes, Package, Play, RefreshCw, Square, Trash2, Upload, X } from "lucide-react";
+import { Package, Play, RefreshCw, Square, Trash2, Upload } from "lucide-react";
 import { adb } from "../services/adb";
 import { backend } from "../services/backend";
 import type { AdbAppAction, AdbAppInfo, AdbProcessInfo } from "../types/domain";
@@ -23,9 +24,8 @@ export const AdbDevicePanel: React.FC<{
   onPane: (paneId: string) => void;
   ask: (req: ConfirmRequest) => Promise<ConfirmAnswer>;
   onToast: (message: string) => void;
-  onClose: () => void;
   visible?: boolean;
-}> = ({ targets, paneId, onPane, ask, onToast, onClose, visible = true }) => {
+}> = ({ targets, paneId, onPane, ask, onToast, visible = true }) => {
   const { t } = useTranslation();
   const current = targets.find((x) => x.paneId === paneId) ?? null;
   const [tab, setTab] = useState<Tab>("apps");
@@ -188,13 +188,7 @@ export const AdbDevicePanel: React.FC<{
         })().catch((err) => onToast(String(err)));
       }}
     >
-      <div className="side-panel-header">
-        <Boxes size={14} />
-        <span>{t("adbPanel.title")}</span>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("adbPanel.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      <DockHeader />
       {!current ? (
         <div className="side-panel-empty">
           {targets.length === 0 ? t("mirror.noDevice") : (

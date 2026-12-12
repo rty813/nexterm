@@ -1,7 +1,8 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Activity, AlignLeft, Bell, BellOff, ChevronDown, ChevronRight, ListTree, RefreshCw, SlidersHorizontal, Timer, X } from "lucide-react";
+import { AlignLeft, Bell, BellOff, ChevronDown, ChevronRight, ListTree, RefreshCw, SlidersHorizontal, Timer } from "lucide-react";
 import { backend, isTauriRuntime } from "../services/backend";
 import { MonitorVisible, useMonitorPolling, useServerMonitor } from "../hooks/useServerMonitor";
 import { setMonitorInterval, type MonitorState, type TrendPoint } from "../services/serverMonitor";
@@ -697,13 +698,12 @@ function stateBody(state: MonitorState | null, t: TFunction): React.ReactNode {
 export const ServerMonitorPanel: React.FC<{
   targets: MonitorTarget[];
   preferredPaneId: string | null;
-  onClose: () => void;
   visible?: boolean;
   intervalMs: number;
   onIntervalChange: (ms: number) => void;
   alerts: MonitorAlertSettings;
   onAlertsChange: (next: MonitorAlertSettings) => void;
-}> = ({ targets, preferredPaneId, onClose, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange }) => {
+}> = ({ targets, preferredPaneId, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   useEffect(() => {
@@ -752,9 +752,7 @@ export const ServerMonitorPanel: React.FC<{
 
   return (
     <aside className="side-panel monitor-panel">
-      <div className="side-panel-header">
-        <Activity size={14} />
-        <span>{t("monitor.title")}</span>
+      <DockHeader>
         <button
           type="button"
           className={`icon-btn-xs mon-rate-btn${intervalMs === 0 ? " paused" : ""}`}
@@ -772,10 +770,7 @@ export const ServerMonitorPanel: React.FC<{
         >
           {alerts.enabled ? <Bell size={13} /> : <BellOff size={13} />}
         </button>
-        <button type="button" className="icon-btn-xs" onClick={onClose} title={t("monitor.close")}>
-          <X size={13} />
-        </button>
-      </div>
+      </DockHeader>
       {!current ? (
         <div className="side-panel-empty">{isTauriRuntime() ? t("monitor.noSsh") : t("monitor.preview")}</div>
       ) : (

@@ -1,6 +1,7 @@
+import { DockHeader } from "./sidebar/DockHeader";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, ExternalLink, Layers, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { backend } from "../services/backend";
 import { confirmAsk } from "../utils/confirm";
 import {
@@ -41,11 +42,10 @@ export const TmuxPanel: React.FC<{
   /** Type a line into the pane (Enter added) and focus it. */
   onType: (paneId: string, line: string) => void;
   onOpenInNewTab: (paneId: string, startupCommand: string) => void;
-  onClose: () => void;
   visible?: boolean;
   /** Bumped by an explicit pane action, even if the same pane was requested again. */
   requestKey?: number;
-}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, onClose, visible = true, requestKey }) => {
+}> = ({ targets, activePaneId, preferredPaneId, onType, onOpenInNewTab, visible = true, requestKey }) => {
   const { t } = useTranslation();
   // Rebuilding the workspace (e.g. resizing a dock) must not override a manual selection.
   const [paneId, setPaneId] = useState<string | null>(null);
@@ -188,17 +188,11 @@ export const TmuxPanel: React.FC<{
 
   return (
     <aside className="side-panel tmux-panel">
-      <div className="side-panel-header">
-        <Layers size={14} /> {t("tmux.title")}
-        <span className="tmux-header-actions">
-          <button type="button" className="icon-btn-xs" title={t("tmux.refresh")} disabled={!target || loading} onClick={() => void refresh()}>
-            <RefreshCw size={12} className={loading ? "spin" : undefined} />
-          </button>
-          <button type="button" className="icon-btn-xs" title={t("forward.close")} onClick={onClose}>
-            <X size={13} />
-          </button>
-        </span>
-      </div>
+      <DockHeader>
+        <button type="button" className="icon-btn-xs" title={t("tmux.refresh")} disabled={!target || loading} onClick={() => void refresh()}>
+          <RefreshCw size={12} className={loading ? "spin" : undefined} />
+        </button>
+      </DockHeader>
       <div className="side-panel-body">
         {!target ? (
           <div className="side-panel-empty">{t("tmux.noTarget")}</div>
