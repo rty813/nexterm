@@ -97,8 +97,21 @@ pub fn plan(stopped: &[ProcInfo]) -> Vec<Relaunch> {
     for p in stopped.iter().filter(|p| p.session_id != 0) {
         let Some(exe) = p.executable_path.as_deref() else { continue };
         let mut args = args_after_exe(p.command_line.as_deref().unwrap_or(""));
-        if p.name.eq_ignore_ascii_case(GUI_EXE) && !args.split_whitespace().any(|a| a == MINIMIZED_ARG) {
-            args = if args.is_empty() { MINIMIZED_ARG.to_string() } else { format!("{args} {MINIMIZED_ARG}") };
+        // Desktop workers only live for one authorized stream. Never resume
+        // them or let one displace the actual parent in the deduplicated list.
+        if args.split_whitespace().next().is_some_and(|a| a.trim_matches('"') == "--nexterm-desktop-worker") {
+            continue;
+        }
+        if p.name.eq_ignore_ascii_case(GUI_EXE) {
+            // The PID and nonce are one-shot handoff data. A later upgrade must
+            // start the GUI normally, keeping only the quoted data directory.
+            if args.split_whitespace().next().is_some_and(|a| a.trim_matches('"') == "--nexterm-node-restart") {
+                let Some(profile) = gui_restart_profile(&args) else { continue };
+                args = profile.to_owned();
+            }
+            if !args.split_whitespace().any(|a| a == MINIMIZED_ARG) {
+                args = if args.is_empty() { MINIMIZED_ARG.to_string() } else { format!("{args} {MINIMIZED_ARG}") };
+            }
         }
         let exe = PathBuf::from(exe);
         if !out.iter().any(|r| r.exe.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy())) {
@@ -106,6 +119,19 @@ pub fn plan(stopped: &[ProcInfo]) -> Vec<Relaunch> {
         }
     }
     out
+}
+
+fn gui_restart_profile(args: &str) -> Option<&str> {
+    let (_, rest) = args.split_once(char::is_whitespace)?;
+    let (parent, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    parent.parse::<u32>().ok()?;
+    let (nonce, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    if nonce.len() != 32 || !nonce.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let profile = rest.trim();
+    let path = profile.strip_prefix("--data-dir \"")?.strip_suffix('"')?;
+    (!path.is_empty() && !path.contains('"')).then_some(profile)
 }
 
 #[cfg(windows)]
@@ -289,10 +315,23 @@ mod tests {
     }
 
     #[test]
+    fn update_forgets_the_one_time_admin_handoff_but_keeps_the_profile() {
+        let gui = r"C:\N\nexterm-node-gui.exe";
+        let args = r#"--nexterm-node-restart 123 00000000000000000000000000000001 --data-dir "C:\N\节点 数据""#;
+        let p = |args: &str| proc(1, GUI_EXE, Some(gui), &format!("\"{gui}\" {args}"), 1);
+        assert_eq!(plan(&[p(args)])[0].args, r#"--data-dir "C:\N\节点 数据" --minimized"#);
+        assert!(plan(&[p("--nexterm-node-restart 123")]).is_empty());
+        assert!(plan(&[p(&format!("{args} --other"))]).is_empty());
+    }
+
+    #[test]
     fn relaunch_plan() {
         let gui = r"C:\N\nexterm-node-gui.exe";
         let cli = r"C:\N\nexterm-node.exe";
         let stopped = vec![
+            // A worker can be listed first, but it must not displace the owner.
+            proc(7, "nexterm-node-gui.exe", Some(gui), &format!("\"{gui}\" --nexterm-desktop-worker"), 1),
+            proc(8, "nexterm-node.exe", Some(cli), &format!("{cli} --nexterm-desktop-worker"), 1),
             proc(1, "nexterm-node-gui.exe", Some(gui), &format!("\"{gui}\""), 1),
             proc(2, "nexterm-node-gui.exe", Some(gui), &format!("\"{gui}\" --minimized"), 1),
             proc(3, "nexterm-node.exe", Some(cli), &format!("{cli} --data-dir D:\\n run"), 1),

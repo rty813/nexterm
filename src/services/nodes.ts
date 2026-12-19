@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { backend } from "./backend";
+import { desktopNodeStatuses } from "../utils/nodes";
 import type { NodeStatus, NodeSummary } from "../types/domain";
 
 /**
@@ -23,6 +24,7 @@ interface NodeStore {
 }
 
 let state: NodeStore = { nodes: [], status: {}, auth: null };
+let snapshot = state;
 const listeners = new Set<() => void>();
 /** Panes waiting for a node's password: reconnected once it is entered. */
 const waiting = new Map<string, Map<string, () => void>>();
@@ -30,6 +32,10 @@ let started = false;
 
 function set(patch: Partial<NodeStore>) {
   state = { ...state, ...patch };
+  snapshot = {
+    ...state,
+    status: patch.nodes || patch.status ? desktopNodeStatuses(state.nodes, state.status) : snapshot.status,
+  };
   for (const l of listeners) l();
 }
 
@@ -59,7 +65,7 @@ export function isWaitingForOwner(status: NodeStatus | undefined): boolean {
 }
 
 export function useNodeStore(): NodeStore {
-  return useSyncExternalStore(subscribe, () => state);
+  return useSyncExternalStore(subscribe, () => snapshot);
 }
 
 export const nodeStore = {

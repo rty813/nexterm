@@ -45,6 +45,9 @@ enum Mode {
     Setup,
     Host(Hosted),
     Viewer,
+    /// Exit is final. A queued state refresh must not reopen the data directory after
+    /// shutdown has released its lock to a replacement GUI.
+    Stopped,
 }
 
 pub struct Controller {
@@ -103,6 +106,15 @@ impl Controller {
         self.store.dir()
     }
 
+    /// Only our own host may restart. A viewer must never stop an unrelated process or
+    /// assume the GUI's privileges match that host. Idle logins can reconnect after restart.
+    #[cfg(windows)]
+    pub(crate) async fn can_restart(&self) -> bool {
+        let mode = self.mode.lock().await;
+        let Mode::Host(h) = &*mode else { return false };
+        !h.host.has_active_work()
+    }
+
     /// Sets the hook that confirms new connections (installed on the host now and whenever
     /// this process becomes the host). A node run by `nexterm-node` never asks.
     pub fn set_approval(&self, hook: Option<ApprovalHook>) {
@@ -121,7 +133,7 @@ impl Controller {
     }
 
     async fn start_locked(&self, mode: &mut Mode) -> Result<(), String> {
-        if matches!(mode, Mode::Host(_)) {
+        if matches!(mode, Mode::Host(_) | Mode::Stopped) {
             return Ok(());
         }
         if !self.store.config_exists() {
@@ -142,6 +154,8 @@ impl Controller {
 
     async fn host_with(&self, lock: InstanceLock) -> Result<Hosted, String> {
         let host = NodeHost::open(self.store.clone())?;
+        #[cfg(windows)]
+        host.install_desktop(nexterm_node_desktop::open);
         host.set_approval(self.approval.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let ctl = control::serve(host.clone(), self.store.dir()).await?;
         let runner = {
@@ -163,6 +177,9 @@ impl Controller {
             check_relay(relay)?;
         }
         let mut mode = self.mode.lock().await;
+        if matches!(*mode, Mode::Stopped) {
+            return Err("节点正在退出".into());
+        }
         if self.store.config_exists() {
             return Err("节点已经设置过".into());
         }
@@ -248,7 +265,7 @@ impl Controller {
                 config: self.store.load_config().ok(),
                 error: Some("另一个节点进程正在使用数据目录，但没有响应".into()),
             },
-            Mode::Setup => Snapshot { mode: "setup", data_dir, status: None, code: None, config: None, error: None },
+            Mode::Setup | Mode::Stopped => Snapshot { mode: "setup", data_dir, status: None, code: None, config: None, error: None },
         }
     }
 
@@ -271,6 +288,7 @@ impl Controller {
                 Err(CallError::NotRunning) => Err("节点进程没有响应".into()),
             },
             Mode::Setup => Err("节点还没有设置".into()),
+            Mode::Stopped => Err("节点正在退出".into()),
         }
     }
 
@@ -284,7 +302,7 @@ impl Controller {
     pub async fn save_config(&self, cfg: NodeConfig) -> Result<Vec<String>, String> {
         let warnings = validate_config(&cfg)?;
         let mode = self.mode.lock().await;
-        if let Mode::Setup = &*mode {
+        if matches!(*mode, Mode::Setup | Mode::Stopped) {
             return Err("节点还没有设置".into());
         }
         self.store.save_config(&cfg)?;
@@ -297,7 +315,7 @@ impl Controller {
     /// Stops hosting (app exit): the relay link and the control endpoint end, the lock is released.
     pub async fn shutdown(&self) {
         let mut mode = self.mode.lock().await;
-        if let Mode::Host(h) = std::mem::replace(&mut *mode, Mode::Setup) {
+        if let Mode::Host(h) = std::mem::replace(&mut *mode, Mode::Stopped) {
             h.host.shutdown();
             let _ = tokio::time::timeout(Duration::from_secs(3), h.runner).await;
             h.ctl.abort();

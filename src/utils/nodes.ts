@@ -1,4 +1,4 @@
-import type { NodeSummary, ProtocolType } from "../types/domain";
+import type { NodeStatus, NodeSummary, ProtocolType } from "../types/domain";
 import { NODE_AUTH_REQUIRED } from "../types/domain";
 
 /**
@@ -44,6 +44,53 @@ export function parseNodeAddress(input: string): string | null {
   const [host, port] = parts;
   if (!/^[A-Za-z0-9._-]+$/.test(host) || !portOk(port)) return null;
   return s;
+}
+
+/** In a saved desktop route a partial ID must never become a hostname. Accept only
+ * IP literals here. A bare IPv6 literal uses the default port, just like a bare IPv4. */
+export function desktopNodeIp(input: string): string | null {
+  const text = input.trim();
+  const ipv4 = /^(\d+\.\d+\.\d+\.\d+)(?::(\d{1,5}))?$/.exec(text);
+  if (ipv4) {
+    if (!ipv4[1].split(".").every((s) => /^(0|[1-9]\d{0,2})$/.test(s) && Number(s) <= 255)) return null;
+    return parseNodeAddress(text);
+  }
+  const wrapped = /^\[([\da-fA-F:.]+)\](?::(\d{1,5}))?$/.exec(text);
+  const host = wrapped ? wrapped[1] : text;
+  if (!/^[\da-fA-F:.]+$/.test(host) || !host.includes(":")) return null;
+  try {
+    // URL validates the IPv6 groups, compression and optional embedded IPv4.
+    const h = new URL(`http://[${host}]/`).hostname;
+    return parseNodeAddress(h + (wrapped?.[2] ? `:${wrapped[2]}` : ""));
+  } catch {
+    return null;
+  }
+}
+
+export function parseDesktopNode(input: string): string | null {
+  return parseNodeId(input) ?? desktopNodeIp(input);
+}
+
+/** UI-only aliases for IP-based desktop sessions. The backend always checks
+ * the authenticated ID and key. Never guess a status for an ambiguous IP. */
+export function desktopNodeStatuses(nodes: Pick<NodeSummary, "id" | "direct">[], status: Record<string, NodeStatus>) {
+  const aliases = new Map<string, string | null>();
+  for (const node of nodes) {
+    if (!node.direct) continue;
+    const direct = desktopNodeIp(node.direct);
+    if (!direct) continue;
+    const base = direct.startsWith("[") ? direct.slice(0, direct.indexOf("]") + 1) : direct.split(":")[0];
+    const port = direct === base ? DEFAULT_DIRECT_PORT : Number(direct.slice(base.length + 1));
+    const key = `${base}:${port}`;
+    for (const alias of port === DEFAULT_DIRECT_PORT ? [base, key] : [key]) {
+      aliases.set(alias, aliases.has(alias) ? null : node.id);
+    }
+  }
+  const next = { ...status };
+  for (const [alias, id] of aliases) {
+    if (id && status[id]) next[alias] = status[id];
+  }
+  return next;
 }
 
 /** `123 456 7890`; anything that is not a node ID is returned unchanged. */

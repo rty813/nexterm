@@ -5,11 +5,13 @@
 //!
 //! | type | layout                                                                     |
 //! |------|----------------------------------------------------------------------------|
-//! | 1    | resize: `u16 width, u16 height`                                            |
+//! | 1    | resize: `u16 width, u16 height`, optional `u64 media_epoch` on Node pause/resume |
 //! | 2    | batch: `u32 seq, u16 count`, then per rect `u16 x, y, w, h` + `w*h*4` RGBA |
 //! | 3    | cursor: `u16 hot_x, hot_y, w, h` + `w*h*4` RGBA (straight alpha)           |
 //! | 4    | cursor hidden                                                              |
 //! | 5    | cursor default (system arrow)                                              |
+//! | 6    | WebView2: `u32 seq, u32 buffer_id` referencing a complete type 2 batch       |
+//! | 7    | WebView2: `u32 buffer_id` retire a mapping after all prior batches           |
 //!
 //! Flow control: the pane acknowledges each batch's `seq` once it has drawn it. While
 //! [`WINDOW`] batches are unacknowledged nothing more is sent; updates only grow the dirty
@@ -17,7 +19,7 @@
 //! is never lost and nothing piles up, without any timer on the page side (a minimized
 //! WebView2 throttles those).
 
-use std::sync::Mutex;
+use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MSG_RESIZE: u8 = 1;
@@ -31,7 +33,7 @@ pub const WINDOW: u32 = 2;
 /// An unanswered batch older than this is taken as lost (the page reloaded).
 const STALL: Duration = Duration::from_secs(2);
 /// More separate rectangles than this collapse into their bounding box.
-const MAX_RECTS: usize = 24;
+pub(super) const MAX_RECTS: usize = 24;
 /// Largest desktop accepted (RDP and VNC both stop at 8192).
 pub const MAX_SIDE: u32 = 8192;
 
@@ -159,9 +161,10 @@ impl Framebuffer {
             };
             let dst = ((rect.y + row) as usize * self.width as usize + rect.x as usize) * 4;
             let out = &mut self.data[dst..dst + row_bytes];
-            out.copy_from_slice(line);
-            for px in out.chunks_exact_mut(4) {
-                px[3] = 0xFF;
+            // Set alpha during the copy, avoiding a second strided pass
+            // across a large desktop for each frame.
+            for (dst, src) in out.as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0) {
+                *dst = (u32::from_le_bytes(*src) | 0xff00_0000).to_le_bytes();
             }
         }
         rect
@@ -187,13 +190,47 @@ impl Framebuffer {
         Rect::new(dst.x, dst.y, w, h)
     }
 
-    /// Append `rect`'s pixels to `out`.
-    fn extract(&self, rect: Rect, out: &mut Vec<u8>) {
+    /// Stream packed rows directly to the IPC message or the mapped slot.
+    fn extract(&self, rect: Rect, mut write: impl FnMut(&[u8])) {
         let row_bytes = rect.w as usize * 4;
+        if rect.x == 0 && rect.w == self.width {
+            let start = rect.y as usize * row_bytes;
+            write(&self.data[start..start + rect.h as usize * row_bytes]);
+            return;
+        }
         for row in rect.y..rect.y + rect.h {
             let start = (row as usize * self.width as usize + rect.x as usize) * 4;
-            out.extend_from_slice(&self.data[start..start + row_bytes]);
+            write(&self.data[start..start + row_bytes]);
         }
+    }
+
+    /// Node AVC420 covers the full virtual screen even for a video playing
+    /// on a single monitor. Compare whole scan lines and trim unchanged
+    /// edges in blocks. Never discard a changed pixel or an unverified row.
+    fn changed_area(&self, image: &[u8], stride: usize) -> Option<Rect> {
+        let full = Rect::new(0, 0, self.width, self.height);
+        if stride == 0 || stride != self.width as usize * 4 || image.len() != self.data.len() {
+            return Some(full);
+        }
+        let mut rows = self.data.chunks_exact(stride).zip(image.chunks_exact(stride));
+        let top = rows.position(|(a, b)| a != b)?;
+        let bottom = rows.rposition(|(a, b)| a != b).map_or(top + 1, |n| top + 2 + n);
+        let (mut left, mut right) = (stride, 0);
+        const BLOCK: usize = 64 * 4;
+        for y in top..bottom {
+            let row = y * stride..(y + 1) * stride;
+            let (old, new) = (&self.data[row.clone()], &image[row]);
+            if let Some(i) = old[..left].chunks(BLOCK).zip(new[..left].chunks(BLOCK)).position(|(a, b)| a != b) {
+                left = i * BLOCK;
+            }
+            if let Some(i) = old[right..].rchunks(BLOCK).zip(new[right..].rchunks(BLOCK)).position(|(a, b)| a != b) {
+                right = stride - i * BLOCK;
+            }
+            if left == 0 && right == stride {
+                break;
+            }
+        }
+        Some(Rect::new((left / 4) as u32, top as u32, ((right - left) / 4) as u32, (bottom - top) as u32))
     }
 }
 
@@ -204,18 +241,26 @@ pub fn encode_resize(width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-pub fn encode_batch(fb: &Framebuffer, seq: u32, rects: &[Rect]) -> Vec<u8> {
+pub(super) fn batch_len(rects: &[Rect]) -> usize {
     let pixels: u64 = rects.iter().map(Rect::area).sum();
-    let mut out = Vec::with_capacity(7 + rects.len() * 8 + pixels as usize * 4);
-    out.push(MSG_BATCH);
-    out.extend_from_slice(&seq.to_le_bytes());
-    out.extend_from_slice(&(rects.len() as u16).to_le_bytes());
+    7 + rects.len() * 8 + pixels as usize * 4
+}
+
+pub(super) fn write_batch(fb: &Framebuffer, seq: u32, rects: &[Rect], mut write: impl FnMut(&[u8])) {
+    write(&[MSG_BATCH]);
+    write(&seq.to_le_bytes());
+    write(&(rects.len() as u16).to_le_bytes());
     for r in rects {
         for v in [r.x, r.y, r.w, r.h] {
-            out.extend_from_slice(&(v as u16).to_le_bytes());
+            write(&(v as u16).to_le_bytes());
         }
-        fb.extract(*r, &mut out);
+        fb.extract(*r, &mut write);
     }
+}
+
+pub fn encode_batch(fb: &Framebuffer, seq: u32, rects: &[Rect]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(batch_len(rects));
+    write_batch(fb, seq, rects, |data| out.extend_from_slice(data));
     out
 }
 
@@ -232,9 +277,23 @@ pub fn encode_cursor(hot_x: u32, hot_y: u32, width: u32, height: u32, rgba: &[u8
 /// Where frames go (the pane's channel; a vector in tests). `false` = the pane is gone.
 pub trait FrameSink: Send + Sync {
     fn send(&self, frame: Vec<u8>) -> bool;
+
+    fn batch(&self, fb: &Framebuffer, seq: u32, rects: &[Rect]) {
+        self.send(encode_batch(fb, seq, rects));
+    }
+
+    fn owner(&self) -> Option<&str> { None }
+    fn buffer_ready(&self, _id: u32) -> bool { false }
+    fn release_through(&self, _seq: u32) {}
+    fn buffer_lost(&self, _id: u32, _seq: u32) -> bool { false }
+    fn finish(&self) {}
 }
 
 struct OutState {
+    media_epoch: u64,
+    /// Last sequence issued before this surface was created. A late ACK
+    /// from its predecessor must never unlock input on a blank desktop.
+    new_surface: u32,
     fb: Framebuffer,
     dirty: Region,
     sent: u32,
@@ -266,6 +325,9 @@ pub struct Snapshot {
 /// The framebuffer shared by a session's protocol task (writes) and the pane's
 /// acknowledgements (which release the next batch).
 pub struct FrameOut {
+    // The synchronous input path must never wait for large RGBA copies or IPC.
+    // All writes are ordered under state with the corresponding surface/ACK.
+    painted: AtomicBool,
     state: Mutex<OutState>,
     sink: Box<dyn FrameSink>,
 }
@@ -273,7 +335,10 @@ pub struct FrameOut {
 impl FrameOut {
     pub fn new(sink: Box<dyn FrameSink>) -> Self {
         Self {
+            painted: AtomicBool::new(false),
             state: Mutex::new(OutState {
+                media_epoch: 0,
+                new_surface: 0,
                 fb: Framebuffer::new(0, 0),
                 dirty: Region::default(),
                 sent: 0,
@@ -296,10 +361,39 @@ impl FrameOut {
         (st.fb.width, st.fb.height)
     }
 
+    /// Ordered with batches on the same IPC channel. Blank immediately on a
+    /// lock, withhold snapshots and stage decoded pixels until the host has
+    /// acknowledged a fresh surface. No old canvas ACK can open the input gate.
+    pub(super) fn set_media_epoch(&self, epoch: u64) {
+        let mut st = self.lock();
+        if epoch <= st.media_epoch {
+            return;
+        }
+        st.media_epoch = epoch;
+        st.new_surface = st.sent;
+        st.acked = st.sent;
+        self.painted.store(false, Ordering::Release);
+        st.generation = st.generation.wrapping_add(1);
+        st.last_change = Instant::now();
+        let (w, h) = (st.fb.width, st.fb.height);
+        if epoch & 1 != 0 {
+            st.dirty.clear();
+            for px in st.fb.data.chunks_exact_mut(4) {
+                px.copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        let mut resize = encode_resize(w, h);
+        resize.extend_from_slice(&epoch.to_le_bytes());
+        self.sink.send(resize);
+        self.flush_locked(&mut st);
+    }
+
     /// New desktop size: a black framebuffer; the server repaints it.
     pub fn resize(&self, width: u32, height: u32) {
         let mut st = self.lock();
+        self.painted.store(false, Ordering::Release);
         st.fb = Framebuffer::new(width, height);
+        st.new_surface = st.sent;
         st.dirty.clear();
         st.generation = st.generation.wrapping_add(1);
         st.last_change = Instant::now();
@@ -319,8 +413,23 @@ impl FrameOut {
 
     /// Publish the latest decoded RDP pixels for one paint interval as a single batch.
     pub fn present(&self, rects: Vec<Rect>, image: &[u8], stride: usize) {
+        self.present_inner(rects, image, stride, false);
+    }
+
+    pub(super) fn present_node(&self, rects: Vec<Rect>, image: &[u8], stride: usize) {
+        self.present_inner(rects, image, stride, true);
+    }
+
+    fn present_inner(&self, rects: Vec<Rect>, image: &[u8], stride: usize, node: bool) {
         let mut st = self.lock();
+        let trim = node && rects.len() == 1 && self.painted() && st.media_epoch & 1 == 0;
         for rect in rects {
+            let rect = if trim && rect == Rect::new(0, 0, st.fb.width, st.fb.height) {
+                let Some(changed) = st.fb.changed_area(image, stride) else { continue };
+                changed
+            } else {
+                rect
+            };
             let written = st.fb.put(rect, image, stride, 0, 0);
             st.dirty.add(written);
             st.changed(written);
@@ -347,13 +456,51 @@ impl FrameOut {
         // Wrapping: seq only grows, compare by distance.
         if seq.wrapping_sub(st.acked) <= st.sent.wrapping_sub(st.acked) {
             st.acked = seq;
+            self.sink.release_through(seq);
+            if seq != st.new_surface && seq.wrapping_sub(st.new_surface) <= st.sent.wrapping_sub(st.new_surface) {
+                self.painted.store(true, Ordering::Release);
+            }
         }
+        self.flush_locked(&mut st);
+    }
+
+    pub(super) fn owned_by(&self, window: &str) -> bool {
+        self.sink.owner() == Some(window)
+    }
+
+    /// A disconnected pane can retain the final framebuffer until it is
+    /// closed. No more IPC slots are needed for that still image.
+    pub(super) fn finish(&self) {
+        let _guard = self.lock();
+        self.sink.finish();
+    }
+
+    pub(crate) fn buffer_ready(&self, window: &str, id: u32) -> bool {
+        self.owned_by(window) && self.sink.buffer_ready(id)
+    }
+
+    /// A renderer that cannot use a posted slot must never acknowledge a
+    /// missing picture. Resend the current surface through ordinary IPC once.
+    pub(crate) fn buffer_lost(&self, id: u32, seq: u32) {
+        let mut st = self.lock();
+        if st.media_epoch & 1 != 0 || !self.sink.buffer_lost(id, seq) {
+            return;
+        }
+        st.new_surface = st.sent;
+        st.acked = st.sent;
+        self.painted.store(false, Ordering::Release);
+        let full = Rect::new(0, 0, st.fb.width, st.fb.height);
+        st.dirty.add(full);
         self.flush_locked(&mut st);
     }
 
     /// Pixel writes so far; grows with every change of the picture.
     pub fn version(&self) -> u64 {
         self.lock().version
+    }
+
+    pub fn painted(&self) -> bool {
+        self.painted.load(Ordering::Acquire)
     }
 
     /// Desktop size changes so far (a reconnect starts with a resize too).
@@ -370,13 +517,16 @@ impl FrameOut {
     /// the pane has drawn them. `None` before the desktop has a size.
     pub fn snapshot(&self, rect: Option<Rect>) -> Option<Snapshot> {
         let st = self.lock();
+        if st.media_epoch & 1 != 0 {
+            return None;
+        }
         let (w, h) = (st.fb.width, st.fb.height);
         let rect = rect.unwrap_or(Rect::new(0, 0, w, h)).clip(w, h);
         if rect.is_empty() {
             return None;
         }
         let mut rgba = Vec::with_capacity(rect.area() as usize * 4);
-        st.fb.extract(rect, &mut rgba);
+        st.fb.extract(rect, |bytes| rgba.extend_from_slice(bytes));
         Some(Snapshot { width: rect.w, height: rect.h, rgba })
     }
 
@@ -386,8 +536,13 @@ impl FrameOut {
         st.sent.wrapping_sub(st.acked)
     }
 
+    /// Monotonic wrapping batch sequence, including canvas coalescing.
+    pub(super) fn issued(&self) -> u32 {
+        self.lock().sent
+    }
+
     fn flush_locked(&self, st: &mut OutState) {
-        if st.dirty.is_empty() || st.fb.width == 0 || st.fb.height == 0 {
+        if st.media_epoch & 1 != 0 || st.dirty.is_empty() || st.fb.width == 0 || st.fb.height == 0 {
             return;
         }
         if st.sent.wrapping_sub(st.acked) >= WINDOW {
@@ -408,7 +563,7 @@ impl FrameOut {
         }
         st.sent = st.sent.wrapping_add(1);
         st.last_send = Instant::now();
-        self.sink.send(encode_batch(&st.fb, st.sent, &rects));
+        self.sink.batch(&st.fb, st.sent, &rects);
     }
 
     pub fn cursor(&self, hot_x: u32, hot_y: u32, width: u32, height: u32, rgba: &[u8]) {
@@ -446,6 +601,71 @@ mod tests {
     impl Collect {
         fn kinds(&self) -> Vec<u8> {
             self.0.lock().unwrap().iter().map(|f| f[0]).collect()
+        }
+    }
+
+    #[test]
+    fn node_trims_unchanged_monitors_and_preserves_every_edge() {
+        let outbox = Collect::default();
+        let frames = FrameOut::new(Box::new(outbox.clone()));
+        let (w, h) = (1300u32, 24u32);
+        let full = Rect::new(0, 0, w, h);
+        let stride = w as usize * 4;
+        let mut image = Framebuffer::new(w, h).data;
+        frames.resize(w, h);
+        frames.present_node(vec![full], &image, stride);
+        assert_eq!(frames.issued(), 1, "a blank first picture still opens the ACK gate");
+        frames.ack(1);
+        frames.present_node(vec![full], &image, stride);
+        assert_eq!(frames.issued(), 1, "identical refinement");
+        for (x, y) in [(0, 0), (1299, 23), (8, 23), (1279, 1), (499, 7), (256, 13), (1299, 0)] {
+            image[y * stride + x * 4] ^= 0xff;
+            frames.present_node(vec![full], &image, stride);
+            frames.ack(frames.issued());
+            assert_eq!(frames.snapshot(None).unwrap().rgba, image);
+            assert!(outbox.0.lock().unwrap().last().unwrap().len() <= 15 + 2 * 64 * 4);
+        }
+        for (x, y) in [(200, 5), (300, 5), (1200, 14), (7, 18), (800, 12)] {
+            image[y * stride + x * 4 + 1] ^= 0xff;
+        }
+        frames.present_node(vec![full], &image, stride);
+        assert_eq!(frames.snapshot(None).unwrap().rgba, image);
+        let batches = outbox.0.lock().unwrap();
+        let batch = batches.last().unwrap();
+        assert_eq!(u16::from_le_bytes([batch[9], batch[10]]), 5);
+        assert_eq!(u16::from_le_bytes([batch[13], batch[14]]), 14);
+    }
+
+    #[test]
+    fn suspension_blanks_cached_frames_and_invalidates_old_acknowledgements() {
+        let outbox = Collect::default();
+        let frames = FrameOut::new(Box::new(outbox.clone()));
+        let pixel = Rect::new(0, 0, 1, 1);
+        frames.resize(1, 1);
+        frames.present(vec![pixel], &[255, 0, 0, 255], 4);
+        let old = frames.issued();
+        frames.ack(old);
+        assert!(frames.painted());
+        frames.set_media_epoch(1);
+        let generation = frames.generation();
+        assert!(!frames.painted() && frames.snapshot(None).is_none());
+        frames.present(vec![pixel], &[0, 200, 0, 255], 4);
+        frames.ack(old);
+        assert_eq!(frames.issued(), old);
+        assert!(!frames.painted() && frames.snapshot(None).is_none());
+        frames.set_media_epoch(2);
+        frames.set_media_epoch(1);
+        frames.set_media_epoch(2);
+        assert_eq!(frames.generation(), generation + 1);
+        assert_eq!(frames.snapshot(None).unwrap().rgba, [0, 200, 0, 255]);
+        frames.ack(old);
+        assert!(!frames.painted());
+        frames.ack(frames.issued());
+        assert!(frames.painted());
+        assert_eq!(outbox.kinds(), [MSG_RESIZE, MSG_BATCH, MSG_RESIZE, MSG_RESIZE, MSG_BATCH]);
+        let frames = outbox.0.lock().unwrap();
+        for (index, epoch) in [(2, 1_u64), (3, 2)] {
+            assert_eq!(&frames[index][5..], &epoch.to_le_bytes());
         }
     }
 
@@ -513,6 +733,40 @@ mod tests {
         assert_eq!(u16::from_le_bytes([msg[5], msg[6]]), 1);
         assert_eq!(&msg[7..15], &[1, 0, 0, 0, 1, 0, 2, 0]);
         assert_eq!(&msg[15..], &[9, 9, 9, 255, 9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn shared_batch_fallback_replaces_the_surface_and_rejects_stale_acks() {
+        struct Missing(Collect, AtomicBool);
+        impl FrameSink for Missing {
+            fn send(&self, frame: Vec<u8>) -> bool { self.0.send(frame) }
+            fn owner(&self) -> Option<&str> { Some("main") }
+            fn buffer_ready(&self, id: u32) -> bool { id == 12 }
+            fn buffer_lost(&self, id: u32, seq: u32) -> bool {
+                id == 12 && seq == 1 && !self.1.swap(true, Ordering::Relaxed)
+            }
+        }
+        let outbox = Collect::default();
+        let frames = FrameOut::new(Box::new(Missing(outbox.clone(), AtomicBool::new(false))));
+        assert!(frames.buffer_ready("main", 12));
+        assert!(!frames.buffer_ready("other", 12));
+        frames.resize(2, 1);
+        frames.put(Rect::new(0, 0, 1, 1), &[1, 2, 3, 0], 4, 0, 0);
+        frames.flush();
+        frames.put(Rect::new(1, 0, 1, 1), &[4, 5, 6, 0], 4, 1, 0);
+        frames.flush();
+        frames.buffer_lost(11, 1);
+        assert_eq!(frames.issued(), 2);
+        frames.buffer_lost(12, 1);
+        frames.buffer_lost(12, 1);
+        assert_eq!(frames.issued(), 3);
+        let messages = outbox.0.lock().unwrap();
+        assert_eq!(&messages.last().unwrap()[15..], &[1, 2, 3, 255, 4, 5, 6, 255]);
+        drop(messages);
+        frames.ack(2);
+        assert!(!frames.painted());
+        frames.ack(3);
+        assert!(frames.painted());
     }
 
     #[test]

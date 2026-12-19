@@ -47,9 +47,9 @@ pub struct AuthConfig {
     pub one_time_interval: String,
     /// Whether a controller that logged in with the one-time password may ask to be trusted.
     pub trust_with_one_time: bool,
-    /// Ask the owner before a new connection is let in ("新连接需要确认"); on by default.
+    /// Ask the owner before a node login or each new desktop share. On by default.
     pub require_confirm: bool,
-    /// Also ask for trusted devices (they skip the question by default, so silent reconnects work).
+    /// Also ask on trusted-device login. Does not change the desktop prompt.
     pub confirm_trusted: bool,
 }
 
@@ -145,8 +145,8 @@ pub struct NodeConfig {
     #[serde(default)]
     pub direct: DirectConfig,
     /// Policy of new trusted devices (and of password logins without `[password_policy]`).
-    /// Everything is allowed by default; no UI exposes this, it can be tightened by hand in
-    /// `node.toml` (`tcp`, `tcp_allow`, `tcp_deny`, `serial`, `adb`, `pty`, `pty_custom`, `files`, `file_roots`, `max_streams`).
+    /// Sharing the current desktop is opt-in. The Node owner may further limit
+    /// the allowed devices and resources in `node.toml`.
     #[serde(default)]
     pub default_policy: Policy,
     /// Policy of password logins that are not trusted devices; a full policy table (keys that
@@ -438,7 +438,7 @@ impl NodeStore {
         // Configs from before "all permissions" get the new defaults (and are saved), the
         // trusted devices' own policies included.
         if cfg.migrate_policies() {
-            eprintln!("[node] 已将旧版 node.toml（version < {CONFIG_VERSION}）的策略重置为默认全部放开；如需自定义限制请保留 version = {CONFIG_VERSION}");
+            eprintln!("[node] 已将旧版 node.toml（version < {CONFIG_VERSION}）重置为默认策略，桌面共享关闭；如需自定义限制请保留 version = {CONFIG_VERSION}");
             if let Ok(Some(json)) = read_secret(&self.path(DEVICES_FILE), PURPOSE_DEVICES) {
                 if let Ok(mut devices) = TrustedDevices::from_json(&json) {
                     if devices.reset_policies() {

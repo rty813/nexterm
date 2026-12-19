@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -119,6 +120,22 @@ fn normalize_id(id: &str) -> String {
     NodeId::parse(id).map(|n| n.as_str().to_string()).unwrap_or_else(|_| id.trim().to_string())
 }
 
+/// Only literal IPs belong in a desktop's direct route. A typo in a node ID
+/// must never be interpreted as a hostname. Normalize the default port and IPv6
+/// spelling for comparisons with a saved node's direct address.
+pub(crate) fn direct_endpoint(target: &str) -> Option<SocketAddr> {
+    let target = target.trim();
+    if !target.bytes().all(|c| c.is_ascii_hexdigit() || matches!(c, b':' | b'.' | b'[' | b']')) {
+        return None;
+    }
+    let (host, port) = nexterm_core::node::direct::parse_address(target).ok()?;
+    let ip = host.parse::<IpAddr>().ok()?;
+    if target.starts_with('[') && ip.is_ipv4() {
+        return None;
+    }
+    Some(SocketAddr::new(ip, port))
+}
+
 fn decode<const N: usize>(s: &str) -> Option<[u8; N]> {
     URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok()?.try_into().ok()
 }
@@ -142,6 +159,9 @@ pub fn save_entries(base: &Path, list: &[NodeEntry]) -> Result<()> {
 }
 
 struct Link {
+    /// Actual LAN endpoint, if dialed by IP. A relay link cannot satisfy
+    /// a session that explicitly requested a direct address.
+    direct: Option<SocketAddr>,
     identity: [u8; 32],
     mux: Mux,
     hello: Hello,
@@ -267,8 +287,8 @@ impl NodeManager {
 
     /// Install a new link for `id`, replacing (not closing) an older one: streams on the old
     /// link keep it until they end.
-    fn install(self: &Arc<Self>, id: &str, c: client::Connected) -> Arc<Link> {
-        let link = Arc::new(Link { identity: c.identity_pub, mux: c.mux, hello: c.hello, streams: AtomicUsize::new(0), generation: AtomicU64::new(0) });
+    fn install(self: &Arc<Self>, id: &str, c: client::Connected, direct: Option<SocketAddr>) -> Arc<Link> {
+        let link = Arc::new(Link { direct, identity: c.identity_pub, mux: c.mux, hello: c.hello, streams: AtomicUsize::new(0), generation: AtomicU64::new(0) });
         let old = self.links.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), link.clone());
         if let Some(old) = old {
             if old.streams.load(Ordering::SeqCst) == 0 {
@@ -314,27 +334,72 @@ impl NodeManager {
         });
     }
 
+    /// A session may save an IP before the first login. Only a successful
+    /// password handshake binds that address to the node's ID and pinned key.
+    fn session_target(&self, target: &str) -> Result<(NodeId, Option<SocketAddr>)> {
+        if let Ok(id) = NodeId::parse(target) {
+            return Ok((id, None));
+        }
+        let address = direct_endpoint(target).context("请输入有效的节点 ID 或 IP 地址")?;
+        let mut matches = self.entries()?.into_iter().filter(|e| direct_endpoint(&e.direct) == Some(address));
+        let Some(first) = matches.next() else {
+            bail!("{AUTH_REQUIRED}: 连接节点 {address} 需要密码");
+        };
+        // An address can be reassigned. Do not silently pick a device secret
+        // or identity based on the order of the saved list.
+        let id = if let Some(second) = matches.next() {
+            let mut live = [first, second].into_iter().chain(matches)
+                .filter(|e| self.live(&e.id).is_some_and(|l| l.direct == Some(address)));
+            let Some(chosen) = live.next() else {
+                bail!("{AUTH_REQUIRED}: 连接节点 {address} 需要密码");
+            };
+            if live.next().is_some() {
+                bail!("多个已连接的节点使用 {address}，请选择节点 ID");
+            }
+            chosen.id
+        } else {
+            first.id
+        };
+        Ok((NodeId::parse(&id).map_err(anyhow::Error::msg)?, Some(address)))
+    }
+
     /// The live link to `id`, connecting with the trusted device when there is none.
-    async fn ensure(self: &Arc<Self>, id: &NodeId) -> Result<Arc<Link>> {
+    async fn ensure(self: &Arc<Self>, id: &NodeId, address: Option<SocketAddr>) -> Result<Arc<Link>> {
         let key = id.as_str();
-        if let Some(l) = self.live(key) {
+        let reusable = || self.live(key).filter(|l| address.is_none() || l.direct == address);
+        if let Some(l) = reusable() {
             return Ok(l);
         }
         let lock = self.connect_lock(key);
         let _g = lock.lock().await;
-        if let Some(l) = self.live(key) {
+        if let Some(l) = reusable() {
             return Ok(l);
         }
         let entry = self.entry(key)?;
         let Some(entry) = entry else {
             bail!("{AUTH_REQUIRED}: 连接节点 {} 需要密码", id.display());
         };
-        let (Some((dev_id, dev_key)), Some(_pinned)) = (entry.device(), entry.identity()) else {
+        let (Some((dev_id, dev_key)), Some(pinned)) = (entry.device(), entry.identity()) else {
             bail!("{AUTH_REQUIRED}: 连接节点 {} 需要密码", id.display());
         };
-        let res = self.open_link(id, Some(&entry), Auth::Device { id: dev_id, key: dev_key }, None, None, self.client_for(key)).await;
+        if address.is_some() && direct_endpoint(&entry.direct) != address {
+            bail!("{AUTH_REQUIRED}: 节点地址已更改，请重新登录");
+        }
+        let auth = Auth::Device { id: dev_id, key: dev_key };
+        let res = if let Some(address) = address {
+            // Explicit IP means direct only. Check both the address binding
+            // and the pinned identity before starting a device handshake.
+            let link = NodeClient::dial_direct(&address.to_string(), self.client.connect_timeout)
+                .await.map_err(|e| anyhow!(e.to_string()))?;
+            if link.probe.node_id != *id {
+                bail!("{} 上的节点 ID 已更改，请重新添加节点", address);
+            }
+            link.login(auth, Some(pinned), self.client_for(key)).await.map(|c| (c, true))
+        } else {
+            self.open_link(id, Some(&entry), auth, None, None, self.client_for(key)).await
+        };
         match res {
-            Ok((c, _)) => Ok(self.install(key, c)),
+            Ok((c, direct)) => Ok(self.install(key, c, direct.then(|| direct_endpoint(&entry.direct)).flatten())),
             Err(ClientError::Auth(AuthError::UnknownDevice))
             | Err(ClientError::Auth(AuthError::Rejected { reason: nexterm_core::node::auth::RejectReason::UnknownDevice, .. })) => {
                 // Revoked on the node: forget the device so the next attempt asks for the password.
@@ -427,6 +492,8 @@ impl NodeManager {
             let link = NodeClient::dial_direct(&address, self.client.connect_timeout).await.map_err(|e| anyhow!(e.to_string()))?;
             let node_id = link.probe.node_id;
             let key = node_id.as_str().to_string();
+            let lock = self.connect_lock(&key);
+            let _g = lock.lock().await;
             let pinned = self.entry(&key)?.as_ref().and_then(NodeEntry::identity);
             let c = match link.login(Auth::Password(password.to_string()), pinned, self.client_for(&key)).await {
                 Ok(c) => c,
@@ -435,22 +502,22 @@ impl NodeManager {
                     return Err(anyhow!(e.to_string()));
                 }
             };
-            return self.finish_login(node_id, c, trust, relay_url, Some(address.as_str())).await;
+            return self.finish_login(node_id, c, trust, relay_url, Some(address.as_str()), true).await;
         };
         let key = node_id.as_str().to_string();
         let lock = self.connect_lock(&key);
         let _g = lock.lock().await;
         let entry = self.entry(&key)?;
         let res = self.open_link(&node_id, entry.as_ref(), Auth::Password(password.to_string()), direct, relay_url, self.client_for(&key)).await;
-        let c = match res {
-            Ok((c, _)) => c,
+        let (c, used_direct) = match res {
+            Ok(result) => result,
             Err(e) => {
                 // Clears a "waiting for confirmation" shown while the node's owner decided.
                 (self.emit)(&NodeStatus { error: Some(e.to_string()), ..self.status(&key) });
                 return Err(anyhow!(e.to_string()));
             }
         };
-        self.finish_login(node_id, c, trust, relay_url, direct).await
+        self.finish_login(node_id, c, trust, relay_url, direct, used_direct).await
     }
 
     /// After a successful login: trust the device if asked, save the node and install the link.
@@ -462,6 +529,7 @@ impl NodeManager {
         trust: bool,
         relay_url: Option<&str>,
         direct: Option<&str>,
+        used_direct: bool,
     ) -> Result<NodeConnected> {
         let key = node_id.as_str().to_string();
         let identity = encode(&c.identity_pub);
@@ -511,7 +579,7 @@ impl NodeManager {
             }
             e.clone()
         })?;
-        self.install(&key, c);
+        self.install(&key, c, used_direct.then(|| direct_endpoint(&saved.direct)).flatten());
         Ok(NodeConnected { node: self.summary(&saved), status: self.status(&key), trust_error })
     }
 
@@ -585,8 +653,18 @@ impl NodeManager {
     /// Opens any stream on the node (serial port, its adb server, a pseudo terminal, ...).
     /// `what` names the target in error messages.
     pub async fn open(self: &Arc<Self>, node: &str, req: OpenRequest, timeout: Duration, what: &str) -> Result<NodeOpened> {
-        let id = NodeId::parse(node).map_err(|e| anyhow!(e))?;
-        let link = self.ensure(&id).await?;
+        let (id, address) = self.session_target(node)?;
+        let link = self.ensure(&id, address).await?;
+        if matches!(req, OpenRequest::Desktop { .. }) {
+            // Don't cache policy decisions here. The owner may have enabled
+            // sharing after this link's HELLO. The host checks live permissions.
+            if link.hello.os != "windows" {
+                bail!("节点桌面目前仅支持 Windows 节点");
+            }
+            if link.hello.policy.get("desktopProtocol").and_then(serde_json::Value::as_u64) != Some(1) {
+                bail!("此节点不支持桌面共享，请升级 Nexterm Node");
+            }
+        }
         link.streams.fetch_add(1, Ordering::SeqCst);
         link.generation.fetch_add(1, Ordering::SeqCst);
         let guard = StreamGuard { manager: self.clone(), link: link.clone() };
@@ -596,13 +674,13 @@ impl NodeManager {
         let (mut stream, ok) = opened.map_err(|e| anyhow!("经节点 {} 连接 {} 失败：{}", id.display(), what, e))?;
         let ctrl = stream.ctrl();
         let ctrl_rx = stream.take_ctrl_rx();
-        Ok(NodeOpened { link, stream: Box::new(GuardedStream { inner: stream, _guard: guard }), ctrl, ctrl_rx, info: ok.info })
+        Ok(NodeOpened { id, link, stream: Box::new(GuardedStream { inner: stream, _guard: guard }), ctrl, ctrl_rx, info: ok.info })
     }
 
     /// Calls an RPC of the node (`serial.list`, `shell.list`, `adb.pair`, ...).
     pub async fn rpc(self: &Arc<Self>, node: &str, op: &str, args: serde_json::Value) -> Result<serde_json::Value> {
         let id = NodeId::parse(node).map_err(|e| anyhow!(e))?;
-        let link = self.ensure(&id).await?;
+        let link = self.ensure(&id, None).await?;
         link.streams.fetch_add(1, Ordering::SeqCst);
         link.generation.fetch_add(1, Ordering::SeqCst);
         let _guard = StreamGuard { manager: self.clone(), link: link.clone() };
@@ -727,6 +805,8 @@ pub async fn dial_tcp(
 
 /// A stream opened on a node, with its control side (resize / exit code for pseudo terminals).
 pub struct NodeOpened {
+    /// Authenticated node identity, also when the caller supplied a direct address.
+    pub id: NodeId,
     link: Arc<Link>,
     pub stream: BoxedStream,
     pub ctrl: nexterm_core::node::stream::CtrlSender,
@@ -950,6 +1030,33 @@ mod tests {
         assert!(e.to_string().starts_with(AUTH_REQUIRED), "{e}");
         let e = dial_tcp(None, &s, "10.0.0.1", 23, Duration::from_secs(5)).await.err().unwrap();
         assert!(e.to_string().contains("未初始化"));
+    }
+
+    #[test]
+    fn direct_desktop_targets_keep_ports_and_require_bound_node_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = manager(dir.path());
+        let id = NodeId::parse("1234567890").unwrap();
+        let endpoint = "192.168.1.20:7590".parse::<SocketAddr>().unwrap();
+        assert_eq!(m.session_target("123 456 7890").unwrap(), (id, None));
+        for target in ["192.168.1.20", "192.168.1.20:7590", "[::1]", "2001:db8::10"] {
+            let error = m.session_target(target).unwrap_err();
+            assert!(error.to_string().starts_with(AUTH_REQUIRED));
+        }
+        for target in ["123", "123456789", "12:32", "192.168.1.256", "127.1", "pc", "ip:80", "[127.0.0.1]", "[::1]:0", "[::1]:65536", "localhost:7590", "192.168.0.1:+1"] {
+            assert!(direct_endpoint(target).is_none(), "{target}");
+        }
+        save_entries(dir.path(), &[entry()]).unwrap();
+        assert_eq!(m.session_target("192.168.1.20").unwrap(), (id, Some(endpoint)));
+        assert!(m.session_target("192.168.1.20:7591").unwrap_err().to_string().starts_with(AUTH_REQUIRED));
+        let mut second = entry();
+        second.id = "1234567891".into();
+        second.direct = "192.168.1.20".into();
+        save_entries(dir.path(), &[entry(), second]).unwrap();
+        assert!(m.session_target("192.168.1.20").unwrap_err().to_string().starts_with(AUTH_REQUIRED));
+        m.set_direct("1234567890", "[2001:db8::1234]:7590").unwrap();
+        assert_eq!(m.session_target("2001:db8:0::1234").unwrap(), (id, Some("[2001:db8::1234]:7590".parse().unwrap())));
+        assert!(m.session_target("[2001:db8::1234]:8001").is_err());
     }
 
     #[test]

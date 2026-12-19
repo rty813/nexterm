@@ -78,6 +78,7 @@ impl Grabber {
 
 /// The pane that takes the keys.
 struct Capture {
+    priority: Option<tokio::sync::watch::Receiver<super::Priority>>,
     instance_id: String,
     /// Its window: keys are taken only while that window is in front.
     hwnd: isize,
@@ -94,7 +95,7 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Capture>> {
 }
 
 /// Start taking Windows key combinations for this pane (instead of any other pane).
-pub(crate) fn capture(instance_id: &str, hwnd: isize, tx: UnboundedSender<Control>) {
+pub(crate) fn capture(instance_id: &str, hwnd: isize, tx: UnboundedSender<Control>, priority: Option<tokio::sync::watch::Receiver<super::Priority>>) {
     let mut guard = lock();
     if let Some(c) = guard.as_mut() {
         if c.instance_id != instance_id {
@@ -103,16 +104,18 @@ pub(crate) fn capture(instance_id: &str, hwnd: isize, tx: UnboundedSender<Contro
         c.instance_id = instance_id.to_string();
         c.hwnd = hwnd;
         c.tx = tx;
+        c.priority = priority;
         return;
     }
     let Some(thread) = win::start() else { return };
-    *guard = Some(Capture { instance_id: instance_id.to_string(), hwnd, tx, grabber: Grabber::default(), thread });
+    *guard = Some(Capture { instance_id: instance_id.to_string(), hwnd, tx, priority, grabber: Grabber::default(), thread });
 }
 
 /// The pane's session was replaced (reconnect): keys go to the new one.
-pub(crate) fn retarget(instance_id: &str, tx: &UnboundedSender<Control>) {
+pub(crate) fn retarget(instance_id: &str, tx: &UnboundedSender<Control>, priority: Option<tokio::sync::watch::Receiver<super::Priority>>) {
     if let Some(c) = lock().as_mut().filter(|c| c.instance_id == instance_id) {
         c.tx = tx.clone();
+        c.priority = priority;
     }
 }
 
@@ -203,8 +206,15 @@ mod win {
         let ctrl = unsafe { GetAsyncKeyState(i32::from(VK_CONTROL)) } < 0;
         let alt = info.flags & LLKHF_ALTDOWN != 0;
         let Some(code) = event_code(info) else { return false };
-        c.grabber.take(info.vkCode, down, ctrl, alt)
-            && c.tx.send(Control::Input(vec![InputEvent::Key { code: code.to_string(), key: String::new(), down }])).is_ok()
+        let priority = c.priority.as_ref().map(|p| *p.borrow());
+        if priority.is_some_and(|p| p.paused) || !c.grabber.take(info.vkCode, down, ctrl, alt) {
+            return false;
+        }
+        let events = vec![InputEvent::Key { code: code.to_string(), key: String::new(), down }];
+        c.tx.send(match priority {
+            Some(p) => Control::NodeInput { epoch: p.epoch, events },
+            None => Control::Input(events),
+        }).is_ok()
     }
 
     /// The key as a `KeyboardEvent.code`. Resolved before the key is taken: a key the

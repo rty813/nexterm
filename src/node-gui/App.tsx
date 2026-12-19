@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, Gauge, Info, Settings, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { FileText, Gauge, Info, MonitorUp, Settings, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import { api, errorText, type Snapshot } from "./api";
 import { refreshState, useConfirm, useSnapshot } from "./store";
 import { Overview } from "./Overview";
 import { DevicesPage, LogsPage, SettingsPage } from "./Pages";
-import { authKey, summarizeStatus } from "../utils/nodeHost";
+import { activeDesktops, authKey, desktopScope, summarizeStatus } from "../utils/nodeHost";
 import { DEFAULT_DIRECT_PORT } from "../utils/nodes";
 import appIcon from "../../app-icon.svg";
 
@@ -41,14 +41,21 @@ export const App: React.FC = () => {
   }, []);
 
   if (!snap) return <div className="ng-root ng-center ng-muted">{t("common.loading")}</div>;
-  if (snap.mode === "setup") return <Wizard snap={snap} />;
+  if (snap.mode === "setup") return <Wizard />;
 
   const sum = summarizeStatus(snap.status);
   const page = (() => {
     const props = { snap, onError, onNotice };
     switch (tab) {
       case "overview":
-        return <Overview snap={snap} onError={onError} />;
+        return <Overview snap={snap} onError={onError} onDesktopSettings={() => {
+          setTab("settings");
+          requestAnimationFrame(() => {
+            const section = document.getElementById("ng-desktop-settings");
+            section?.scrollIntoView({ block: "center" });
+            section?.querySelector("select")?.focus({ preventScroll: true });
+          });
+        }} />;
       case "devices":
         return <DevicesPage {...props} />;
       case "settings":
@@ -79,6 +86,17 @@ export const App: React.FC = () => {
         </div>
       </nav>
       <main className="ng-main">
+        {activeDesktops(snap.status).map(({ key, who, desktop }) => (
+          <div key={key} className="ng-banner ng-sharing" role="status">
+            <MonitorUp size={17} />
+            <span title={who}>{t("desktop.sharing", { who })}{desktop && <small>{desktopScope(desktop, t)}</small>}</span>
+            <button type="button" className="ng-btn sm danger" onClick={() => {
+              void api.kick(key).then(refreshState, (e) => onError(errorText(e)));
+            }}>
+              {t("desktop.stop")}
+            </button>
+          </div>
+        ))}
         {snap.mode === "viewer" && (
           <div className="ng-banner">
             <Info size={14} /> <span>{snap.error ? t("viewer.noAnswer", { error: snap.error }) : t("viewer.banner")}</span>
@@ -101,7 +119,7 @@ export const App: React.FC = () => {
   );
 };
 
-const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
+const Wizard: React.FC = () => {
   const { t } = useTranslation();
   const [relay, setRelay] = useState("");
   const [token, setToken] = useState("");
@@ -139,7 +157,6 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
         <p className="ng-hint">{t("wizard.intro")}</p>
         <label>{t("wizard.relay")}</label>
         <input autoFocus value={relay} onChange={(e) => setRelay(e.target.value)} placeholder="https://relay.example.com" spellCheck={false} />
-        <div className="ng-muted ng-small">{t("wizard.relayHint")}</div>
         <label className="ng-check">
           <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} /> {t("wizard.lan")}
         </label>
@@ -149,12 +166,10 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
             <input value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" />
           </div>
         )}
-        <div className="ng-muted ng-small">{lan ? t("wizard.lanHint") : t("wizard.lanOffHint")}</div>
         <div className="ng-two">
           <div>
             <label>{t("wizard.token")}</label>
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
-            <div className="ng-muted ng-small">{t("wizard.tokenHint")}</div>
           </div>
           <div>
             <label>{t("wizard.name")}</label>
@@ -165,9 +180,6 @@ const Wizard: React.FC<{ snap: Snapshot }> = ({ snap }) => {
         <button type="submit" className="ng-btn primary wide" disabled={busy || (!relay.trim() && !lan) || !portOk}>
           {busy ? t("wizard.working") : t("wizard.submit")}
         </button>
-        <div className="ng-muted ng-small ng-ellipsis" title={snap.dataDir}>
-          {t("wizard.dataDir", { dir: snap.dataDir })}
-        </div>
       </form>
     </div>
   );
@@ -220,7 +232,7 @@ const ApprovalHost: React.FC<{ snap: Snapshot }> = ({ snap }) => {
   const answer = (allow: boolean) => {
     const k = keyOf(a);
     setAnswered((list) => (list.includes(k) ? list : [...list, k]));
-    void api.answerApproval(a.id, allow).catch(() => {
+    void api.answerApproval(a, allow).catch(() => {
       setAnswered((list) => list.filter((x) => x !== k));
     });
   };
@@ -228,17 +240,33 @@ const ApprovalHost: React.FC<{ snap: Snapshot }> = ({ snap }) => {
   const secs = Math.max(0, Math.ceil((a.expiresAt - Date.now()) / 1000));
   return (
     <div className="ng-modal-back">
-      <div className="ng-modal" role="alertdialog">
-        <h3>{t("approval.title")}</h3>
-        <p>{t("approval.body", { who })}</p>
+      <div key={keyOf(a)} className="ng-modal ng-approval" role="alertdialog" aria-modal="true"
+        aria-labelledby="approval-title" aria-describedby="approval-body"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") answer(false);
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const buttons = e.currentTarget.querySelectorAll("button");
+            buttons[document.activeElement === buttons[0] ? 1 : 0].focus();
+          }
+        }}>
+        <h3 id="approval-title">{t(a.desktop ? "desktop.approval" : "approval.title")}</h3>
+        <p id="approval-body">{t(a.desktop ? (a.desktop.viewOnly ? "desktop.requestView" : "desktop.requestControl") : "approval.body", { who })}</p>
+        {a.desktop && (
+          <div className="ng-grant">
+            <span>{t("desktop.clipboard")} · {t(a.desktop.clipboard ? "desktop.on" : "desktop.off")}</span>
+            {a.desktop.clipboard && a.desktop.clipboardFiles && <span>{t("desktop.clipboardFiles")} · {t("desktop.on")}</span>}
+            <span>{t("desktop.audio")} · {t(a.desktop.audio ? "desktop.on" : "desktop.off")}</span>
+          </div>
+        )}
         <p className="ng-muted ng-small">{t("approval.via", { auth: t(`auth.${authKey(a.auth)}`), peer: a.peer })}</p>
         <p className="ng-small ng-warn">{t("approval.left", { secs })}</p>
         <div className="ng-modal-actions">
-          <button type="button" className="ng-btn danger" onClick={() => answer(false)}>
+          <button type="button" autoFocus={Boolean(a.desktop)} className="ng-btn danger" onClick={() => answer(false)}>
             {t("approval.deny")}
           </button>
-          <button type="button" autoFocus className="ng-btn primary" onClick={() => answer(true)}>
-            {t("approval.allow")}
+          <button type="button" autoFocus={!a.desktop} className="ng-btn primary" onClick={() => answer(true)}>
+            {t(a.desktop ? (a.desktop.viewOnly ? "desktop.allowView" : "desktop.allowControl") : "approval.allow")}
           </button>
         </div>
       </div>

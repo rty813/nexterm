@@ -36,7 +36,7 @@
 - **[Test APIs](https://rty813.github.io/nexterm/en/guide/api)** over HTTP, GraphQL, WebSocket and gRPC. Switch environments, reach private endpoints through SSH and exchange requests with Reqable.
 - **Remote files**. SFTP, SCP, FTP, FTPS, WebDAV and S3 with an Explorer-style file manager, previews, concurrent transfers and local editing with automatic upload on save.
 - **Agents and MCP**. Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops. See the [guide](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench).
-- **Remote access**. Remote Nodes, a self-hosted relay, end-to-end encrypted browser and phone access, and one-off session sharing.
+- **Remote nodes and Windows desktop sharing**. Run Nexterm Node on Windows to view or control its unlocked desktop from an RDP pane over the encrypted LAN or relay connection, without opening another RDP port. Node permissions control access, and local keyboard and mouse input takes priority. Nodes also reach local networks, shells, serial ports and Android devices, or route ordinary RDP. Nexterm supports encrypted browser and phone access and one-off session sharing. See the [Node desktop guide](https://rty813.github.io/nexterm/en/guide/node-desktop).
 - **History and extensions**. Full scrollback with whole-history search, migration from other terminal clients, themes, synchronized settings and experimental plugins.
 
 <p align="center">
@@ -48,6 +48,7 @@
 - [Documentation home](https://rty813.github.io/nexterm/en/)
 - [Install and connect](https://rty813.github.io/nexterm/en/guide/getting-started)
 - [Connections and protocols](https://rty813.github.io/nexterm/en/guide/protocols)
+- [Share a Windows Node desktop](https://rty813.github.io/nexterm/en/guide/node-desktop)
 - [AI agents and MCP](https://rty813.github.io/nexterm/en/guide/mcp)
 - [Remote nodes](https://rty813.github.io/nexterm/en/guide/remote-node)
 - [Build from source](https://rty813.github.io/nexterm/en/guide/building)
@@ -65,8 +66,13 @@ wsl
 ssh user@example.com
 ssh user@example.com:2222
 rdp://desktop.example.com
+rdp @lab-pc
+rdp @192.168.1.20:7590
+rdp 10.0.0.20 @lab-pc
 https://example.com/
 ```
+
+`rdp @lab-pc` opens the local Windows desktop shared by that Node. `rdp 10.0.0.20 @lab-pc` uses the Node to reach a separate RDP server.
 
 Use the welcome screen's **Import** action to bring in sessions from WindTerm, Xshell, MobaXterm, SecureCRT, FinalShell and `~/.ssh/config`.
 

@@ -145,7 +145,7 @@ pub struct SessionConfig {
     #[serde(default)]
     pub skip_host_key_check: bool,
     /// RDP / VNC display options.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "desktop_options")]
     pub desktop: Option<DesktopConfig>,
     /// ADB device and view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,7 +159,7 @@ pub struct SessionConfig {
     /// The collection of an API workbench session (`api/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<ApiConfig>,
-    /// Remote node (10-digit ID) the first hop goes through (`node_manager.rs`). Synced with the session.
+    /// Remote node (10-digit ID or direct IP for RDP) used by this session. Synced with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     /// A saved SSH session (its ID) this session goes through (`via.rs`): database, file and
@@ -308,24 +308,48 @@ pub struct DbTls {
     pub client_key: String,
 }
 
+// Node desktop shares use Node authentication and the same media defaults as RDP.
+fn desktop_options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DesktopConfig>, D::Error> {
+    let Some(mut value) = Option::<serde_json::Value>::deserialize(d)? else {
+        return Ok(None);
+    };
+    if let Some(fields) = value.as_object_mut().filter(|v| v.get("nodeDesktop").and_then(|v| v.as_bool()) == Some(true)) {
+        fields.insert("nla".into(), false.into());
+    }
+    serde_json::from_value(value).map(Some).map_err(serde::de::Error::custom)
+}
+
 /// RDP / VNC session options (`SessionConfig::desktop`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopConfig {
+    /// Use the authenticated Node's interactive desktop instead of dialing another host.
+    #[serde(default)]
+    pub node_desktop: bool,
+    /// Local display preference for this attempt only. Never sync it to a saved profile.
+    #[serde(skip)]
+    pub initial_monitor: Option<u32>,
+    #[serde(default)]
+    pub quality: nexterm_core::node::desktop::Quality,
+    #[serde(default = "default_max_fps")]
+    pub max_fps: u32,
+    #[serde(default)]
+    pub bandwidth_kbps: u32,
+    #[serde(default = "default_true")]
+    pub hardware_encoding: bool,
     /// RDP logon domain.
     #[serde(default)]
     pub domain: String,
-    /// Fixed desktop size (used when `resize` is "fixed").
+    /// Legacy dimensions kept for profile compatibility. Ordinary RDP uses the pane.
     #[serde(default = "default_desktop_width")]
     pub width: u16,
     #[serde(default = "default_desktop_height")]
     pub height: u16,
-    /// "fit-window": the remote desktop follows the pane size (RDP display control);
-    /// "fixed": `width` x `height`.
+    /// Preserved for older readers. Ordinary RDP always follows the pane.
     #[serde(default = "default_desktop_resize")]
     pub resize: String,
-    /// "fit" | "actual" | "stretch": how the picture is drawn in the pane (frontend only).
-    #[serde(default = "default_desktop_scale")]
+    /// "fit" or "actual". Dynamic RDP also uses fit until the requested size arrives.
+    #[serde(default = "default_desktop_scale", deserialize_with = "desktop_scale")]
     pub scale: String,
     /// RDP color depth: 16 / 24 / 32.
     #[serde(default = "default_color_depth")]
@@ -339,7 +363,7 @@ pub struct DesktopConfig {
     /// RDP: files and folders go through the clipboard too, both ways (needs `clipboard`).
     #[serde(default = "default_true")]
     pub clipboard_files: bool,
-    /// VNC: show only, never send input.
+    /// VNC and Node desktops: show only, never send input.
     #[serde(default)]
     pub view_only: bool,
     /// RDP audio: "local" (play here) | "remote" (leave on the remote computer) | "off".
@@ -355,6 +379,12 @@ pub struct DesktopConfig {
 impl Default for DesktopConfig {
     fn default() -> Self {
         Self {
+            node_desktop: false,
+            initial_monitor: None,
+            quality: Default::default(),
+            max_fps: default_max_fps(),
+            bandwidth_kbps: 0,
+            hardware_encoding: true,
             domain: String::new(),
             width: default_desktop_width(),
             height: default_desktop_height(),
@@ -371,6 +401,10 @@ impl Default for DesktopConfig {
     }
 }
 
+fn default_max_fps() -> u32 {
+    30
+}
+
 fn default_desktop_width() -> u16 {
     1920
 }
@@ -385,6 +419,11 @@ fn default_desktop_resize() -> String {
 
 fn default_desktop_scale() -> String {
     "fit".to_string()
+}
+
+fn desktop_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = String::deserialize(d)?;
+    Ok(if value == "actual" { value } else { default_desktop_scale() })
 }
 
 fn default_color_depth() -> u32 {
@@ -413,6 +452,10 @@ fn default_x11_display() -> String {
 }
 
 impl SessionConfig {
+    pub fn node_desktop(&self) -> bool {
+        self.protocol == ProtocolType::Rdp && self.desktop.as_ref().is_some_and(|d| d.node_desktop)
+    }
+
     /// Binary data type (`extra.dataType == "binary"`, WindTerm `session.dataType`):
     /// serial / raw TCP bytes are shown as a hex dump and sent without charset conversion.
     pub fn binary_data(&self) -> bool {
@@ -632,6 +675,21 @@ pub struct TerminalStatePayload {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_desktop_scaling_is_read_as_fit_without_changing_the_login_size() {
+        for policy in ["fixed", "fit-window"] {
+            for (saved, expected) in [("stretch", "fit"), ("fit", "fit"), ("actual", "actual")] {
+                let old: DesktopConfig = serde_json::from_value(serde_json::json!({
+                    "scale": saved, "resize": policy, "width": 1680, "height": 1050,
+                })).unwrap();
+                assert_eq!(old.scale, expected);
+                assert_eq!(old.resize, policy);
+                assert_eq!((old.width, old.height), (1680, 1050));
+                assert_eq!(serde_json::to_value(old).unwrap()["scale"], expected);
+            }
+        }
+    }
 
     #[test]
     fn clipboard_files_default_on_for_older_sessions() {

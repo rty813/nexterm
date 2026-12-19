@@ -106,6 +106,7 @@ input[type="checkbox"] {
 
 /* ---- layout ---- */
 .ng-shell {
+  width: 100%;
   display: grid;
   grid-template-columns: 158px 1fr;
 }
@@ -274,7 +275,7 @@ input[type="checkbox"] {
   gap: 10px 18px;
 }
 
-.ng-hero-grid .ng-field:last-child {
+.ng-hero-grid .ng-field:last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
 
@@ -453,7 +454,8 @@ input[type="checkbox"] {
   height: 22px;
 }
 
-.ng-icon:hover {
+.ng-icon:disabled { cursor: default; opacity: 0.45; }
+.ng-icon:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
@@ -462,6 +464,15 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ng-run-access {
+  flex-wrap: wrap;
+}
+
+/* The surrounding span supplies the reason when the button is unavailable. */
+.ng-run-access button:disabled {
+  pointer-events: none;
 }
 
 /* ---- sessions ---- */
@@ -514,6 +525,7 @@ input[type="checkbox"] {
   padding: 2px 4px;
   border-top: 1px solid var(--border);
 }
+.ng-streams .ng-act-cell { width: 30px; }
 
 .ng-tag-cell {
   width: 52px;
@@ -650,6 +662,30 @@ input[type="checkbox"] {
 .ng-banner.ok {
   background: color-mix(in srgb, var(--success) 12%, transparent);
   border-color: color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.ng-banner.ng-sharing {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  align-items: center;
+  border-color: color-mix(in srgb, var(--warning) 65%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-panel));
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+.ng-sharing > svg { flex: none; color: var(--warning); }
+.ng-sharing > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ng-sharing small { display: block; color: var(--fg); font-size: 12px; font-weight: 400; }
+.ng-approval { overflow-wrap: anywhere; max-height: calc(100% - 28px); overflow-y: auto; }
+.ng-grant {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 10px;
+  background: var(--bg-base);
+  border-radius: 6px;
+  font-size: 12px;
 }
 
 .ng-modal-back {

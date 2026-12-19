@@ -1,0 +1,23 @@
+[package]
+name = "nexterm-video"
+version = "0.6.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Windows Media Foundation H.264 codecs for Nexterm remote desktops"
+
+[target.'cfg(windows)'.dependencies]
+anyhow = "1"
+ironrdp-egfx = "0.5"
+libloading = "0.8"
+yuv = "0.8"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+ironrdp-core = "0.3"
+ironrdp-dvc = "0.10"

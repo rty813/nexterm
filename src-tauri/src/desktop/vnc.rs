@@ -1,19 +1,25 @@
 //! VNC pane (RFB 3.3 – 3.8 through vnc-rs): None / VNC authentication, and Apple Remote
-//! Desktop when the session has a user name. Encodings ZRLE, Tight (without JPEG),
+//! Desktop when the session has a user name. Encodings ZRLE, Tight (including JPEG),
 //! CopyRect and Raw, plus server cursor and desktop size changes.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
+use nexterm_core::node::desktop::{Quality, Tuning};
 use tokio::sync::mpsc::UnboundedReceiver;
-use vnc::{ClientKeyEvent, ClientMouseEvent, PixelFormat, VncClient, VncConnector, VncEncoding, VncError, VncEvent, X11Event};
+use tokio::time::Instant;
+use vnc::{
+    ClientKeyEvent, ClientMouseEvent, PixelFormat, TightPreferences, UpdateOptions, VncClient, VncConnector, VncEncoding,
+    VncError, VncEvent, X11Event,
+};
 
 use super::frame::{Rect, WINDOW};
 use super::{keymap, BoxFuture, Control, InputEvent, SessionCtx};
 
-/// How often to ask for the next incremental update while the pane keeps up.
-const REFRESH: Duration = Duration::from_millis(33);
+mod pacing;
+mod resize;
+use pacing::Pacer;
 
 fn friendly(err: VncError) -> anyhow::Error {
     match err {
@@ -51,7 +57,18 @@ fn input(client: &VncClient, event: X11Event) -> BoxFuture<'_, Result<(), VncErr
     Box::pin(client.input(event))
 }
 
+async fn request(ctx: &SessionCtx, client: &VncClient, pace: &mut Pacer, full: bool) -> Result<()> {
+    // Measure before dispatch. The network task can already have received a
+    // loopback or LAN response by the time the input future resumes.
+    pace.requested(Instant::now(), ctx.metrics().received());
+    input(client, if full { X11Event::FullRefresh } else { X11Event::Refresh }).await.map_err(friendly)
+}
+
 pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) -> Result<()> {
+    let settings = super::metrics::settings(&ctx.desktop);
+    settings.validate()?;
+    let mut pace = Pacer::new(settings, Instant::now(), 0);
+    let mut hints = pace.preferences();
     let (stream, _jump) = super::open_stream(ctx).await?;
     let password = ctx.session.password.clone().unwrap_or_default();
     let auth_password = password.clone();
@@ -65,6 +82,7 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
         .add_encoding(VncEncoding::DesktopSizePseudo)
         .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
         .add_encoding(VncEncoding::LastRectPseudo)
+        .set_update_options(UpdateOptions { report_updates: true, tight: Some(hints) })
         .allow_shared(true)
         .set_pixel_format(PixelFormat::rgba());
     if ctx.desktop.clipboard {
@@ -81,13 +99,19 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     .await
     .map_err(|_| anyhow!("VNC 握手超时"))?
     .map_err(friendly)?;
+    pace.requested(Instant::now(), ctx.metrics().received());
+    report(ctx, &pace);
     ctx.state("connected", None);
 
     let view_only = ctx.desktop.view_only;
     let clipboard_on = ctx.desktop.clipboard;
-    let follow_pane = ctx.desktop.resize != "fixed";
-    let mut refresh = tokio::time::interval(REFRESH);
-    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The server owns the initial desktop. Resizing is an explicit choice
+    // made on this connection after the peer advertises a compatible layout.
+    let mut resize = resize::Controller::default();
+    let mut sample = tokio::time::interval(Duration::from_secs(1));
+    sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut jpeg = false;
+    let mut need_repaint = false;
     let mut mask: u8 = 0;
     let mut pos = (0u16, 0u16);
     // Keysym sent for each held key, so its release matches even if Shift changed.
@@ -97,36 +121,109 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     loop {
         tokio::select! {
             event = recv(&client) => {
-                handle(ctx, event.map_err(friendly)?, &mut last_clip)?;
-                while let Some(event) = poll(&client).await.map_err(friendly)? {
-                    handle(ctx, event, &mut last_clip)?;
+                let mut next = Some(event.map_err(friendly)?);
+                while let Some(event) = next {
+                    match event {
+                        VncEvent::UpdateComplete(encodings) => {
+                            if !encodings.is_empty() {
+                                ctx.metrics().set_codec(&codec_name(&encodings, jpeg));
+                            }
+                            jpeg = false;
+                            pace.complete(Instant::now(), ctx.metrics().received(), !encodings.is_empty());
+                            report(ctx, &pace);
+                            if std::mem::take(&mut need_repaint) {
+                                request(ctx, &client, &mut pace, true).await?;
+                            }
+                            // Yield to keyboard and pointer events between updates.
+                            break;
+                        }
+                        VncEvent::JpegImage(r, data) => {
+                            jpeg = true;
+                            // Decode in wire order, since a following CopyRect
+                            // can refer directly to this rectangle.
+                            let pixels = if u32::from(r.width) * u32::from(r.height) >= 256 * 256 {
+                                tokio::task::spawn_blocking(move || decode_jpeg(r, &data)).await??
+                            } else {
+                                decode_jpeg(r, &data)?
+                            };
+                            handle(ctx, VncEvent::RawImage(r, pixels), &mut last_clip)?;
+                        }
+                        VncEvent::DesktopUpdate(update) => {
+                            // Accept only confirmed changes. A same-size layout
+                            // announcement must preserve the current pixels.
+                            resize.observe(ctx, update.layout.as_ref());
+                            if let Some(layout) = update.layout {
+                                let size = (u32::from(layout.width), u32::from(layout.height));
+                                if ctx.frames.size() != size {
+                                    ctx.frames.resize(size.0, size.1);
+                                    need_repaint = true;
+                                }
+                            }
+                        }
+                        VncEvent::SetResolution(screen) => {
+                            // ServerInit and legacy DesktopSize do not grant
+                            // SetDesktopSize, even after an extended layout.
+                            resize.observe(ctx, None);
+                            let size = (u32::from(screen.width), u32::from(screen.height));
+                            let old = ctx.frames.size();
+                            if old != size {
+                                ctx.frames.resize(size.0, size.1);
+                                need_repaint |= old != (0, 0);
+                            }
+                        }
+                        other => handle(ctx, other, &mut last_clip)?,
+                    }
+                    next = poll(&client).await.map_err(friendly)?;
                 }
                 ctx.frames.flush();
             }
-            _ = refresh.tick() => {
-                // Pacing by the pane: no new update requests while it is behind.
+            _ = sample.tick() => {
+                pace.sample(Instant::now(), ctx.metrics().received());
+                if hints != pace.preferences() {
+                    hints = pace.preferences();
+                    input(&client, X11Event::TightPreferences(hints)).await.map_err(friendly)?;
+                }
+                report(ctx, &pace);
+            }
+            _ = tokio::time::sleep_until(pace.deadline()) => {
+                // Backpressure also applies to the retry for a silent server.
                 if ctx.frames.in_flight() < WINDOW {
-                    input(&client, X11Event::Refresh).await.map_err(friendly)?;
+                    request(ctx, &client, &mut pace, false).await?;
+                } else {
+                    pace.defer(Instant::now());
                 }
             }
+            // Drain a queued cancellation or newer size before dispatching.
+            // Keep processing acknowledgements even with a busy input queue.
+            _ = resize.advance(ctx, &client), if rx.is_empty() || resize.in_flight() => {}
             control = rx.recv() => match control {
                 None | Some(Control::Close) => {
                     let _ = client.close().await;
                     return Ok(());
                 }
-                Some(Control::Resize { width, height, .. }) => {
-                    if follow_pane && client.desktop_layout().is_some() {
-                        let c = client.clone();
-                        // Waits for the server's answer while events keep flowing here.
-                        tokio::spawn(async move {
-                            let _ = c.resize_desktop(width, height).await;
-                        });
-                    }
-                }
+                Some(Control::Resize(target)) => resize.request(ctx, target),
                 Some(Control::Refresh { full }) => {
                     // Not paced by the pane: an MCP screenshot needs the current picture
                     // even while the pane is hidden and acknowledges nothing.
-                    input(&client, if full { X11Event::FullRefresh } else { X11Event::Refresh }).await.map_err(friendly)?;
+                    request(ctx, &client, &mut pace, full).await?;
+                }
+                Some(Control::NodeInput { .. }) => {}
+                Some(Control::Tune(settings)) => {
+                    settings.validate()?;
+                    pace = Pacer::new(settings, Instant::now(), ctx.metrics().received());
+                    let old = hints;
+                    hints = pace.preferences();
+                    if hints != old {
+                        input(&client, X11Event::TightPreferences(hints)).await.map_err(friendly)?;
+                    }
+                    // Repaint stale JPEG blocks for a deliberate switch to
+                    // lossless or higher quality. Automatic changes never
+                    // force expensive full-frame refreshes.
+                    let repaint = old.jpeg_quality.is_some()
+                        && (hints.jpeg_quality.is_none() || hints.jpeg_quality > old.jpeg_quality);
+                    request(ctx, &client, &mut pace, repaint).await?;
+                    ctx.metrics().set_tuning(settings);
+                    report(ctx, &pace);
                 }
                 Some(Control::Input(events)) => {
                     if view_only {
@@ -141,9 +238,56 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     }
 }
 
+fn report(ctx: &SessionCtx, pace: &Pacer) {
+    let p = pace.preferences();
+    ctx.metrics().set_vnc(pace.fps(), p.jpeg_quality, Some(p.compression), pace.latency_ms());
+}
+
+fn codec_name(encodings: &[VncEncoding], jpeg: bool) -> String {
+    encodings
+        .iter()
+        .filter_map(|encoding| match encoding {
+            VncEncoding::Tight if jpeg => Some("Tight JPEG"),
+            VncEncoding::Tight => Some("Tight"),
+            VncEncoding::Zrle => Some("ZRLE"),
+            VncEncoding::Trle => Some("TRLE"),
+            VncEncoding::Raw => Some("Raw"),
+            VncEncoding::CopyRect => Some("CopyRect"),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+fn decode_jpeg(rect: vnc::Rect, data: &[u8]) -> Result<Vec<u8>> {
+    use zune_jpeg::{
+        zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
+        JpegDecoder,
+    };
+    // The RFB decoder already checked bounds against the current framebuffer.
+    // Do not let a conflicting JPEG header allocate a different-sized image.
+    let (width, height) = (usize::from(rect.width), usize::from(rect.height));
+    ensure!(width > 0 && height > 0 && width * height <= 8_294_400, "VNC JPEG 更新区域过大或无效");
+    let options = DecoderOptions::default()
+        .set_max_width(width)
+        .set_max_height(height)
+        .set_strict_mode(true)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().context("VNC JPEG 图像头无效")?;
+    let info = decoder.info().context("VNC JPEG 图像缺少尺寸")?;
+    ensure!(
+        (info.width, info.height) == (rect.width, rect.height)
+            && decoder.output_buffer_size() == Some(width * height * 4),
+        "VNC JPEG 图像尺寸与更新区域不符"
+    );
+    let mut pixels = vec![0; width * height * 4];
+    decoder.decode_into(&mut pixels).context("VNC JPEG 解码失败")?;
+    Ok(pixels)
+}
+
 fn handle(ctx: &SessionCtx, event: VncEvent, last_clip: &mut String) -> Result<()> {
     match event {
-        VncEvent::SetResolution(screen) => ctx.frames.resize(u32::from(screen.width), u32::from(screen.height)),
         VncEvent::RawImage(r, data) => {
             let rect = Rect::new(u32::from(r.x), u32::from(r.y), u32::from(r.width), u32::from(r.height));
             ctx.frames.put(rect, &data, usize::from(r.width) * 4, rect.x, rect.y);
@@ -169,7 +313,6 @@ fn handle(ctx: &SessionCtx, event: VncEvent, last_clip: &mut String) -> Result<(
             }
         }
         VncEvent::Error(message) => return Err(anyhow!("{message}")).context("VNC 服务器报错"),
-        // JPEG is never offered (no quality pseudo-encoding), the rest needs nothing.
         _ => {}
     }
     Ok(())
@@ -272,6 +415,42 @@ fn to_x11(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tight_jpeg_decodes_to_exact_rectangle_rgba() {
+        use base64::Engine;
+        // Generated with Pillow: RGB (4,3), (237,19,69), quality=95, optimize=True.
+        let b64 = concat!(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYG",
+            "BwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoK",
+            "CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAADAAQDASIAAhEBAxEB/8QA",
+            "FQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAA",
+            "AAAABgn/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCZwA9aR//Z"
+        );
+        let data = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let rect = vnc::Rect { x: 800, y: 120, width: 4, height: 3 };
+        let pixels = decode_jpeg(rect, &data).unwrap();
+        assert_eq!(pixels.len(), 4 * 3 * 4);
+        for pixel in pixels.as_chunks::<4>().0 {
+            for (value, expected) in pixel.iter().zip([237, 19, 69, 255]) {
+                assert!(value.abs_diff(expected) <= 3, "unexpected colour {pixel:?}");
+            }
+        }
+        for width in [0, 3, 5] {
+            assert!(decode_jpeg(vnc::Rect { width, ..rect }, &data).is_err());
+        }
+        assert!(decode_jpeg(rect, &data[..80]).is_err());
+        assert!(decode_jpeg(rect, b"").is_err());
+    }
+
+    #[test]
+    fn reports_only_received_encodings_not_the_requested_preference() {
+        use VncEncoding::*;
+        assert_eq!(codec_name(&[Tight], false), "Tight");
+        assert_eq!(codec_name(&[Tight, CopyRect, Raw], true), "Tight JPEG + CopyRect + Raw");
+        assert_eq!(codec_name(&[Zrle, CursorPseudo], false), "ZRLE");
+        assert_eq!(codec_name(&[], false), "");
+    }
 
     fn keys(events: &[X11Event]) -> Vec<(u32, bool)> {
         events

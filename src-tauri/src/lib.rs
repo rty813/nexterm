@@ -1955,35 +1955,121 @@ fn desktop_connect(
     width: u32,
     height: u32,
     scale: u32,
+    initial_volume: Option<u8>,
+    initial_monitor: Option<u32>,
+    shared_buffers: Option<bool>,
     channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> Result<(), String> {
-    if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
-        session.password = Some(password);
-        session.credential_id = None;
-    }
     let sink: Arc<dyn crate::manager::TerminalSink> = Arc::new(TauriSink { app });
-    ctx.apply_credentials(&instance_id, &mut session, sink.as_ref())?;
+    if session.node_desktop() {
+        if let Some(desktop) = session.desktop.as_mut() {
+            desktop.initial_monitor = initial_monitor;
+        }
+    } else {
+        if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
+            session.password = Some(password);
+            session.credential_id = None;
+        }
+        ctx.apply_credentials(&instance_id, &mut session, sink.as_ref())?;
+    }
     ctx.desktops
-        .connect(instance_id, session, width, height, scale, channel, sink)
+        .connect(instance_id, session, width, height, scale, initial_volume.unwrap_or(100),
+            window, channel, shared_buffers.unwrap_or(false), sink)
         .map_err(|e| format!("{:#}", e))
 }
 
 #[tauri::command]
-fn desktop_input(ctx: State<'_, AppContext>, instance_id: String, events: Vec<desktop::InputEvent>) {
+async fn node_desktop_action(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    action: nexterm_core::node::desktop::DesktopAction,
+    input_stamp: String,
+    confirmed: Option<bool>,
+) -> Result<(), String> {
+    if !mcp::user_desktop_allowed(&instance_id) {
+        return Err("请先取回桌面控制权".into());
+    }
+    ctx.desktops.node_action(&instance_id, action, &input_stamp, confirmed.unwrap_or(false)).await
+}
+
+#[tauri::command]
+fn node_desktop_monitor(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    revision: u32,
+    monitor_id: u32,
+) -> Result<(), String> {
+    if !mcp::user_desktop_allowed(&instance_id) {
+        return Err("请先取回桌面控制权再切换显示器".into());
+    }
+    ctx.desktops.select_monitor(&instance_id, revision, monitor_id)
+}
+
+/// The WebView snapshots the original remote canvas before showing the dialog.
+/// The native dialog owns the path, never a remote title or a client-supplied path.
+#[tauri::command]
+async fn desktop_save_png(window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("PNG expected".into());
+    };
+    if data.len() > 256 * 1024 * 1024 || !data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        return Err("Invalid PNG".into());
+    }
+    let bytes = data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = chrono::Local::now().format("Nexterm-%Y%m%d-%H%M%S.png").to_string();
+        let Some(file) = window.dialog().file().set_parent(&window)
+            .set_file_name(name).add_filter("PNG", &["png"]).blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|err| err.to_string())?;
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+            return Err("Expected a .png file".into());
+        }
+        std::fs::write(path, bytes).map_err(|err| err.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+fn desktop_volume(ctx: State<'_, AppContext>, instance_id: String, volume: u8) -> Result<(), String> {
+    ctx.desktops.volume(&instance_id, volume)
+}
+
+#[tauri::command]
+fn node_desktop_quality(
+    ctx: State<'_, AppContext>,
+    instance_id: String,
+    quality: nexterm_core::node::desktop::Quality,
+    max_fps: u32,
+    bandwidth_kbps: u32,
+) -> Result<(), String> {
+    ctx.desktops.tune(
+        &instance_id,
+        nexterm_core::node::desktop::Tuning { quality, max_fps, bandwidth_kbps },
+    )
+}
+
+#[tauri::command]
+fn desktop_input(ctx: State<'_, AppContext>, instance_id: String, events: Vec<desktop::InputEvent>, input_stamp: Option<String>) {
     // An MCP agent holds the pane: the user's keyboard and mouse wait (the page drops them
     // too, but its state can lag behind).
     if !mcp::user_desktop_allowed(&instance_id) {
         return;
     }
-    ctx.desktops.input(&instance_id, events);
+    ctx.desktops.input_at(&instance_id, events, input_stamp.as_deref());
 }
 
 #[tauri::command]
-fn desktop_resize(ctx: State<'_, AppContext>, instance_id: String, width: u32, height: u32, scale: u32) {
+fn desktop_resize(ctx: State<'_, AppContext>, instance_id: String, size: Option<desktop::PaneSize>) {
     // While an agent holds the pane the remote desktop keeps its size (its screenshot
     // coordinates stay valid); the latest size applies when the pane is handed back.
     let hold = !mcp::user_desktop_allowed(&instance_id);
-    ctx.desktops.resize(&instance_id, width, height, scale, hold);
+    ctx.desktops.resize(&instance_id, size, hold);
 }
 
 #[tauri::command]
@@ -2002,8 +2088,23 @@ fn desktop_capture_keys(window: tauri::WebviewWindow, ctx: State<'_, AppContext>
 
 // An ACK may encode a large pending batch. Keep this copy off the WebView UI thread.
 #[tauri::command(async)]
-fn desktop_ack(ctx: State<'_, AppContext>, instance_id: String, seq: u32) {
-    ctx.desktops.ack(&instance_id, seq);
+fn desktop_ack(window: tauri::WebviewWindow, ctx: State<'_, AppContext>, instance_id: String, channel_id: u32, seq: u32) {
+    if let Some(frames) = ctx.desktops.webview_frames(&instance_id, channel_id, window.label()) {
+        frames.ack(seq);
+    }
+}
+
+#[tauri::command(async)]
+fn desktop_buffer_ready(window: tauri::WebviewWindow, ctx: State<'_, AppContext>, instance_id: String, channel_id: u32, buffer_id: u32) -> bool {
+    ctx.desktops.webview_frames(&instance_id, channel_id, window.label())
+        .is_some_and(|frames| frames.buffer_ready(window.label(), buffer_id))
+}
+
+#[tauri::command(async)]
+fn desktop_buffer_lost(window: tauri::WebviewWindow, ctx: State<'_, AppContext>, instance_id: String, channel_id: u32, buffer_id: u32, seq: u32) {
+    if let Some(frames) = ctx.desktops.webview_frames(&instance_id, channel_id, window.label()) {
+        frames.buffer_lost(buffer_id, seq);
+    }
 }
 
 #[tauri::command]
@@ -2569,9 +2670,16 @@ pub fn run() {
             resize_terminal,
             disconnect_terminal,
             desktop_connect,
+            node_desktop_quality,
+            desktop_volume,
+            desktop_save_png,
+            node_desktop_monitor,
+            node_desktop_action,
             desktop_input,
             desktop_resize,
             desktop_ack,
+            desktop_buffer_ready,
+            desktop_buffer_lost,
             desktop_capture_keys,
             desktop_disconnect,
             rdp_console_control,

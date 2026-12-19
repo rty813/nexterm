@@ -58,6 +58,8 @@ async fn modes_follow_the_data_directory() {
     let ctl = Controller::new(&dir);
     ctl.start().await.unwrap();
     assert_eq!(ctl.snapshot().await.mode, "setup");
+    #[cfg(windows)]
+    assert!(!ctl.can_restart().await);
     assert!(ctl.command(Request::new("status")).await.is_err());
 
     // Like `nexterm-node init` + `run` holding the lock (nothing listening on its endpoint).
@@ -67,6 +69,11 @@ async fn modes_follow_the_data_directory() {
     let other = store.lock().unwrap();
     let snap = ctl.snapshot().await;
     assert_eq!(snap.mode, "viewer");
+    #[cfg(windows)]
+    {
+        assert!(!ctl.can_restart().await);
+        assert!(!crate::elevation::profile_readable(&dir), "preflight must not create an identity");
+    }
     assert!(snap.error.is_some());
     assert_eq!(snap.config.unwrap().relay, "http://127.0.0.1:9");
     // Settings from a viewer go to node.toml for the running node to reload.
@@ -79,6 +86,11 @@ async fn modes_follow_the_data_directory() {
     drop(other);
     let snap = ctl.snapshot().await;
     assert_eq!(snap.mode, "host");
+    #[cfg(windows)]
+    {
+        assert!(ctl.can_restart().await);
+        assert!(crate::elevation::profile_readable(&dir));
+    }
     let status = snap.status.unwrap();
     assert_eq!(status.name, "from-gui");
     assert!(snap.code.is_some());
@@ -90,6 +102,7 @@ async fn modes_follow_the_data_directory() {
     assert!(ctl.devices().await.unwrap().is_empty());
 
     ctl.shutdown().await;
+    assert!(ctl.snapshot().await.status.is_none(), "late refresh cannot restart a departing GUI");
     assert!(matches!(control::call(&dir, Request::new("status")).await, Err(CallError::NotRunning)));
     assert!(store.lock().is_ok(), "lock released");
     let _ = std::fs::remove_dir_all(&dir);

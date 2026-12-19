@@ -1,0 +1,23 @@
+[package]
+name = "nexterm-node-desktop"
+version = "0.6.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "On-demand interactive desktop worker and private Node IPC"
+
+[features]
+test-pattern = ["nexterm-desktop-host/test-pattern"]
+
+[[example]]
+name = "node-pattern"
+path = "examples/node-pattern.rs"
+required-features = ["test-pattern"]
+
+[target.'cfg(windows)'.dependencies]
+anyhow = "1"
+nexterm-core = { path = "../nexterm-core" }
+nexterm-desktop-host = { path = "../nexterm-desktop-host" }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }

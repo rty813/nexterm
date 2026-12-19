@@ -4,6 +4,7 @@ import {
   formatAgo,
   formatBytes,
   formatSince,
+  nodeRunAccess,
   parseAuditLine,
   parseMinutes,
   passwordProblem,
@@ -15,6 +16,36 @@ import {
 } from "../utils/nodeHost";
 
 describe("node GUI helpers", () => {
+  it("reports the Windows host's actual run level and never substitutes the viewer's token", () => {
+    const idle = { sessions: [] };
+    expect(nodeRunAccess("host", "administrator", idle, false)).toEqual({ level: "administrator", canElevate: false, blocked: null });
+    expect(nodeRunAccess("host", "standard", idle, false)).toEqual({ level: "standard", canElevate: true, blocked: null });
+    expect(nodeRunAccess("host", "limited", idle, false)).toEqual({ level: "limited", canElevate: true, blocked: null });
+    expect(nodeRunAccess("host", "fileLimited", idle, false)).toEqual({ level: "fileLimited", canElevate: false, blocked: null });
+    expect(nodeRunAccess("viewer", "fileLimited", idle, false)).toBeNull();
+    expect(nodeRunAccess("host", null, idle, false)?.canElevate).toBe(false);
+    expect(nodeRunAccess("host", null, idle, false)?.level).toBe("unknown");
+    expect(nodeRunAccess("host", undefined, idle, false)).toBeNull();
+    expect(nodeRunAccess("viewer", "administrator", idle, false)).toBeNull();
+    expect(nodeRunAccess("setup", "standard", idle, false)).toBeNull();
+  });
+
+  it("blocks restart for unsaved edits, pending approvals and active streams", () => {
+    const session = { id: 1, auth: "device" as const, device: null, deviceName: "", peer: "peer", since: 0, rttMs: null };
+    const login = { sessions: [{ ...session, streams: [] }] };
+    expect(nodeRunAccess("host", "standard", login, false)?.blocked).toBeNull();
+    expect(nodeRunAccess("host", "limited", login, true)?.blocked).toBe("saveFirst");
+    expect(nodeRunAccess("host", "standard", null, false)?.blocked).toBe("finishSessions");
+    const approval = { ...login, pending: [{ ...session, expiresAt: 123 }] };
+    expect(nodeRunAccess("host", "limited", approval, false)?.blocked).toBe("finishSessions");
+    for (const kind of ["desktop", "pty", "files"]) {
+      const streams = [{ key: "1/1", kind, target: "", since: 0, bytesIn: 0, bytesOut: 0 }];
+      for (const level of ["standard","limited"] as const) {
+        expect(nodeRunAccess("host", level, { sessions: [{ ...session, streams }] }, false)?.blocked).toBe("finishSessions");
+      }
+    }
+  });
+
   it("parses rotation intervals like node.toml", () => {
     expect(parseMinutes("30m")).toBe(30);
     expect(parseMinutes("2h")).toBe(120);

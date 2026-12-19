@@ -43,6 +43,9 @@ pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
+    /// Present only on the separate, per-stream desktop consent request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<super::desktop::Access>,
     /// Answer with [`NodeHost::answer_approval`] (control commands `approve` / `deny`).
     pub id: u64,
     pub auth: AuthKind,
@@ -54,9 +57,9 @@ pub struct ApprovalRequest {
     pub expires_at: u64,
 }
 
-/// Told about every connection that waits for confirmation (the GUI shows a dialog, the CLI
-/// asks on its terminal). The answer comes back through [`NodeHost::answer_approval`]; whether a
-/// connection needs confirmation is `[auth] require_confirm` / `confirm_trusted` in `node.toml`.
+/// The GUI or CLI prompts for connection and desktop approvals. The owner replies
+/// through [`NodeHost::answer_approval`]. The node's auth settings only affect
+/// connection prompts. Sharing the current desktop always has its own prompt.
 pub type ApprovalHook = Arc<dyn Fn(ApprovalRequest) + Send + Sync>;
 
 /// Connections waiting for the owner.
@@ -131,6 +134,8 @@ impl Default for DirectState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<super::desktop::Access>,
     /// `<session>/<stream>`, the argument of `kill`.
     pub key: String,
     /// `tcp`, ...
@@ -213,7 +218,9 @@ pub struct DeviceSummary {
 // Internal state
 
 pub(super) struct StreamEntry {
+    pub desktop: Option<super::desktop::Access>,
     pub kind: &'static str,
+    pub pending_desktop: bool,
     pub target: String,
     pub since: u64,
     pub bytes_in: Arc<AtomicU64>,
@@ -337,6 +344,7 @@ pub(super) struct Inner {
     handshake_ms: AtomicU64,
     /// Told about connections waiting for confirmation (GUI / CLI prompt).
     approval: Mutex<Option<ApprovalHook>>,
+    pub desktop: std::sync::OnceLock<super::desktop::Provider>,
     approvals: Mutex<Approvals>,
     /// Time a connection waits for confirmation, in milliseconds.
     approval_ms: AtomicU64,
@@ -502,6 +510,7 @@ impl NodeHost {
                 pending_pw: AtomicUsize::new(0),
                 handshake_ms: AtomicU64::new(HANDSHAKE_TIMEOUT.as_millis() as u64),
                 approval: Mutex::new(None),
+                desktop: std::sync::OnceLock::new(),
                 approvals: Mutex::new(Approvals::default()),
                 approval_ms: AtomicU64::new(APPROVAL_TIMEOUT.as_millis() as u64),
             }),
@@ -574,7 +583,26 @@ impl NodeHost {
             self.inner.offline_file_roots.lock().unwrap_or_else(|e| e.into_inner()).retain(|root| {
                 cfg.default_policy.file_roots.contains(root) || cfg.password_policy.as_ref().is_some_and(|p| p.file_roots.contains(root))
             });
+            // Tightening or replacing the desktop policy also revokes pending
+            // approvals and active shares, without closing unrelated streams.
+            let desktop_policy = |p: &Policy| (p.desktop, p.desktop_clipboard, p.desktop_clipboard_files, p.desktop_audio);
+            let before: Vec<_> = st.sessions.iter().map(|(id, s)| (*id, desktop_policy(&st.policy_for(s)))).collect();
+            let confirmation_changed = st.cfg.auth.require_confirm != cfg.auth.require_confirm;
             st.cfg = cfg;
+            for (id, old) in before {
+                let s = &st.sessions[&id];
+                let policy_changed = desktop_policy(&st.policy_for(s)) != old;
+                if policy_changed || confirmation_changed {
+                    for entry in s.streams.values().filter(|e| e.kind == "desktop") {
+                        // An unanswered request must never become an automatic
+                        // grant when the checkbox changes. Active shares keep
+                        // running unless their effective permissions change.
+                        if policy_changed || entry.pending_desktop {
+                            entry.ctrl.abort("节点桌面设置已更改，请重新连接");
+                        }
+                    }
+                }
+            }
             (reconnect, direct)
         };
         if reconnect {
@@ -601,18 +629,43 @@ impl NodeHost {
         *self.inner.approval.lock().unwrap_or_else(|e| e.into_inner()) = hook;
     }
 
+    /// Installed by the interactive Windows Node before it starts accepting connections.
+    pub fn install_desktop(&self, provider: super::desktop::Provider) {
+        let _ = self.inner.desktop.set(provider);
+    }
+
     /// Connections waiting for the owner's confirmation, oldest first.
     pub fn pending_approvals(&self) -> Vec<ApprovalRequest> {
         self.inner.pending_approvals()
     }
 
-    /// Lets in (`allow`) or declines a waiting connection; `false` when it no longer waits.
+    /// Includes desktop reservations which are still starting and intentionally absent
+    /// from status(). An idle controller login by itself is not an active operation.
+    pub fn has_active_work(&self) -> bool {
+        let state = self.inner.lock();
+        state.sessions.values().any(|s| !s.streams.is_empty())
+            || !self.inner.approvals.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
+    }
+
+    /// Old viewers understand only connection approval. A generic approval
+    /// must never authorize a desktop. Denial works for either prompt.
     pub fn answer_approval(&self, id: u64, allow: bool) -> bool {
-        let entry = self.inner.approvals.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&id);
-        match entry {
-            Some((_, tx)) => tx.send(allow).is_ok(),
-            None => false,
+        self.resolve_approval(id, allow, None)
+    }
+
+    pub fn approve_desktop(&self, id: u64, access: super::desktop::Access, expires_at: u64) -> bool {
+        self.resolve_approval(id, true, Some((access, expires_at)))
+    }
+
+    fn resolve_approval(&self, id: u64, allow: bool, expected: Option<(super::desktop::Access, u64)>) -> bool {
+        let mut approvals = self.inner.approvals.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((pending, _)) = approvals.pending.get(&id) else { return false };
+        if allow && (pending.desktop.map(|scope| (scope, pending.expires_at)) != expected
+            || unix_ms() >= pending.expires_at)
+        {
+            return false;
         }
+        approvals.pending.remove(&id).is_some_and(|(_, tx)| tx.send(allow).is_ok())
     }
 
     /// Changes how long a connection waits for confirmation (tests).
@@ -750,7 +803,9 @@ impl NodeHost {
                     streams: s
                         .streams
                         .iter()
+                        .filter(|(_, e)| !e.pending_desktop)
                         .map(|(sid, e)| StreamStatus {
+                            desktop: e.desktop,
                             key: format!("{id}/{sid}"),
                             kind: e.kind.to_string(),
                             target: e.target.clone(),

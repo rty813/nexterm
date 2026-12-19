@@ -1,0 +1,83 @@
+[package]
+edition = "2024"
+rust-version = "1.94"
+name = "ironrdp-rdpsnd-native"
+version = "0.8.0"
+authors = [
+    "Devolutions Inc. <infos@devolutions.net>",
+    "Teleport <goteleport.com>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Native RDPSND playback and optional MS-RDPEAI capture backends for IronRDP"
+homepage = "https://github.com/Devolutions/IronRDP"
+readme = "README.md"
+keywords = [
+    "rdp",
+    "remote-desktop",
+    "network",
+    "client",
+    "protocol",
+]
+categories = ["network-programming"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Devolutions/IronRDP"
+resolver = "2"
+
+[features]
+aac = []
+capture = ["dep:ironrdp-rdpeai"]
+default = [
+    "opus",
+    "aac",
+]
+opus = ["dep:opus2"]
+
+[lib]
+name = "ironrdp_rdpsnd_native"
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[dependencies.cpal]
+version = "0.17"
+
+[dependencies.ironrdp-core]
+version = "0.3"
+features = ["alloc"]
+
+[dependencies.ironrdp-error]
+version = "0.2"
+features = ["std"]
+
+[dependencies.ironrdp-rdpeai]
+version = "0.2"
+optional = true
+
+[dependencies.ironrdp-rdpsnd]
+version = "0.11"
+
+[dependencies.opus2]
+version = "0.4"
+features = ["bundled"]
+optional = true
+
+[dependencies.ringbuf]
+version = "0.5"
+
+[dependencies.tracing]
+version = "0.1"
+features = ["log"]
+
+[target."cfg(windows)".dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+]

@@ -1,6 +1,6 @@
 # Remote nodes
 
-Run **Nexterm Node** on the computer attached to a serial device, then connect to it from your PC. The node also provides access to its local network, ADB devices and shell.
+Run **Nexterm Node** on another computer to reach its shell, devices and local network from Nexterm. Windows Nodes can also share their local desktop when you need to see or operate the current session on that PC.
 
 ## Choose a connection
 
@@ -11,6 +11,10 @@ Run **Nexterm Node** on the computer attached to a serial device, then connect t
 
 <DocImage src="/media/remote-node-diagram.en.png" alt="The controller reaches the node directly or through a relay, then uses devices or services on the node’s network" width="2285" height="1125" />
 
+::: tip Sharing a Windows desktop?
+See the [Node desktop quick start](/en/guide/node-desktop) for setup and connection steps.
+:::
+
 ## Start the node
 
 The Windows installer includes `nexterm-node-gui` and `nexterm-node`. In the graphical app, choose direct LAN access or enter the relay URL. For relay access, note the node ID.
@@ -19,7 +23,7 @@ The Windows installer includes `nexterm-node-gui` and `nexterm-node`. In the gra
 
 Linux command-line releases for x86_64 and aarch64 include a `nexterm-node.service` unit. Download them from [GitHub Releases](https://github.com/rty813/nexterm/releases).
 
-### Use the command line
+::: details Use the command line on Linux or a headless PC
 
 Initialize once using **one** of the following options. For LAN access on port 7590, run this command.
 
@@ -38,6 +42,7 @@ Start the node and leave it running while you use it.
 ```sh
 nexterm-node run
 ```
+:::
 
 ## Add the node in Nexterm
 
@@ -47,11 +52,18 @@ nexterm-node run
 
 RDP, VNC, database and file sessions can also select a node in their connection settings. The channel is end-to-end encrypted. The controller handles the destination protocol and authentication.
 
+
+## Windows Node desktop
+
+To view or control the Windows PC running Node, see the [Node desktop guide](/en/guide/node-desktop). Once the Node is added, type `rdp @lab-pc` in Quick Connect. To reach a different RDP server through the Node, use `rdp 10.0.0.20 @lab-pc`.
+
 ## Transfer files on a Windows node
 
 Update both Nexterm and the Windows node. In a PowerShell, CMD or default shell session on that node, right-click and choose **Open in File Browser (Node)**. **This PC** lists available drives. You can transfer files and folders, preview files, or edit locally and upload changes on save. Drop files on the terminal to upload to its current directory. If Nexterm cannot identify that directory, choose the destination in the panel and click Upload.
 
 Transfers use the same encrypted connection over LAN or relay. No additional port or SSH server is required. The controller and the node both need file protocol version 2. The existing relay needs no update. Terminals still work on older nodes, and the file browser prompts you to upgrade. This feature supports local drives and excludes WSL, Git Bash, custom commands and network shares.
+::: details File transfer scope and safety
+
 
 - Nexterm shows local staging progress and ignores duplicate drops on the same pane while staging. Choose the destination again if the connection changes. Retries and uploads from the local editor check the node's identity.
 - **This PC** and virtual parents of shared folders are for navigation only. Open a real folder to upload. Select specific files or folders to download. Whole-drive downloads are disabled.
@@ -60,7 +72,15 @@ Transfers use the same encrypted connection over LAN or relay. No additional por
 - If Windows cannot remove a backup after a successful replacement, the transfer panel shows its path. Verify the new file before removing the backup. You do not need to repeat the transfer. If Windows cannot restore the original after a failed replacement, check the backup indicated in the error.
 - Wait for the node to confirm folder deletion. Disconnecting stops further deletions. Items already removed stay deleted. Refresh the folder after reconnecting to check the result.
 
+
+:::
+
 ## Limit access
+
+Use the host configuration to restrict file roots, network ranges, ports and serial devices.
+
+::: details Edit node.toml
+
 
 Edit `node.toml` in the node data folder to restrict network ranges, ports and serial devices or disable shell access. The node reloads this configuration automatically. Handshakes and connection events appear in the rotating `node_audit.log`.
 
@@ -75,3 +95,4 @@ file_roots = ['D:\Shared', 'C:\Logs']
 - An empty or omitted `file_roots` allows local drives accessible to the node process account. With a list, browsing starts at the first available folder. The node skips and logs unavailable folders. If none are available, it denies all file access. Shared roots themselves cannot be modified and paths outside them are inaccessible.
 - These controls apply only to the file channel. Shell commands still run with the Windows permissions of the node process account. Use an account with appropriate filesystem permissions to restrict shell access.
 - File operations and paths appear in `node_audit.log`. Reconnect to refresh the permissions shown in the browser.
+:::

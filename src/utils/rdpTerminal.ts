@@ -1,6 +1,7 @@
 import { isTerminalSession, type RdpTerminalLink, type SessionConfig, type TerminalLeafNode, type WorkspaceState } from "../types/domain";
 import type { RdpConsoleStatus } from "../services/backend";
 import { allLeaves, findGroupOfPane, findLeaf, mapGroups, tabTitle } from "./layout";
+import { isNodeDesktop } from "./nodeDesktop";
 
 /** Session ids of PowerShell tabs linked to an RDP pane (`desktop::RDP_CONSOLE_PREFIX`). */
 export const RDP_CONSOLE_PREFIX = "rdp-console:";
@@ -37,7 +38,7 @@ export function linkedTab(root: WorkspaceState["root"], pane: string) {
 /** The session of a linked tab. Nothing (credentials, startup commands) is taken from the desktop session. */
 export function terminalForDesktop(root: WorkspaceState["root"], link: RdpTerminalLink): SessionConfig | null {
   const desktop = findLeaf(root, link.pane);
-  if (!desktop || desktop.status !== "connected" || desktop.session.protocol !== "rdp" || !link.console || !link.connection) return null;
+  if (!desktop || desktop.status !== "connected" || desktop.session.protocol !== "rdp" || isNodeDesktop(desktop.session) || !link.console || !link.connection) return null;
   return {
     id: RDP_CONSOLE_PREFIX + link.console, label: `${tabTitle(desktop)} · PowerShell`, group: "",
     protocol: "powershell", host: desktop.session.host, port: desktop.session.port,

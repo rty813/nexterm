@@ -12,6 +12,7 @@ Replace the sample user, host and port with your own values.
 | SSH | `ssh dev@server.example.com:2222` |
 | Remote desktop | `rdp://desktop.example.com` or `vnc://desktop.example.com` |
 | Telnet or TCP | `telnet host.example.com 2323` or `tcp://127.0.0.1:8000` |
+| Windows Node desktop | `rdp @lab-pc` or `rdp @192.168.1.20:7590` |
 | [Android devices](/en/guide/adb) | `adb` or `adb SERIAL` |
 
 ## SSH
@@ -40,7 +41,25 @@ Select a byte to see 8–64 bit integers, floats and individual bits in the data
 
 Open a desktop in a tab or a split pane. RDP supports NLA and first-use certificate checks, resizes with its pane, plays audio locally and shares text, files and folders through the clipboard. VNC supports standard servers and macOS Screen Sharing.
 
+A Windows Node can also share its currently signed-in and unlocked desktop. Type `rdp @lab-pc` in Quick Connect or choose **RDP → Node desktop**. See the [Windows Node desktop guide](/en/guide/node-desktop) for setup, permissions and controls.
+
 <DocImage src="/media/mcp-rdp.jpg" alt="An RDP desktop and terminal side by side" width="1553" height="775" />
+
+### Quality and performance {#desktop-quality}
+
+Ordinary RDP always follows the pane size, including connections routed through a node. Servers without live resizing may require a reconnect. The picture keeps its aspect ratio while the server adjusts.
+
+For Node desktops and VNC, choose a view mode in **Display settings** for this connection. Edit the session to save a default.
+
+- **Dynamic resolution** is available for controllable VNC sessions with a single screen and server support. Enabling it may resize the shared desktop.
+- **Fit to window** is the default for Node desktops and VNC. It keeps the current remote size and displays the entire picture, leaving margins if needed.
+- **Actual size** pans when the picture exceeds the window. VNC uses its current framebuffer size. Node desktops use the selected monitor's original resolution. If a quality preset reduces the Node stream, it is enlarged to that original size and may look softer. Neither mode changes the Windows display settings.
+
+All three connections share a floating toolbar. Open **Display settings → Stream statistics** to show a corner panel or a centered top bar. Display FPS and its graph count visible canvas refreshes with new content. The rate can drop to zero when the desktop is still. Expand the overlay to see resolution, codec and bandwidth. Under **Quality** in the same menu, choose **Automatic**, **Prefer speed**, **Prefer quality** or **Sharp text**. Screenshots contain only the remote picture.
+
+- **RDP** applies a preset when you confirm reconnection. This ends the current login and any linked terminal. The server decides the actual encoding and bitrate.
+- **VNC** applies presets immediately. Text mode withdraws the JPEG hint, prioritizes lossless updates and requests a full repaint. The server may ignore encoding preferences and determine its own data rate. Update wait includes time the server spends waiting for changes.
+- **[Node desktops](./remote-node)** apply presets immediately and adjust the frame rate and bandwidth automatically. Local input pauses remote control. Scaling changes only the transmitted picture and preserves the local monitor settings.
 
 ### PowerShell over RDP {#rdp-powershell}
 

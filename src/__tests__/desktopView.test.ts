@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DESKTOP } from "../types/domain";
+import { initialWindowMode, supportsDynamicResize, windowModeSettings, windowModes } from "../utils/desktopModes";
 import {
   MSG_BATCH,
   MSG_CURSOR,
   MSG_CURSOR_HIDDEN,
   MSG_RESIZE,
+  NodeInputSequence,
   clampToolbarX,
   imageBox,
   fromRemote,
   localInputAllowed,
   missingDesktopCredentials,
+  nodePointerAt,
   parseToolbarX,
   parseFrame,
   requestedSize,
@@ -50,16 +53,168 @@ describe("desktop frame messages", () => {
     expect(parseFrame(bytes([MSG_BATCH], u32(1), u16(1), u16(0), u16(0), u16(2), u16(2), [0, 0, 0, 0]))).toBeNull();
     expect(parseFrame(bytes([99]))).toBeNull();
   });
+
+  it("reads suspension resets with the same dimensions and an optional little-endian epoch", () => {
+    const same = [[MSG_RESIZE], u16(1600), u16(900)];
+    expect(parseFrame(bytes(...same, u32(4), u32(1)))).toEqual({
+      kind: "resize", width: 1600, height: 900, mediaEpoch: 2 ** 32 + 4,
+    });
+    expect(parseFrame(bytes(...same, u32(1)))).toBeNull();
+    expect(parseFrame(bytes(...same, u32(1), u32(2 ** 21)))).toBeNull();
+  });
+});
+
+describe("Node desktop suspension", () => {
+  it("keeps the previous picture hidden when the resume event beats the image channel", () => {
+    const input = new NodeInputSequence();
+    expect(input.pause(false, 2, "login/2")).toBe(true);
+    expect(input.button(0, true)).toBe(true);
+    expect(input.key("Enter", true, false)).toBe(true);
+    const before = input.generation;
+    expect(input.pause(true, 3, null, 1, true)).toBe(true);
+    expect(input.generation).toBeGreaterThan(before);
+    expect(input.pauseKind).toBe("desktop");
+    expect(input.stamp).toBeUndefined();
+    expect(input.canPaint).toBe(false);
+    expect(input.pause(false, 4, "login/4", 2, false)).toBe(true);
+    expect(input.suspended).toBe(true);
+    expect(input.stamp).toBeUndefined();
+    expect(input.key("Enter", true, false)).toBe(false);
+    expect(input.resize(1)).toBe(true);
+    expect(input.resize()).toBe(true);
+    expect(input.suspended).toBe(true);
+    expect(input.canPaint).toBe(false);
+    expect(input.resize(2)).toBe(true);
+    expect(input.pauseKind).toBeNull();
+    expect(input.stamp).toBe("login/4");
+    expect(input.canPaint).toBe(true);
+    expect(input.button(0, false)).toBe(false);
+    expect(input.key("Enter", true, true)).toBe(false);
+    expect(input.key("Enter", false, false)).toBe(false);
+    expect(input.move(1)).toBe(false);
+  });
+
+  it("paints a fresh frame behind the cover when the pointer channel is delayed", () => {
+    const input = new NodeInputSequence();
+    input.pause(false, 2, "login/2");
+    input.resize(1);
+    expect(input.pauseKind).toBe("desktop");
+    expect(input.canPaint).toBe(false);
+    expect(input.move(0)).toBe(false);
+    expect(input.stamp).toBeUndefined();
+    expect(input.pause(false, 2, "login/2")).toBe(false);
+    input.resize(2);
+    expect(input.suspended).toBe(true);
+    expect(input.canPaint).toBe(true);
+    expect(input.blocked).toBe(true);
+    expect(input.pause(true, 3, null, 1, true)).toBe(false);
+    // The local user can retain control even after the desktop is visible again.
+    expect(input.pause(true, 5, null, 2, false)).toBe(true);
+    expect(input.pauseKind).toBe("input");
+    expect(input.suspended).toBe(false);
+    expect(input.canPaint).toBe(true);
+    expect(input.move(0)).toBe(false);
+    expect(input.pause(false, 6, "login/6", 2)).toBe(true);
+    expect(input.move(0)).toBe(true);
+  });
+
+  it("ignores stale notices and image resets across repeated locks, even for viewers", () => {
+    const input = new NodeInputSequence();
+    expect(input.pause(false, 0)).toBe(true);
+    input.resize(1);
+    expect(input.pause(true, 1, null, 1, true)).toBe(true);
+    expect(input.pause(true, 1, null, 2, false)).toBe(false);
+    expect(input.pause(true, 3, null, 3, true)).toBe(true);
+    input.resize(2);
+    expect(input.canPaint).toBe(false);
+    input.resize(3);
+    expect(input.resize(2)).toBe(false);
+    expect(input.pause(false, 2, null, 2, false)).toBe(false);
+    expect(input.pauseKind).toBe("desktop");
+    input.resize(4);
+    expect(input.pause(false, 4, null, 4, false)).toBe(true);
+    expect(input.mediaEpoch).toBe(4);
+    expect(input.stamp).toBeUndefined();
+    expect(input.pauseKind).toBeNull();
+    expect(nodePointerAt({
+      instanceId: "pane", epoch: 5, mediaEpoch: 5, suspended: true, paused: true, visible: true,
+      width: 64, height: 64, remainingMs: 0, x: 16, y: 16,
+    }, true, imageBox(64, 64, 64, 64, "fit"), 64, 64)).toBeNull();
+  });
+
+  it("keeps legacy local-priority pauses visible and compatible with ordinary resizes", () => {
+    const input = new NodeInputSequence();
+    expect(input.pause(true, 1)).toBe(true);
+    expect(input.resize()).toBe(true);
+    expect(input.pauseKind).toBe("input");
+    expect(input.canPaint).toBe(true);
+    expect(input.suspended).toBe(false);
+    expect(input.pause(false, 2, "login/2")).toBe(true);
+    expect(input.pauseKind).toBeNull();
+    expect(input.stamp).toBe("login/2");
+  });
+});
+
+describe("window modes", () => {
+  it("always follows the pane on ordinary RDP, including saved fixed-size profiles", () => {
+    expect(initialWindowMode("rdp")).toBe("dynamic");
+    expect(initialWindowMode("rdp", DEFAULT_DESKTOP)).toBe("dynamic");
+    for (const resize of ["fixed", "fit-window"]) {
+      for (const scale of ["fit", "actual", "stretch"]) {
+        const saved = { resize, scale, width: 1280, height: 720 };
+        const mode = initialWindowMode("rdp", saved);
+        expect(mode).toBe("dynamic");
+        expect(windowModeSettings(mode)).toEqual({ resize: "fit-window", scale: "fit" });
+      }
+    }
+    expect(windowModes("rdp", true)).toEqual([]);
+    expect(windowModes("rdp", false)).toEqual([]);
+  });
+
+  it("normalizes retired settings and leaves new VNC and Node connections at their own size", () => {
+    for (const kind of ["node", "vnc"] as const) {
+      expect(initialWindowMode(kind, DEFAULT_DESKTOP)).toBe("fit");
+      expect(initialWindowMode(kind, { resize: "fixed", scale: "stretch" })).toBe("fit");
+      expect(initialWindowMode(kind, { resize: "fit-window", scale: "stretch" })).toBe("fit");
+      for (const scale of ["fit", "actual"] as const) {
+        expect(windowModeSettings(scale)).toEqual({ resize: "fixed", scale });
+        expect(initialWindowMode(kind, windowModeSettings(scale))).toBe(scale);
+      }
+    }
+  });
+
+  it("only offers a dynamic resolution switch for eligible VNC connections", () => {
+    expect(windowModes("vnc", true)).toEqual(["dynamic", "fit", "actual"]);
+    expect(windowModes("vnc", false)).toEqual(["fit", "actual"]);
+    expect(windowModes("node", false)).toEqual(["fit", "actual"]);
+    expect(windowModes("node", true)).toEqual(["fit", "actual"]);
+    expect(supportsDynamicResize("rdp", false)).toBe(true);
+    expect(supportsDynamicResize("node", false, true)).toBe(false);
+    expect(supportsDynamicResize("vnc", false)).toBe(false);
+    expect(supportsDynamicResize("vnc", true, true)).toBe(false);
+    expect(supportsDynamicResize("vnc", false, true)).toBe(true);
+  });
 });
 
 describe("desktop geometry", () => {
-  it("fits, stretches and shows actual size", () => {
+  it("keeps the picture proportional while resizing and at actual size", () => {
     // 1600x900 pane, 1280x1024 desktop: height limits the scale.
     const fit = imageBox(1600, 900, 1280, 1024, "fit");
     expect(fit.h).toBe(900);
     expect(fit.w).toBeCloseTo(1125);
     expect(fit.x).toBeCloseTo((1600 - 1125) / 2);
-    expect(imageBox(800, 600, 1920, 1080, "stretch")).toEqual({ x: 0, y: 0, w: 800, h: 600 });
+    for (const mode of ["dynamic", "fit"] as const) {
+      expect(imageBox(800, 600, 1920, 1080, mode)).toEqual({ x: 0, y: 75, w: 800, h: 450 });
+      expect(imageBox(800, 600, 800, 600, mode)).toEqual({ x: 0, y: 0, w: 800, h: 600 });
+    }
+    for (const mode of ["dynamic", "fit", "actual"] as const) {
+      for (const [w, h] of [[1920, 1080], [1080, 1920], [5760, 1080], [1600, 900]]) {
+        for (const dpr of [1, 1.25, 1.5, 2]) {
+          const box = imageBox(1000, 715, w, h, mode, dpr);
+          expect(box.w / box.h).toBeCloseTo(w / h, 9);
+        }
+      }
+    }
     // One remote pixel per device pixel at 150 %.
     expect(imageBox(800, 600, 1920, 1080, "actual", 1.5)).toEqual({ x: 0, y: 0, w: 1280, h: 720 });
     expect(imageBox(0, 600, 1920, 1080, "fit").w).toBe(0);
@@ -83,6 +238,9 @@ describe("desktop geometry", () => {
   it("asks for the pane size in device pixels", () => {
     expect(requestedSize(1000, 600, 1.25)).toEqual({ width: 1250, height: 750, scale: 125 });
     expect(requestedSize(50, 50, 1)).toEqual({ width: 200, height: 200, scale: 100 });
+    expect(requestedSize(5120, 2880, 1, true)).toEqual({ width: 3840, height: 2160, scale: 100 });
+    expect(requestedSize(5120, 2880, 1)).toEqual({ width: 5120, height: 2880, scale: 100 });
+    expect(requestedSize(5120, 2880, 2)).toEqual({ width: 8192, height: 4608, scale: 200 });
   });
 });
 

@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[derive(Debug)]
 pub(super) enum ClientMsg {
     SetPixelFormat(PixelFormat),
-    SetEncodings(Vec<VncEncoding>),
+    SetEncodings(Vec<VncEncoding>, Option<crate::TightPreferences>),
     FramebufferUpdateRequest(Rect, u8),
     KeyEvent(u32, bool),
     PointerEvent(u16, u16, u8),
@@ -37,7 +37,7 @@ impl ClientMsg {
                 writer.write_all(&payload).await?;
                 Ok(())
             }
-            ClientMsg::SetEncodings(encodings) => {
+            ClientMsg::SetEncodings(mut encodings, preferences) => {
                 //  +--------------+--------------+---------------------+
                 // | No. of bytes | Type [Value] | Description         |
                 // +--------------+--------------+---------------------+
@@ -52,10 +52,30 @@ impl ClientMsg {
                 // +--------------+--------------+---------------+
                 // | 4            | S32          | encoding-type |
                 // +--------------+--------------+---------------+
+                let mut hints = Vec::new();
+                if let Some(p) = preferences.filter(|_| encodings.contains(&VncEncoding::Tight)) {
+                    if let (Some(tight), Some(zrle)) = (
+                        encodings.iter().position(|e| *e == VncEncoding::Tight),
+                        encodings.iter().position(|e| *e == VncEncoding::Zrle),
+                    ) {
+                        if (tight < zrle) != p.prefer_tight {
+                            encodings.swap(tight, zrle);
+                        }
+                    }
+                    hints.push(-256 + i32::from(p.compression.min(9)));
+                    if let Some(quality) = p.jpeg_quality {
+                        hints.push(-32 + i32::from(quality.min(9)));
+                    }
+                }
+                let count = u16::try_from(encodings.len() + hints.len())
+                    .map_err(|_| VncError::General("Too many VNC encodings".into()))?;
                 let mut payload = vec![2, 0];
-                payload.extend_from_slice(&(encodings.len() as u16).to_be_bytes());
+                payload.extend_from_slice(&count.to_be_bytes());
                 for e in encodings {
-                    payload.write_u32(e.into()).await?;
+                    payload.extend_from_slice(&u32::from(e).to_be_bytes());
+                }
+                for hint in hints {
+                    payload.extend_from_slice(&hint.to_be_bytes());
                 }
                 writer.write_all(&payload).await?;
                 Ok(())

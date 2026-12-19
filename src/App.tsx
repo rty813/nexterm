@@ -36,12 +36,14 @@ import { canReuseSsh, duplicateReusesSsh } from "./utils/duplicate";
 import { dropZoneAt, type DropHint } from "./utils/dropZones";
 import { isDesktopProtocol, isLogcatSession, isTerminalSession, type LogcatPrefs } from "./types/domain";
 import { missingDesktopCredentials } from "./utils/desktopView";
+import { isNodeDesktop, withRdpQuality } from "./utils/nodeDesktop";
 import { dbPaneDirty } from "./services/dbPanes";
 import { adbDeviceLabel, adbSerialOf, adbSessionFor, logcatSessionOf } from "./utils/adbSession";
 import { AdbScreenPanel } from "./components/AdbScreenPanel";
 import { AdbDevicePanel } from "./components/AdbDevicePanel";
 import type {
   AppSettings,
+  DesktopConfig,
   ImportResult,
   ProtocolType,
   QuickCommand,
@@ -929,7 +931,7 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleReconnectPane = useCallback((paneId: string, creds?: ReconnectCredentials) => {
+  const handleReconnectPane = useCallback((paneId: string, creds?: ReconnectCredentials, rdpQuality?: DesktopConfig["quality"]) => {
     const source = findLeaf(wsRef.current.root, paneId);
     if (source?.rdpLink) {
       if (findLeaf(wsRef.current.root, source.rdpLink.pane)) activatePane(source.rdpLink.pane);
@@ -938,14 +940,16 @@ export const App: React.FC = () => {
     }
     const current = source?.session;
     if (!current) return;
-    const credentials = loginPatch(creds);
+    // A previous login prompt can still be open when the user changes a tab's target.
+    const login = isNodeDesktop(current) ? undefined : creds;
+    const credentials = loginPatch(login);
 
     setWs((prev) => ({
       ...prev,
       root: updateLeaf(prev.root, paneId, (leaf) => {
         return {
           ...leaf,
-          session: { ...leaf.session, ...credentials },
+          session: withRdpQuality({ ...leaf.session, ...credentials }, rdpQuality),
           status: "connecting",
           statusMessage: undefined,
           reconnectCount: leaf.reconnectCount + 1,
@@ -953,7 +957,7 @@ export const App: React.FC = () => {
       }),
     }));
 
-    if (creds?.remember) {
+    if (login?.remember) {
       const next = rememberPaneLogin(sessionsRef.current, current, credentials);
       if (next !== sessionsRef.current) persistSessions(next);
     }
@@ -2064,7 +2068,7 @@ export const App: React.FC = () => {
       const inXterm = Boolean(target?.closest?.(".xterm"));
       const inField = !inXterm && Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
       // Capture phase runs before DesktopPane: don't execute a local action for a remote keystroke.
-      if (locked || target?.matches("[data-desktop-input]") || target?.closest(".rdp-drive-guide")) return;
+      if (locked || target?.matches("[data-desktop-input], [data-desktop-paused]") || target?.closest(".desktop-toolbar-popover")) return;
       // Let ApiPane handle request keys before the global close-session and new-shell bindings.
       // Holding W across a session close must not then close the newly activated session.
       if (!e.repeat) lastApiKey = "";
@@ -3833,6 +3837,7 @@ export const App: React.FC = () => {
           onTestNotification={() => void backend.showNotification(t("agent.notify.done", { app: "Claude Code" }), t("agent.testNotifyBody"), "test")}
           onInstallUpdate={(info) => void installUpdateRef.current(info)}
           onClose={() => setSettingsModalOpen(false)}
+          onNodeDesktop={(id) => handleQuickConnect(`rdp @${id}`, false)}
           onSave={(next) => {
             saveSettings(next);
             setSettingsModalOpen(false);
@@ -4097,7 +4102,7 @@ export const App: React.FC = () => {
           note={(() => {
             const protocol = aiOpenRequests[0].sessionId
               ? sessions.find((s) => s.id === aiOpenRequests[0].sessionId)?.protocol
-              : parseQuickConnectInput(aiOpenRequests[0].label)?.protocol;
+              : parseQuickConnectInput(aiOpenRequests[0].label, nodeList)?.protocol;
             return protocol === "database" ? t("ai.openDbNote") : isDesktopProtocol(protocol) ? t("ai.openDesktopNote") : t("ai.openNote");
           })()}
           allowLabel={t("ai.openAllow")}

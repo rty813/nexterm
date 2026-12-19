@@ -30,6 +30,7 @@ impl OpenHandler for TestNode {
             let host = match &req {
                 OpenRequest::Tcp { host, .. } => host.clone(),
                 OpenRequest::Pty { .. } => "pty".into(),
+                OpenRequest::Desktop { .. } => "flood".into(),
                 _ => return Err(OpenErr::new(OpenErr::UNSUPPORTED, "不支持")),
             };
             let (local, mut remote) = tokio::io::duplex(64 * 1024);
@@ -125,6 +126,49 @@ fn pair_with(c: MuxConfig) -> Pair {
 
 fn pair() -> Pair {
     pair_with(cfg())
+}
+
+#[tokio::test]
+async fn desktop_budget_preserves_interactive_traffic_and_credit() {
+    use crate::node::desktop::{Access, DesktopRequest, Stats};
+    let p = pair();
+    let req = OpenRequest::Desktop {
+        request: DesktopRequest {
+            initial_monitor: None,
+            local_priority: true,
+            access: Access { view_only: true, clipboard: false, clipboard_files: false, audio: false },
+            tuning: Default::default(),
+            hardware_encoding: true,
+        },
+    };
+    let (mut video, _) = p.ctl.open(req).await.unwrap();
+    let id = video.id();
+    eventually(|| p.node.stats().link_inflight == 16 * 1024).await;
+    let ctrl = CtrlSender::new(p.node.shared.clone(), id);
+    ctrl.send(&Ctrl::DesktopStats {
+        stats: Stats { target_kbps: 1450, rtt_ms: 0, ..Default::default() },
+    }).unwrap();
+    assert_eq!(p.node.shared.lock().streams[&id].desktop_budget, 16 * 1024);
+    ctrl.send(&Ctrl::DesktopStats {
+        stats: Stats { target_kbps: 256, rtt_ms: 80, ..Default::default() },
+    }).unwrap();
+    let mut buffer = vec![0; 16 * 1024];
+    video.read_exact(&mut buffer).await.unwrap();
+    assert!(buffer.iter().all(|b| *b == 7));
+    eventually(|| p.node.stats().link_inflight == 8 * 1024).await;
+    ctrl.send(&Ctrl::DesktopStats {
+        stats: Stats { target_kbps: 5000, rtt_ms: 100, ..Default::default() },
+    }).unwrap();
+    eventually(|| p.node.stats().link_inflight == 100_000).await;
+    let (mut echo, _) = p.ctl.open(tcp("echo")).await.unwrap();
+    echo.write_all(b"input").await.unwrap();
+    tokio::time::timeout(T, echo.read_exact(&mut buffer[..5])).await.unwrap().unwrap();
+    assert_eq!(&buffer[..5], b"input");
+    drop(video);
+    eventually(|| p.node.stats().link_inflight == 0).await;
+    assert_eq!(p.node.shared.lock().desktop_id, None);
+    drop(echo);
+    p.ctl.close("done");
 }
 
 async fn eventually(mut f: impl FnMut() -> bool) {

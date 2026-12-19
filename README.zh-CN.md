@@ -36,7 +36,7 @@
 - **[API 调试](https://rty813.github.io/nexterm/guide/api)** 支持 HTTP、GraphQL、WebSocket 和 gRPC。在同一会话里切换环境、经由 SSH 访问内网接口，也可以导入和导出 Reqable 请求。
 - **远程文件**：SFTP、SCP、FTP、FTPS、WebDAV 和 S3，提供资源管理器式文件管理器、预览、并发传输，以及本地编辑后自动回传。
 - **Agent 与 MCP** 支持按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。内置 MCP 服务器可在审批后操作终端、文件、数据库和远程桌面，详见[使用指南](https://rty813.github.io/nexterm/guide/mcp#agent-工作台)。
-- **远程访问**：远程节点、自建中继、端到端加密的手机 / 浏览器访问，以及一次性会话分享。
+- **远程节点与 Windows 桌面共享**：在 Windows 电脑运行 Nexterm Node，通过加密局域网或中继连接，在 RDP 窗格中查看或控制当前已解锁的桌面，无需额外开放 RDP 端口。桌面权限由 Node 管理，现场键鼠操作始终优先。节点也能访问所在网络、Shell、串口和 Android 设备，或转发普通 RDP 连接。Nexterm 还支持加密的手机 / 浏览器访问和一次性会话分享。详见[节点桌面指南](https://rty813.github.io/nexterm/guide/node-desktop)。
 - **历史与扩展**：完整终端回滚和全历史搜索，支持从其他终端迁移、主题、自定义同步设置和实验性插件。
 
 <p align="center">
@@ -48,6 +48,7 @@
 - [文档首页](https://rty813.github.io/nexterm/)
 - [安装与首次连接](https://rty813.github.io/nexterm/guide/getting-started)
 - [连接与协议](https://rty813.github.io/nexterm/guide/protocols)
+- [共享 Windows 节点桌面](https://rty813.github.io/nexterm/guide/node-desktop)
 - [AI Agent 与 MCP](https://rty813.github.io/nexterm/guide/mcp)
 - [远程节点](https://rty813.github.io/nexterm/guide/remote-node)
 - [从源码构建](https://rty813.github.io/nexterm/guide/building)
@@ -65,8 +66,13 @@ wsl
 ssh user@example.com
 ssh user@example.com:2222
 rdp://desktop.example.com
+rdp @lab-pc
+rdp @192.168.1.20:7590
+rdp 10.0.0.20 @lab-pc
 https://example.com/
 ```
+
+`rdp @lab-pc` 打开该节点共享的 Windows 本机桌面。`rdp 10.0.0.20 @lab-pc` 则通过节点连接另一台 RDP 主机。
 
 如果已有 WindTerm、Xshell、MobaXterm、SecureCRT、FinalShell 或 `~/.ssh/config` 中的会话，可以在欢迎页点击 **导入**。
 

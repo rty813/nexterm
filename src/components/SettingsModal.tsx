@@ -16,6 +16,7 @@ import { RemoteSettingsEditor } from "./SettingsRemote";
 import { NodeSettingsEditor } from "./SettingsNodes";
 import { SyncSettingsEditor } from "./SettingsSync";
 import { useCloseGuard } from "./useCloseGuard";
+import { confirmAsk } from "../utils/confirm";
 import { FontFamilyField } from "./FontFamilyField";
 import { NumberInput } from "./NumberInput";
 import { ThemeSettings } from "./SettingsTheme";
@@ -43,6 +44,7 @@ interface SettingsModalProps {
   customThemes: ThemeDefinition[];
   onSaveThemes: (list: ThemeDefinition[]) => Promise<void>;
   onClose: () => void;
+  onNodeDesktop: (node: string) => void;
   onSave: (next: AppSettings) => void;
   /** Open on a given tab (e.g. "toolbar" from the toolbar's context menu). */
   initialTab?: SettingsTab;
@@ -67,6 +69,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   customThemes,
   onSaveThemes,
   onClose,
+  onNodeDesktop,
   onSave,
   initialTab = "general",
   navigationVersion = 0,
@@ -141,7 +144,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     language: settings.language || "zh-CN",
   });
   const [initialJson] = useState(() => JSON.stringify(draft));
-  const { requestClose, prompt } = useCloseGuard(JSON.stringify(draft) !== initialJson, onClose);
+  const dirty = JSON.stringify(draft) !== initialJson;
+  const { requestClose, prompt } = useCloseGuard(dirty, onClose);
+  const openDesktop = async (node: string) => {
+    if (dirty && !await confirmAsk(t("nodes.desktop.discard"))) return;
+    onClose();
+    onNodeDesktop(node);
+  };
 
   return (
     <div className="modal-backdrop" onMouseDown={requestClose}>
@@ -275,7 +284,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === "logs" && <LogTransferSettings draft={draft} onChange={setDraft} />}
           {tab === "xserver" && <XServerSettingsEditor draft={draft} onChange={setDraft} />}
           {tab === "remote" && <RemoteSettingsEditor draft={draft} onChange={setDraft} saved={settings} />}
-          {tab === "nodes" && <NodeSettingsEditor saved={settings} />}
+          {tab === "nodes" && <NodeSettingsEditor saved={settings} onDesktop={openDesktop} />}
           {tab === "sync" && (
             <SyncSettingsEditor
               draft={draft}

@@ -13,9 +13,9 @@
 //!   [`MuxConfig::credit_threshold`] (64 KB) or has drained its buffer. Across the link
 //!   at most [`MuxConfig::link_inflight_cap`] (4 MB) of sent-but-uncredited bytes are
 //!   allowed, which keeps our backlog at the relay well below its 8 MB client limit.
-//! - Scheduling: small control frames (OPEN*, CREDIT, RPC, PING, ...) go first, then one
-//!   frame per stream per turn, round robin. Per-stream frames (DATA, CTRL, EOF, CLOSE)
-//!   keep their order.
+//! - Scheduling: small control frames (OPEN*, CREDIT, RPC, PING, ...) go first. A
+//!   desktop link favors short interactive messages between fair round-robin turns.
+//!   Per-stream frames (DATA, CTRL, EOF, CLOSE) keep their order.
 //! - When the link dies every stream, pending OPEN and RPC fails with
 //!   [`MuxConfig::lost_message`].
 
@@ -195,7 +195,33 @@ enum Phase {
     Open,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Traffic {
+    Interactive,
+    Normal,
+    Desktop,
+    File,
+}
+
+impl Traffic {
+    fn for_request(req: &OpenRequest) -> Self {
+        match req {
+            OpenRequest::Desktop { .. } => Self::Desktop,
+            OpenRequest::Pty { .. } | OpenRequest::Serial { .. } => Self::Interactive,
+            OpenRequest::Files { .. } => Self::File,
+            _ => Self::Normal,
+        }
+    }
+}
+
 struct StreamState {
+    traffic: Traffic,
+    /// State rather than history. Keep one pending pointer notice per
+    /// desktop, independent of buffered video, never before OPEN_OK.
+    pointer: Option<Vec<u8>>,
+    // A soft limit inside (and independent of) the negotiated CREDIT window.
+    // Transmission of a whole IDR need not occupy all available TCP buffers.
+    desktop_budget: u32,
     phase: Phase,
     /// A [`NodeStream`] for this id exists.
     handle_live: bool,
@@ -223,8 +249,14 @@ struct StreamState {
 }
 
 impl StreamState {
-    fn new(phase: Phase, window: u32, ctrl_tx: mpsc::UnboundedSender<Ctrl>) -> Self {
+    fn new(phase: Phase, window: u32, ctrl_tx: mpsc::UnboundedSender<Ctrl>, request: &OpenRequest) -> Self {
         StreamState {
+            traffic: Traffic::for_request(request),
+            pointer: None,
+            // Until the first frame is acknowledged we don't know the route.
+            // A large IDR must not delay the first RPC by several seconds on
+            // a 256 kbps uplink. Two chunks overlap delivery and credit.
+            desktop_budget: 16 * 1024,
             phase,
             handle_live: false,
             handle_dropped: false,
@@ -259,6 +291,8 @@ impl StreamState {
 
 struct Inner {
     window: u32,
+    fast_turn: bool,
+    desktop_id: Option<u32>,
     streams: HashMap<u32, StreamState>,
     rr: VecDeque<u32>,
     prio: VecDeque<Vec<u8>>,
@@ -301,6 +335,7 @@ impl Inner {
             return;
         }
         st.released = true;
+        st.pointer = None;
         st.outbox.clear();
         let outstanding = (window - st.send_window) as usize;
         self.link_inflight -= outstanding;
@@ -311,15 +346,43 @@ impl Inner {
 
     fn remove(&mut self, id: u32) {
         self.release(id);
+        if self.desktop_id == Some(id) {
+            self.desktop_id = None;
+            for other in self.streams.values_mut() {
+                if let Some(w) = other.write_waker.take() {
+                    w.wake();
+                }
+            }
+        }
         if let Some(mut st) = self.streams.remove(&id) {
             st.wake_all();
         }
     }
 
-    /// The next frame to send: control frames first, then one per stream, round robin.
+    /// Alternate a preferred small interaction with an ordinary fair turn.
+    /// Never change order inside an encrypted RDP (or any other) stream.
     fn next_frame(&mut self) -> Option<Vec<u8>> {
         if let Some(f) = self.prio.pop_front() {
             return Some(f);
+        }
+        if let Some(frame) = self.desktop_id.and_then(|id| self.streams.get_mut(&id)).and_then(|st| st.pointer.take()) {
+            return Some(frame);
+        }
+        if self.desktop_id.is_some() && self.rr.len() > 1 {
+            if self.fast_turn {
+                let fast = self.rr.iter().position(|id| self.streams.get(id).is_some_and(|s| {
+                    s.outbox.front().is_some_and(|(kind, bytes)| {
+                        *kind != Kind::Data || (s.traffic != Traffic::File && bytes.len() <= 1500)
+                            || s.traffic == Traffic::Interactive
+                    })
+                }));
+                if let Some(i) = fast {
+                    if let Some(id) = self.rr.remove(i) {
+                        self.rr.push_front(id);
+                    }
+                }
+            }
+            self.fast_turn = !self.fast_turn;
         }
         while let Some(id) = self.rr.pop_front() {
             let Some(st) = self.streams.get_mut(&id) else { continue };
@@ -421,6 +484,13 @@ impl Shared {
                 None => Poll::Ready(Ok(())),
             };
         };
+        // After an abrupt close, buffered desktop input and screen data no
+        // longer belong to an active share. Other streams can drain as usual.
+        if st.traffic == Traffic::Desktop {
+            if let Some(msg) = st.peer_closed.as_ref().or(inner.dead.as_ref()) {
+                return Poll::Ready(Err(io_err(io::ErrorKind::ConnectionAborted, msg)));
+            }
+        }
         if st.recv_buffered > 0 {
             let mut n = 0;
             while buf.remaining() > 0 {
@@ -438,6 +508,7 @@ impl Shared {
             st.recv_buffered -= n;
             st.unacked += n as u32;
             let can_credit = st.peer_closed.is_none() && inner.dead.is_none();
+            let threshold = if st.traffic == Traffic::Desktop { threshold.min(4 * 1024) } else { threshold };
             if can_credit && (st.unacked >= threshold || (st.recv_buffered == 0 && st.unacked > 0)) {
                 let c = st.unacked;
                 st.unacked = 0;
@@ -480,9 +551,15 @@ impl Shared {
             return Poll::Ready(Ok(0));
         }
         let link_room = self.cfg.link_inflight_cap.saturating_sub(inner.link_inflight);
-        let n = buf.len().min(self.cfg.max_frame).min(st.send_window as usize).min(link_room);
+        let (chunk, soft_window) = match st.traffic {
+            Traffic::Desktop => (8192.min(st.desktop_budget as usize / 2), st.desktop_budget),
+            Traffic::File if inner.desktop_id.is_some() => (8192, 64 * 1024),
+            _ => (self.cfg.max_frame, self.cfg.window),
+        };
+        let room = soft_window.min(self.cfg.window).saturating_sub(self.cfg.window - st.send_window);
+        let n = buf.len().min(self.cfg.max_frame).min(chunk).min(room as usize).min(link_room);
         if n == 0 {
-            if st.send_window == 0 {
+            if room == 0 {
                 st.write_waker = Some(cx.waker().clone());
             } else {
                 inner.link_waiters.push(cx.waker().clone());
@@ -557,14 +634,35 @@ impl Shared {
         self.out.notify_one();
     }
 
+    pub(super) fn closed(&self, id: u32) -> bool {
+        let g = self.lock();
+        g.dead.is_some() || g.streams.get(&id).is_none_or(|s| s.peer_closed.is_some() || s.close_queued)
+    }
+
     pub(super) fn send_ctrl(&self, id: u32, ctrl: &Ctrl) -> Result<(), MuxError> {
         let mut g = self.lock();
         if let Some(d) = &g.dead {
             return Err(MuxError::LinkLost(d.clone()));
         }
-        let Some(st) = g.streams.get(&id) else { return Err(MuxError::StreamClosed) };
+        let Some(st) = g.streams.get_mut(&id) else { return Err(MuxError::StreamClosed) };
         if st.peer_closed.is_some() || st.close_queued {
             return Err(MuxError::StreamClosed);
+        }
+        if matches!(ctrl, Ctrl::DesktopPointer { .. }) && st.traffic == Traffic::Desktop {
+            st.pointer = Some(proto::encode_json(Kind::Ctrl, id, ctrl));
+            drop(g);
+            self.out.notify_one();
+            return Ok(());
+        }
+        if let Ctrl::DesktopStats { stats } = ctrl {
+            if stats.target_kbps > 0 && st.traffic == Traffic::Desktop {
+                // About one bandwidth-delay product plus a small scheduling margin.
+                // A congested sample must not grow the queue without a bound.
+                let horizon = stats.rtt_ms.clamp(48, 180) + 60;
+                let ceiling = if stats.rtt_ms == 0 { 16 * 1024 } else { 192 * 1024 };
+                st.desktop_budget = (stats.target_kbps.saturating_mul(horizon) / 8).clamp(8 * 1024, ceiling);
+                if let Some(w) = st.write_waker.take() { w.wake(); }
+            }
         }
         g.queue_out(id, Kind::Ctrl, proto::encode_json(Kind::Ctrl, id, ctrl));
         drop(g);
@@ -655,6 +753,9 @@ impl Shared {
                         let ok = result.is_ok();
                         if ok {
                             st.phase = Phase::Open;
+                            if st.traffic == Traffic::Desktop {
+                                g.desktop_id = Some(id);
+                            }
                         } else {
                             g.streams.remove(&id);
                         }
@@ -780,7 +881,7 @@ impl Shared {
                 }
             };
             let window = g.window;
-            g.streams.insert(id, StreamState::new(Phase::Pending { cancelled: false }, window, ctrl_tx));
+            g.streams.insert(id, StreamState::new(Phase::Pending { cancelled: false }, window, ctrl_tx, &req));
             drop(g);
             let ctx = OpenContext { stream: id, ctrl_rx, ctrl: CtrlSender::new(self.clone(), id) };
             let shared = self.clone();
@@ -814,9 +915,13 @@ impl Shared {
             Ok(opened) => {
                 st.phase = Phase::Open;
                 st.handle_live = true;
+                let desktop = st.traffic == Traffic::Desktop;
                 if !st.outbox.is_empty() && !st.in_rr {
                     st.in_rr = true;
                     g.rr.push_back(id);
+                }
+                if desktop {
+                    g.desktop_id = Some(id);
                 }
                 g.prio.push_back(proto::encode_json(Kind::OpenOk, id, &OpenOk { info: opened.info.clone() }));
                 drop(g);
@@ -984,6 +1089,8 @@ impl Mux {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 window: cfg.window,
+                fast_turn: true,
+                desktop_id: None,
                 streams: HashMap::new(),
                 rr: VecDeque::new(),
                 prio: VecDeque::new(),
@@ -1052,7 +1159,7 @@ impl Mux {
             let id = g.next_id;
             g.next_id += 2;
             let window = g.window;
-            g.streams.insert(id, StreamState::new(Phase::Opening(Some(reply_tx)), window, ctrl_tx));
+            g.streams.insert(id, StreamState::new(Phase::Opening(Some(reply_tx)), window, ctrl_tx, &req));
             g.prio.push_back(proto::encode_json(Kind::Open, id, &req));
             id
         };

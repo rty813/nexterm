@@ -20,7 +20,7 @@ use nexterm_core::node::control::{self, CallError, Request};
     name = "nexterm-node",
     version,
     about = "Nexterm 远程节点：让信任的 Nexterm 客户端经中继使用本机的网络和设备",
-    after_help = "新连接默认需要确认（node.toml [auth] require_confirm）；默认开放全部权限，需要限制时可手动编辑 node.toml 的 [default_policy]。"
+    after_help = "新连接默认需要确认（node.toml [auth] require_confirm）。Windows 桌面共享默认关闭，启用后的确认弹窗同样由 require_confirm 控制。资源权限可在 node.toml 的 [default_policy] 中配置。"
 )]
 struct Cli {
     /// 数据目录（默认：Windows 为 %ProgramData%\Nexterm Node，不可写时用 %LOCALAPPDATA%\Nexterm Node；
@@ -84,10 +84,23 @@ enum Cmd {
     },
     /// 列出等待确认的连接
     Pending,
-    /// 允许一个等待确认的连接
+    /// 允许一个等待确认的节点登录
     Approve {
         /// 请求编号（见 pending）
         id: u64,
+    },
+    /// 按 pending 显示的权限和有效期确认一次桌面共享
+    ApproveDesktop {
+        id: u64,
+        expires_at: u64,
+        #[arg(long)]
+        control: bool,
+        #[arg(long)]
+        clipboard: bool,
+        #[arg(long, requires = "clipboard")]
+        clipboard_files: bool,
+        #[arg(long)]
+        audio: bool,
     },
     /// 拒绝一个等待确认的连接
     Deny {
@@ -109,6 +122,10 @@ enum PasswordCmd {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(code) = nexterm_node_desktop::worker_entry() {
+        return code;
+    }
     let cli = Cli::parse();
     let dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -214,6 +231,18 @@ async fn run_cmd(cmd: Cmd, dir: &Path) -> Result<(), String> {
             print_pending(&list);
             Ok(())
         }
+        Cmd::ApproveDesktop { id, expires_at, control, clipboard, clipboard_files, audio } => {
+            let access = nexterm_core::node::desktop::Access { view_only: !control, clipboard, clipboard_files, audio };
+            let req = Request {
+                arg: Some(id.to_string()),
+                desktop: Some(access),
+                expires_at: Some(expires_at),
+                ..Request::new("approve_desktop")
+            };
+            remote_or_offline(dir, req, false).await?;
+            println!("已允许本次{}。", access.label(false));
+            Ok(())
+        }
         Cmd::Approve { id } | Cmd::Deny { id } => {
             let allow = matches!(cmd, Cmd::Approve { .. });
             let req = Request { arg: Some(id.to_string()), ..Request::new(if allow { "approve" } else { "deny" }) };
@@ -232,7 +261,11 @@ fn describe_request(r: &ApprovalRequest) -> String {
         "device" => "信任设备",
         other => other,
     };
-    format!("{who}，{auth}")
+    if let Some(access) = r.desktop {
+        format!("{who}，{auth}，请求{}", access.label(false))
+    } else {
+        format!("{who}，{auth}")
+    }
 }
 
 fn print_pending(list: &[ApprovalRequest]) {
@@ -247,8 +280,15 @@ fn print_pending(list: &[ApprovalRequest]) {
     for r in list {
         let left = r.expires_at.saturating_sub(now) / 1000;
         println!("  [{}] {}，剩 {left} 秒", r.id, describe_request(r));
+        if let Some(access) = r.desktop {
+            println!("    nexterm-node approve-desktop {} {}{}{}{}{}", r.id, r.expires_at,
+                if access.view_only { "" } else { " --control" },
+                if access.clipboard { " --clipboard" } else { "" },
+                if access.clipboard_files { " --clipboard-files" } else { "" },
+                if access.audio { " --audio" } else { "" });
+        }
     }
-    println!("用 nexterm-node approve <编号> 允许，deny <编号> 拒绝。");
+    println!("节点登录用 approve <编号>，桌面共享请核对上方的授权范围。用 deny <编号> 拒绝任一请求。");
 }
 
 /// "新连接需要确认" for `run`: asks on the terminal when there is one; otherwise the owner
@@ -271,7 +311,11 @@ fn terminal_approval(host: NodeHost) -> ApprovalHook {
                 return;
             }
             let allow = matches!(line.trim(), "y" | "Y" | "yes" | "是");
-            if host.answer_approval(req.id, allow) {
+            let accepted = match (allow, req.desktop) {
+                (true, Some(scope)) => host.approve_desktop(req.id, scope, req.expires_at),
+                _ => host.answer_approval(req.id, allow),
+            };
+            if accepted {
                 eprintln!("[node] {}连接请求 [{}]", if allow { "已允许" } else { "已拒绝" }, req.id);
             } else {
                 eprintln!("[node] 连接请求 [{}] 已结束（超时或对方已断开）", req.id);
@@ -332,11 +376,16 @@ async fn run(dir: &Path) -> Result<(), String> {
     let store = NodeStore::new(dir);
     let _lock = store.lock()?;
     let host = NodeHost::open(store)?;
+    #[cfg(windows)]
+    host.install_desktop(nexterm_node_desktop::open);
     let ctl = control::serve(host.clone(), dir).await?;
     eprintln!("[node] 数据目录：{}", dir.display());
+    let interactive = std::io::stdin().is_terminal();
+    if interactive {
+        host.set_approval(Some(terminal_approval(host.clone())));
+    }
     if host.config().auth.require_confirm {
-        if std::io::stdin().is_terminal() {
-            host.set_approval(Some(terminal_approval(host.clone())));
+        if interactive {
             eprintln!("[node] 新连接需要确认：有连接请求时会在这里询问（也可在另一个窗口用 nexterm-node approve <编号>）");
         } else {
             eprintln!(

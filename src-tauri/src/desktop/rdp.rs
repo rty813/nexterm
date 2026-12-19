@@ -4,7 +4,7 @@
 //! - Security: TLS, or TLS + NLA (CredSSP / NTLM) when the session asks for it. The server
 //!   certificate is trusted on first use (`certs.rs`).
 //! - Picture: decoded into IronRDP's RGBA image, changed rectangles copied to `FrameOut`.
-//! - Resize: "fit-window" sessions follow the pane through the display control channel.
+//! - Ordinary RDP follows the pane over Display Control. Shared desktops keep their native layout.
 //! - Clipboard: IronRDP's Windows backend syncs the system clipboard (text, images and,
 //!   unless turned off, files and folders in both directions).
 //! - Audio: played locally through WASAPI (`ironrdp-rdpsnd-native`) when asked for, on the
@@ -20,12 +20,12 @@ use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::{ConnectionResult, ConnectorResult, Credentials, DesktopSize, ServerName};
 use ironrdp_core::WriteBuf;
 use ironrdp_displaycontrol::client::DisplayControlClient;
-use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
+use ironrdp_egfx::client::GraphicsPipelineClient;
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
 use ironrdp_pdu::input::fast_path::FastPathInputEvent;
 use ironrdp_pdu::rdp::capability_sets::{client_codecs_capabilities, MajorPlatformType};
-use ironrdp_pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
+use ironrdp_pdu::rdp::client_info::{CompressionType, TimezoneInfo};
 use ironrdp_rdpsnd::client::{RdpsndDvcState, DVC_CHANNEL_NAME, LOSSY_DVC_CHANNEL_NAME};
 use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
@@ -39,7 +39,10 @@ use crate::models::{DesktopConfig, SessionConfig};
 
 use super::console::Launch;
 use super::frame::{Rect, Region};
-use super::{certs, keymap, Control, InputEvent, SessionCtx, SyncStream};
+use super::{certs, keymap, Control, InputEvent, PaneSize, Priority, SessionCtx, SyncStream};
+
+mod graphics;
+mod priority;
 
 trait AsyncReadWrite: AsyncRead + AsyncWrite {}
 impl<T: AsyncRead + AsyncWrite> AsyncReadWrite for T {}
@@ -108,11 +111,21 @@ fn friendly<E: std::error::Error>(err: E) -> anyhow::Error {
     }
 }
 
-pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) -> Result<()> {
-    let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<ClipboardMessage>();
+pub(super) async fn run(ctx: &mut SessionCtx, rx: UnboundedReceiver<Control>) -> Result<()> {
+    let share = if ctx.session.node_desktop() {
+        Some(super::node::open(ctx).await?)
+    } else {
+        None
+    };
+    run_with(ctx, rx, share).await
+}
+
+pub(super) async fn run_with(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>, mut share: Option<super::node::Share>) -> Result<()> {
+    let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<priority::ClipboardEvent>();
     #[cfg(windows)]
     let clipboard = if ctx.desktop.clipboard {
-        match clip::start(clip_tx.clone(), ctx.desktop.clipboard_files) {
+        let priority = ctx.session.node_desktop().then(|| ctx.local_priority());
+        match clip::start(clip_tx.clone(), ctx.desktop.clipboard_files, priority) {
             Ok(c) => Some(c),
             Err(err) => {
                 eprintln!("[rdp] clipboard unavailable: {err:#}");
@@ -124,13 +137,23 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
     };
     drop(clip_tx);
 
-    let (mut width, mut height) = (ctx.width, ctx.height);
+    let mut requested = PaneSize {
+        width: ctx.width,
+        height: ctx.height,
+        scale: if ctx.session.node_desktop() { 0 } else { ctx.scale },
+    };
     // A Microsoft account typed as a bare e-mail: NTLM needs it as `MicrosoftAccount\e-mail`
     // (mstsc gets there through Negotiate). Tried as typed first, so AD users who log on with
     // their UPN (alice@corp.example) keep working.
     let mut ms_account = false;
     loop {
-        let (stream, _jump) = super::open_stream(ctx).await?;
+        let (stream, _jump, pin, mut events, credentials) = if ctx.session.node_desktop() {
+            let share = share.take().context("节点桌面通道已结束，请重新连接")?;
+            (share.stream, None, Some(share.fingerprint), Some(share.events), Some(share.credentials))
+        } else {
+            let (stream, guard) = super::open_stream(ctx).await?;
+            (stream, guard, None, None, None)
+        };
         // Borrowed only while building (the factory is not Sync, so no reference may live
         // across an await).
         #[cfg(windows)]
@@ -139,8 +162,19 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
         let factory = None;
         // A new login starts without a console.
         ctx.console.stop();
-        let connector = build_connector(&ctx.session, &ctx.desktop, DesktopSize { width, height }, ctx.scale, ms_account, factory, &ctx.console);
-        let (result, framed) = match boxed(connect(ctx, stream, connector)).await {
+        let channels = Channels {
+            clipboard: factory,
+            console: &ctx.console,
+            metrics: ctx.metrics(),
+            volume: super::lock(&ctx.live).volume.new_login(),
+        };
+        let size = DesktopSize { width: requested.width, height: requested.height };
+        let mut connector = build_connector(&ctx.session, &ctx.desktop, size, requested.scale, ms_account, channels);
+        if let Some(credentials) = credentials {
+            connector.config.credentials = credentials;
+            connector.config.autologon = true;
+        }
+        let (result, framed) = match boxed(connect(ctx, stream, connector, pin.as_deref())).await {
             Ok(ok) => ok,
             Err(err) if !ms_account && may_be_ms_account(ctx, &format!("{err:#}")) => {
                 ms_account = true;
@@ -149,13 +183,22 @@ pub(super) async fn run(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>) ->
             Err(err) => return Err(err),
         };
         ctx.state("connected", None);
-        match boxed(active(ctx, framed, result, &mut rx, &mut clip_rx)).await? {
+        let active = boxed(active(ctx, framed, result, &mut rx, &mut clip_rx));
+        let flow = if let Some(ev) = events.as_mut() {
+            ev.connected(ctx);
+            tokio::select! {
+                result = active => result?,
+                _ = ev.forward(ctx) => return Ok(()),
+            }
+        } else {
+            active.await?
+        };
+        match flow {
             Flow::Closed => return Ok(()),
             // The server could not resize in place (no display control): log on again
             // at the new size, as mstsc does.
-            Flow::Reconnect { width: w, height: h } => {
-                width = w;
-                height = h;
+            Flow::Reconnect(size) => {
+                requested = size;
                 ctx.state("connecting", None);
             }
         }
@@ -173,13 +216,11 @@ fn may_be_ms_account(ctx: &SessionCtx, error: &str) -> bool {
         && user.contains('@')
 }
 
-// ActiveStage drains this client's compositor after EndFrame. No external H.264
-// decoder is installed: only advertise codecs IronRDP can actually decode.
-struct GraphicsHandler;
-impl GraphicsPipelineHandler for GraphicsHandler {}
-
-fn graphics_pipeline() -> GraphicsPipelineClient {
-    GraphicsPipelineClient::new(Box::new(GraphicsHandler), None)
+struct Channels<'a> {
+    volume: super::audio::PlaybackVolume,
+    clipboard: Option<&'a (dyn CliprdrBackendFactory + Send)>,
+    console: &'a super::console::Projection,
+    metrics: &'a std::sync::Arc<super::metrics::Metrics>,
 }
 
 fn build_connector(
@@ -188,9 +229,13 @@ fn build_connector(
     desktop_size: DesktopSize,
     scale: u32,
     ms_account: bool,
-    clipboard: Option<&(dyn CliprdrBackendFactory + Send)>,
-    console: &super::console::Projection,
+    channels: Channels<'_>,
 ) -> ironrdp_connector::ClientConnector {
+    let Channels { clipboard, console, metrics, volume } = channels;
+    let profile = graphics::Profile::from_desktop(d);
+    if !d.node_desktop {
+        metrics.set_codec("");
+    }
     let color_depth = if d.color_depth == 16 { 16 } else { 32 };
     let codecs = client_codecs_capabilities(&[]).unwrap_or_default();
     let local_audio = d.audio == "local";
@@ -220,19 +265,19 @@ fn build_connector(
         dig_product_id: String::new(),
         desktop_size,
         monitor_layout: None,
-        desktop_scale_factor: if d.resize == "fixed" { 0 } else { scale },
+        desktop_scale_factor: scale,
         desktop_physical_size: None,
         desktop_orientation: None,
         device_scale_factor: None,
         monitor_extended_layout: None,
         relative_mouse_input: false,
         enable_standard_rdp_security: false,
-        connection_type: ironrdp_pdu::gcc::ConnectionType::Lan,
+        connection_type: profile.network,
         remote_application_mode: false,
         rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
         enable_audio_capture: false,
         support_dyn_vc_gfx_protocol: color_depth == 32,
-        bitmap: Some(ironrdp_connector::BitmapConfig { lossy_compression: true, color_depth, codecs }),
+        bitmap: Some(ironrdp_connector::BitmapConfig { lossy_compression: profile.lossy_bitmap, color_depth, codecs }),
         client_build: 0,
         client_name,
         client_dir: "C:\\Windows\\System32\\mstscax.dll".into(),
@@ -246,21 +291,33 @@ fn build_connector(
         pointer_software_rendering: false,
         multitransport_flags: None,
         compression_type: Some(CompressionType::K64),
-        performance_flags: PerformanceFlags::default() - PerformanceFlags::DISABLE_FULLWINDOWDRAG,
+        performance_flags: profile.effects,
         timezone_info: TimezoneInfo::default(),
         alternate_shell: String::new(),
         work_dir: String::new(),
     };
     let mut drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())));
-    drdynvc = console.register(drdynvc);
+    if !d.node_desktop {
+        drdynvc = console.register(drdynvc);
+    }
     if color_depth == 32 {
-        drdynvc = drdynvc.with_dynamic_channel_factory(ironrdp_egfx::CHANNEL_NAME, graphics_pipeline);
+        // A Node monitor switch can reset graphics to identical dimensions.
+        // Keep the callback for that signal even when Node reports its own rate.
+        let report = Some(metrics.clone());
+        let node = d.node_desktop;
+        drdynvc = drdynvc.with_dynamic_channel_factory(ironrdp_egfx::CHANNEL_NAME, move || {
+            if node {
+                graphics::node_pipeline(report.clone())
+            } else {
+                graphics::pipeline(profile.prefer_420, report.clone())
+            }
+        });
     }
     if local_audio {
         // The two playback DVCs share the formats negotiated on the reliable channel.
         // Factories, because the server closes and reopens them (e.g. on a device change).
         let start = std::time::Instant::now();
-        let audio = RdpsndDvcState::new(Box::new(ironrdp_rdpsnd_native::cpal::RdpsndBackend::new()))
+        let audio = RdpsndDvcState::new(super::audio::playback(volume.clone()))
             .with_clock(Box::new(move || start.elapsed()));
         let lossy = audio.clone();
         drdynvc = drdynvc
@@ -271,10 +328,14 @@ fn build_connector(
     let mut connector = ironrdp_connector::ClientConnector::new(config, client_addr).with_static_channel(drdynvc);
     // RDPDR must be paired with rdpsnd. Advertise no formats when playback is
     // off. No local devices are shared. The memory volume is opt-in at runtime.
-    let computer_name = connector.config.client_name.clone();
-    connector.attach_static_channel(console.redirector(computer_name));
+    if d.node_desktop {
+        connector.attach_static_channel(super::node::PriorityChannel);
+    } else {
+        let computer_name = connector.config.client_name.clone();
+        connector.attach_static_channel(console.redirector(computer_name));
+    }
     let audio: Box<dyn ironrdp_rdpsnd::client::RdpsndClientHandler> = if local_audio {
-        Box::new(ironrdp_rdpsnd_native::cpal::RdpsndBackend::new())
+        super::audio::playback(volume)
     } else {
         Box::new(ironrdp_rdpsnd::client::NoopRdpsndBackend)
     };
@@ -299,6 +360,7 @@ async fn connect(
     ctx: &SessionCtx,
     stream: SyncStream,
     mut connector: ironrdp_connector::ClientConnector,
+    node_pin: Option<&str>,
 ) -> Result<(ConnectionResult, Upgraded)> {
     let host = ctx.session.host.trim().to_string();
     let mut framed = TokioFramed::new(stream);
@@ -311,8 +373,12 @@ async fn connect(
     {
         use x509_cert::der::Encode as _;
         let der = cert.to_der().context("无法读取服务器证书")?;
-        let verify: super::BoxFuture<'_, Result<()>> = Box::pin(certs::verify(ctx, &der));
-        verify.await?;
+        if ctx.session.node_desktop() {
+            super::node::verify(node_pin, &der)?;
+        } else {
+            let verify: super::BoxFuture<'_, Result<()>> = Box::pin(certs::verify(ctx, &der));
+            verify.await?;
+        }
     }
     let server_public_key = ironrdp_tls::extract_tls_server_public_key(&cert)
         .ok_or_else(|| anyhow!("无法读取服务器证书的公钥"))?
@@ -346,19 +412,35 @@ fn boxed<'a, T>(f: impl std::future::Future<Output = T> + Send + 'a) -> super::B
 
 enum Flow {
     Closed,
-    Reconnect { width: u16, height: u16 },
+    Reconnect(PaneSize),
 }
 
 /// A pane size waiting to be applied (resizing is debounced).
+#[derive(Debug, Clone, Copy)]
 struct PendingResize {
-    width: u16,
-    height: u16,
-    scale: u32,
+    target: PaneSize,
     at: Instant,
     attempts: u8,
 }
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(400);
+
+impl PendingResize {
+    /// A new pane size replaces any retry. An input handoff cancels the
+    /// request until control returns. A shared Node never accepts resizes.
+    fn request(size: Option<PaneSize>, node: bool, now: Instant) -> Option<Self> {
+        let target = size.filter(|_| !node)?;
+        Some(Self { target, at: now + RESIZE_DEBOUNCE, attempts: 0 })
+    }
+
+    fn retry(self, now: Instant) -> Option<Self> {
+        (self.attempts < 5).then(|| Self {
+            at: now + Duration::from_secs(1),
+            attempts: self.attempts + 1,
+            ..self
+        })
+    }
+}
 
 /// Never completes for `None`.
 async fn sleep_until(at: Option<Instant>) {
@@ -397,7 +479,7 @@ async fn active(
     framed: Upgraded,
     result: ConnectionResult,
     rx: &mut UnboundedReceiver<Control>,
-    clip_rx: &mut UnboundedReceiver<ClipboardMessage>,
+    clip_rx: &mut UnboundedReceiver<priority::ClipboardEvent>,
 ) -> Result<Flow> {
     let mut console_out = ctx.console.new_outbox();
     let (mut reader, mut writer) = split_tokio_framed(framed);
@@ -425,9 +507,15 @@ async fn active(
     let paint_timer = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(paint_timer);
     let mut input = Database::new();
+    let node = ctx.session.node_desktop();
+    let mut priority = ctx.local_priority();
+    if node && priority.borrow().epoch != 0 {
+        // A pause could already have arrived during RDP activation.
+        priority.mark_changed();
+    }
+    let mut release_after_reset = false;
     let mut pending: Option<PendingResize> = None;
     let mut timeouts = tokio::time::interval(Duration::from_secs(5));
-    let follow_pane = ctx.desktop.resize != "fixed";
     // Startup drive and console (`console.rs`).
     let mut announced = false;
     let mut launch = Launch::default();
@@ -439,18 +527,53 @@ async fn active(
         // collected meanwhile is painted as soon as it ends.
         let hidden = launch.hides_desktop();
         let mut launch_input = false;
+        // EGFX EndFrame already supplies the paint boundary. Racing a
+        // zero-duration Sleep against the next ready PDU can discard whole
+        // pictures on a busy stream, even with no renderer backpressure.
+        let mut complete_picture = false;
+        // A geometry reset invalidates every pointer destination. Release any
+        // held keys or buttons before processing input for the new surface.
+        if std::mem::take(&mut release_after_reset) {
+            for out in send_input(&mut stage, &mut image, &mut input, vec![InputEvent::ReleaseAll])? {
+                if let ActiveStageOutput::ResponseFrame(frame) = out {
+                    boxed(writer.write_all(&frame)).await.context("RDP 释放输入失败")?;
+                }
+            }
+        }
+        // Never let a backlog of input delay a pending change of ownership.
+        let poll_input = !node || !priority.has_changed().unwrap_or(true);
         let outputs: Vec<ActiveStageOutput> = tokio::select! {
+            change = priority.changed(), if node => {
+                change.context("节点桌面控制状态已关闭")?;
+                let state = *priority.borrow_and_update();
+                priority::handoff(&mut stage, &mut image, &mut input, state, ctx.desktop.view_only)?
+            }
             frame = boxed(reader.read_pdu()) => {
                 let (action, payload) = frame.context("RDP 连接已断开")?;
                 // Without the transport timestamp IronRDP reports zero measured bandwidth.
-                stage.process(&mut image, action, &payload, reader.last_read_at()).map_err(friendly)?
+                let outputs = stage.process(&mut image, action, &payload, reader.last_read_at()).map_err(friendly)?;
+                if !node && outputs.iter().any(|o| matches!(o, ActiveStageOutput::GraphicsUpdate(_))) {
+                    if action == ironrdp_pdu::Action::FastPath {
+                        if let Some(name) = graphics::fast_path_label(&payload) {
+                            ctx.metrics().set_codec(name);
+                        }
+                    } else if !stage.get_dvc::<GraphicsPipelineClient>().is_some_and(|g| g.processor().is_active()) {
+                        ctx.metrics().set_codec("RDP Graphics");
+                    }
+                }
+                outputs
             }
             _ = &mut paint_timer, if !damage.is_empty() && !hidden => {
-                ctx.frames.present(damage.take(), image.data(), usize::from(image.width()) * 4);
+                let stride = usize::from(image.width()) * 4;
+                if node {
+                    ctx.frames.present_node(damage.take(), image.data(), stride);
+                } else {
+                    ctx.frames.present(damage.take(), image.data(), stride);
+                }
                 first_paint = false;
                 continue;
             }
-            control = rx.recv() => match control {
+            control = rx.recv(), if poll_input => match control {
                 None | Some(Control::Close) => {
                     if let Ok(outs) = stage.graceful_shutdown() {
                         for out in outs {
@@ -462,18 +585,33 @@ async fn active(
                     return Ok(Flow::Closed);
                 }
                 // Never let a user key or click land in the Run dialog.
-                Some(Control::Input(_)) if hidden => Vec::new(),
-                Some(Control::Input(events)) => send_input(&mut stage, &mut image, &mut input, events)?,
+                Some(Control::Input(events)) => {
+                    if hidden || node && !priority::release_only(&events) {
+                        Vec::new()
+                    } else {
+                        send_input(&mut stage, &mut image, &mut input, events)?
+                    }
+                }
+                Some(Control::NodeInput { epoch, events }) => {
+                    if !node || hidden || ctx.desktop.view_only || !priority::current(&priority, epoch) {
+                        Vec::new()
+                    } else if !ctx.frames.painted() {
+                        send_input(&mut stage, &mut image, &mut input, vec![InputEvent::ReleaseAll])?
+                    } else {
+                        send_input(&mut stage, &mut image, &mut input, events)?
+                    }
+                }
+                // Ordinary RDP presets are negotiated at login. Node sends
+                // live tuning over a separate control channel.
+                Some(Control::Tune(_)) => Vec::new(),
                 // The server pushes every change; the framebuffer is always current.
                 Some(Control::Refresh { .. }) => Vec::new(),
-                Some(Control::Resize { width, height, scale }) => {
-                    if follow_pane {
-                        pending = Some(PendingResize { width, height, scale, at: Instant::now() + RESIZE_DEBOUNCE, attempts: 0 });
-                    }
+                Some(Control::Resize(size)) => {
+                    pending = PendingResize::request(size, node, Instant::now());
                     Vec::new()
                 }
             },
-            Some(message) = clip_rx.recv() => clipboard_message(&mut stage, message),
+            Some(event) = clip_rx.recv() => clipboard_message(&mut stage, event.into_message(&priority)),
             _ = ctx.console.changed() => {
                 if ctx.console.take_launch() {
                     launch.start(Instant::now());
@@ -489,21 +627,24 @@ async fn active(
                 launch_input = !keys.is_empty();
                 send_input(&mut stage, &mut image, &mut input, keys)?
             }
-            _ = sleep_until(resize_at) => {
+            _ = sleep_until(resize_at), if rx.is_empty() => {
                 let p = pending.take().expect("pending resize");
-                if (u32::from(p.width), u32::from(p.height)) == ctx.frames.size() {
+                let PaneSize { width, height, scale } = p.target;
+                let (w, h) = ironrdp_displaycontrol::pdu::MonitorLayoutEntry::adjust_display_size(u32::from(width), u32::from(height));
+                if (w, h) == ctx.frames.size() {
                     Vec::new()
                 } else {
-                    let (w, h) = ironrdp_displaycontrol::pdu::MonitorLayoutEntry::adjust_display_size(u32::from(p.width), u32::from(p.height));
-                    match stage.encode_resize(w, h, Some(p.scale), None) {
+                    match stage.encode_resize(w, h, Some(scale), None) {
                         Some(frame) => vec![ActiveStageOutput::ResponseFrame(frame.map_err(friendly)?)],
                         // Display control not open yet: try again shortly; servers
                         // without it get a new logon at the new size.
-                        None if p.attempts < 5 => {
-                            pending = Some(PendingResize { at: Instant::now() + Duration::from_secs(1), attempts: p.attempts + 1, ..p });
+                        None => {
+                            pending = p.retry(Instant::now());
+                            if pending.is_none() {
+                                return Ok(Flow::Reconnect(PaneSize { width: w as u16, height: h as u16, scale }));
+                            }
                             Vec::new()
                         }
-                        None => return Ok(Flow::Reconnect { width: w as u16, height: h as u16 }),
                     }
                 }
             }
@@ -526,10 +667,12 @@ async fn active(
 
         // RDPEGFX can reset the output without a DeactivateAll. Mouse coordinates and
         // the IPC framebuffer must use the new dimensions too, not the original handshake.
-        if image_size != (image.width(), image.height()) {
+        let reset = ctx.metrics().take_reset();
+        if image_size != (image.width(), image.height()) || (node && reset) {
             image_size = (image.width(), image.height());
             damage.clear();
             first_paint = true;
+            release_after_reset = ctx.desktop.node_desktop;
             ctx.frames.resize(u32::from(image_size.0), u32::from(image_size.1));
         }
         for out in outputs {
@@ -554,7 +697,11 @@ async fn active(
                     // such boundary: on a new surface allow a burst to finish, but never
                     // block input or wait forever for a server that paints sparsely.
                     let framed = stage.get_dvc::<GraphicsPipelineClient>().is_some_and(|g| g.processor().is_active());
-                    paint_timer.as_mut().reset(paint_deadline(framed, first_paint, paint_started, now));
+                    if node && framed && !hidden {
+                        complete_picture = true;
+                    } else {
+                        paint_timer.as_mut().reset(paint_deadline(framed, first_paint, paint_started, now));
+                    }
                     damage.add(rect);
                 }
                 ActiveStageOutput::PointerDefault => ctx.frames.cursor_default(),
@@ -606,6 +753,7 @@ async fn active(
                             // output. A hidden cursor from the old activation can
                             // remain stuck if the server omits a redundant update.
                             ctx.frames.cursor_default();
+                            release_after_reset = ctx.desktop.node_desktop;
                             break;
                         }
                     }
@@ -615,6 +763,12 @@ async fn active(
                 }
                 _ => {}
             }
+        }
+        // Emit protocol responses before submitting pixels. Keep the existing
+        // two-batch renderer limit and the bitmap timer for incomplete updates.
+        if complete_picture && !damage.is_empty() {
+            ctx.frames.present_node(damage.take(), image.data(), usize::from(image.width()) * 4);
+            first_paint = false;
         }
         if launch_input && launch.sent(Instant::now()) {
             ctx.console.launch_finished();
@@ -731,119 +885,62 @@ fn to_fast_path(db: &mut Database, events: Vec<InputEvent>) -> SmallVec<[FastPat
     out
 }
 
-/// IronRDP's Windows clipboard backend needs a thread with a message loop (it watches the
-/// clipboard through a hidden window). One per session; stopped when dropped.
-///
-/// With file transfer on, remote files go on the local clipboard as an OLE data object, which
-/// the backend only sets up on a single-threaded apartment: the thread enters one first.
-///
-/// The backend only offers a local clipboard change to the remote while its window is
-/// "inactive", tracked through `WM_ACTIVATE` / `WM_ACTIVATEAPP` (written for a client whose
-/// GUI thread hosts it). Those go to the threads activation moves between, never to this one,
-/// so the window would stay "active" from the start and local copies made after connecting
-/// (text, and files in particular) would never reach the remote. It is told once that it is
-/// inactive; changes it made itself (remote data put here) are still told apart by ownership.
 #[cfg(windows)]
 mod clip {
     use super::*;
     use ironrdp_cliprdr::backend::ClipboardMessageProxy;
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, PostThreadMessageW, SendMessageW, TranslateMessage, MSG,
-        WM_ACTIVATEAPP, WM_QUIT,
-    };
-
-    /// Window class of the backend's hidden clipboard window (`ironrdp-cliprdr-native`).
-    const MONITOR_CLASS: &str = "IronRDPClipboardMonitor";
-
-    unsafe extern "system" fn deactivate_monitor(window: HWND, _: LPARAM) -> BOOL {
-        let mut class = [0u16; 64];
-        // SAFETY: `class` is writable for its length; `window` comes from EnumThreadWindows.
-        let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
-        if len > 0 && String::from_utf16_lossy(&class[..len as usize]) == MONITOR_CLASS {
-            // SAFETY: a window of this thread, so the message is handled synchronously here.
-            unsafe { SendMessageW(window, WM_ACTIVATEAPP, 0, 0) };
-        }
-        1
-    }
-
-    /// Marks the backend's window (created on this thread) inactive, see the module docs.
-    fn deactivate_monitor_window() {
-        // SAFETY: enumerates this thread's own windows with a callback that only reads them.
-        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(deactivate_monitor), 0) };
-    }
+    use nexterm_clipboard::{Clipboard, Node, NodeAccess};
 
     #[derive(Debug, Clone)]
-    struct Proxy(UnboundedSender<ClipboardMessage>);
+    struct Proxy(UnboundedSender<priority::ClipboardEvent>, Option<tokio::sync::watch::Receiver<Priority>>);
 
     impl ClipboardMessageProxy for Proxy {
         fn send_clipboard_message(&self, message: ClipboardMessage) {
-            let _ = self.0.send(message);
+            let _ = self.0.send(priority::ClipboardEvent::new(message, self.1.as_ref()));
         }
     }
 
-    pub struct ClipThread {
-        pub factory: Box<dyn CliprdrBackendFactory + Send>,
-        thread_id: u32,
-    }
-
-    impl Drop for ClipThread {
-        fn drop(&mut self) {
-            // SAFETY: posting to a thread id; harmless if the thread already ended.
-            unsafe {
-                PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
-            }
+    pub fn start(
+        tx: UnboundedSender<priority::ClipboardEvent>,
+        files: bool,
+        priority: Option<tokio::sync::watch::Receiver<Priority>>,
+    ) -> Result<Clipboard> {
+        let proxy = Proxy(tx, priority.clone());
+        match priority {
+            Some(rx) => Ok(Clipboard::node(Node::controller(files, move || {
+                let current = *rx.borrow();
+                (!current.suspended()).then_some(NodeAccess {
+                    media_epoch: current.media_epoch,
+                    clipboard_sequence: current.clipboard_sequence,
+                    control_epoch: (!current.paused).then_some(current.epoch),
+                })
+            }, move |message| proxy.send_clipboard_message(message)))),
+            None => Clipboard::rdp(proxy, files),
         }
-    }
-
-    /// `files`: also copy files and folders through the clipboard, both ways.
-    pub fn start(tx: UnboundedSender<ClipboardMessage>, files: bool) -> Result<ClipThread> {
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("rdp-clipboard".into())
-            .spawn(move || {
-                // SAFETY: a fresh thread with no COM yet; balanced below on this thread, after
-                // the clipboard (and the OLE it initialized) is gone.
-                let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) } >= 0;
-                let clipboard = match ironrdp_cliprdr_native::WinClipboard::with_file_transfer(Proxy(tx), files) {
-                    Ok(c) => c,
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(anyhow!("{err}")));
-                        if com {
-                            // SAFETY: balances the successful CoInitializeEx above.
-                            unsafe { CoUninitialize() };
-                        }
-                        return;
-                    }
-                };
-                deactivate_monitor_window();
-                // SAFETY: plain Win32 calls on this thread's own message queue.
-                let thread_id = unsafe { GetCurrentThreadId() };
-                let _ = ready_tx.send(Ok((clipboard.backend_factory(), thread_id)));
-                let mut msg: MSG = unsafe { std::mem::zeroed() };
-                unsafe {
-                    while GetMessageW(&mut msg, 0, 0, 0) > 0 {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
-                    }
-                }
-                drop(clipboard);
-                if com {
-                    // SAFETY: balances the successful CoInitializeEx above, on the same thread.
-                    unsafe { CoUninitialize() };
-                }
-            })
-            .context("无法启动剪贴板线程")?;
-        let (factory, thread_id) = ready_rx.recv().context("剪贴板线程未启动")??;
-        Ok(ClipThread { factory, thread_id })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_resolution_is_live_cancellable_and_never_negotiated_on_node() {
+        let now = Instant::now();
+        let size = PaneSize { width: 1440, height: 900, scale: 150 };
+        let mut pending = PendingResize::request(Some(size), false, now).unwrap();
+        assert_eq!(pending.at, now + RESIZE_DEBOUNCE);
+        for n in 1..=5 {
+            pending = pending.retry(pending.at).unwrap();
+            assert_eq!(pending.attempts, n);
+            assert_eq!(pending.target, size);
+        }
+        assert!(pending.retry(pending.at).is_none());
+        assert!(PendingResize::request(None, false, now).is_none());
+        assert!(PendingResize::request(Some(size), true, now).is_none());
+        let new = PendingResize::request(Some(size), false, now).unwrap();
+        assert_eq!(new.attempts, 0);
+    }
 
     #[tokio::test]
     async fn console_launcher_encodes_one_ordered_unicode_pair_per_frame() {
@@ -902,16 +999,68 @@ mod tests {
         assert!(db.release_all().is_empty(), "no modifier or Unicode key stays held");
     }
 
+    fn connector_with_volume(
+        desktop: &DesktopConfig,
+        volume: super::super::audio::PlaybackVolume,
+    ) -> ironrdp_connector::ClientConnector {
+        build_connector(
+            &SessionConfig::default(),
+            desktop,
+            DesktopSize { width: 1024, height: 768 },
+            100,
+            false,
+            Channels { clipboard: None, console: &Default::default(), metrics: &Default::default(), volume },
+        )
+    }
+
+    fn connector_for(desktop: &DesktopConfig) -> ironrdp_connector::ClientConnector {
+        connector_with_volume(desktop, Default::default())
+    }
+
     fn audio_connector(mode: &str) -> ironrdp_connector::ClientConnector {
-        let desktop = DesktopConfig { audio: mode.to_owned(), ..DesktopConfig::default() };
-        build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 1024, height: 768 }, 100, false, None, &Default::default())
+        connector_for(&DesktopConfig { audio: mode.to_owned(), ..DesktopConfig::default() })
+    }
+
+    #[test]
+    fn profile_controls_server_preferences_without_touching_depth_or_node_negotiation() {
+        use ironrdp_pdu::gcc::ConnectionType;
+        use ironrdp_pdu::rdp::client_info::PerformanceFlags as Flags;
+        use nexterm_core::node::desktop::Quality;
+        for (quality, network, lossy, reduced, smooth) in [
+            (Quality::Auto, ConnectionType::Autodetect, true, false, true),
+            (Quality::Custom, ConnectionType::Autodetect, true, false, true),
+            (Quality::Speed, ConnectionType::BroadbandLow, true, true, false),
+            (Quality::Quality, ConnectionType::Lan, false, false, true),
+            (Quality::Text, ConnectionType::Wan, false, true, true),
+        ] {
+            let desktop = DesktopConfig { quality, color_depth: 16, ..Default::default() };
+            let mut client = connector_for(&desktop);
+            assert!(client.get_static_channel_processor::<super::super::node::PriorityChannel>().is_none());
+            assert_eq!(client.config.connection_type, network);
+            let bitmap = client.config.bitmap.as_ref().unwrap();
+            assert_eq!(bitmap.color_depth, 16);
+            assert_eq!(bitmap.lossy_compression, lossy);
+            assert_eq!(client.config.desktop_size.width, 1024);
+            assert_eq!(client.config.desktop_size.height, 768);
+            assert_eq!(client.config.performance_flags.contains(Flags::DISABLE_WALLPAPER | Flags::DISABLE_FULLWINDOWDRAG), reduced);
+            assert_eq!(client.config.performance_flags.contains(Flags::ENABLE_FONT_SMOOTHING), smooth);
+
+            let shared = DesktopConfig { quality, node_desktop: true, color_depth: 32, ..Default::default() };
+            let mut client = connector_for(&shared);
+            assert!(client.get_static_channel_processor::<super::super::node::PriorityChannel>().is_some());
+            assert!(client.get_static_channel_processor::<ironrdp_rdpdr::Rdpdr>().is_none());
+            assert_eq!(client.config.connection_type, ConnectionType::Lan);
+            assert_eq!(client.config.performance_flags, Flags::default() - Flags::DISABLE_FULLWINDOWDRAG);
+            assert!(client.config.bitmap.as_ref().unwrap().lossy_compression);
+            assert!(!graphics::Profile::from_desktop(&shared).prefer_420);
+        }
     }
 
     #[test]
     fn gfx_channel_matches_the_advertised_color_depth() {
         for (color_depth, gfx) in [(32, true), (16, false)] {
             let desktop = DesktopConfig { color_depth, ..DesktopConfig::default() };
-            let mut client = build_connector(&SessionConfig::default(), &desktop, DesktopSize { width: 800, height: 600 }, 100, false, None, &Default::default());
+            let mut client = connector_for(&desktop);
             assert_eq!(client.config.support_dyn_vc_gfx_protocol, gfx);
             assert_eq!(client.get_static_channel_processor::<ironrdp_dvc::DrdynvcClient>().unwrap()
                 .has_registered_dvc::<GraphicsPipelineClient>(), gfx);
@@ -923,7 +1072,8 @@ mod tests {
         use ironrdp_dvc::DvcProcessor as _;
         use ironrdp_egfx::pdu::*;
         use ironrdp_pdu::geometry::ExclusiveRectangle;
-        let mut gfx = graphics_pipeline();
+        let metrics = std::sync::Arc::new(super::super::metrics::Metrics::default());
+        let mut gfx = graphics::pipeline(false, Some(metrics.clone()));
         let send = |gfx: &mut GraphicsPipelineClient, pdu| {
             let raw = ironrdp_core::encode_vec(&pdu).unwrap();
             gfx.process(1, &ironrdp_graphics::zgfx::wrap_uncompressed(&raw)).unwrap()
@@ -931,6 +1081,11 @@ mod tests {
         gfx.start(1).unwrap();
         send(&mut gfx, GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&CapabilitySet::V8 { flags: CapabilitiesV8Flags::SMALL_CACHE })));
         send(&mut gfx, GfxPdu::ResetGraphics(ResetGraphicsPdu { width: 64, height: 128, monitors: vec![] }));
+        assert!(metrics.codec().is_empty(), "negotiation does not establish a codec");
+        assert!(metrics.take_reset());
+        assert!(!metrics.take_reset());
+        send(&mut gfx, GfxPdu::ResetGraphics(ResetGraphicsPdu { width: 64, height: 128, monitors: vec![] }));
+        assert!(metrics.take_reset(), "same-sized monitor switch must still invalidate input");
         let mut image = DecodedImage::new(ironrdp_graphics::image_processing::PixelFormat::RgbA32, 32, 32);
         let drain = |gfx: &mut GraphicsPipelineClient, image: &mut DecodedImage|
             ironrdp_session::composite_graphics_pipeline(gfx, image).unwrap();
@@ -948,7 +1103,10 @@ mod tests {
         }
         assert_eq!(send(&mut gfx, GfxPdu::EndFrame(EndFramePdu { frame_id: 1 })).len(), 1, "frame acknowledgement");
         assert!(drain(&mut gfx, &mut image).region.is_some());
+        assert_eq!(metrics.codec(), "RDPGFX SolidFill");
         for px in image.data().chunks_exact(4) { assert_eq!(&px[..3], &[100, 50, 25]); }
+        gfx.close(1);
+        assert!(metrics.codec().is_empty());
     }
 
     #[test]
@@ -968,6 +1126,51 @@ mod tests {
             assert_eq!(client.config.enable_audio_playback, enabled);
             assert!(client.get_static_channel_processor::<ironrdp_rdpsnd::client::Rdpsnd>().is_some());
             assert!(client.get_static_channel_processor::<ironrdp_rdpdr::Rdpdr>().unwrap().drive_hotplug_available());
+        }
+    }
+
+    #[test]
+    fn audio_volume_pdus_reach_playout_without_unmuting_the_pane() {
+        use ironrdp_rdpsnd::pdu::{
+            AudioFormat, ServerAudioFormatPdu, ServerAudioOutputPdu, Version, VolumePdu, WaveFormat,
+        };
+        use ironrdp_svc::SvcProcessor as _;
+        for node_desktop in [false, true] {
+            let pane = super::super::audio::PlaybackVolume::default();
+            pane.set_local(0);
+            let volume = pane.new_login();
+            let config = DesktopConfig { node_desktop, audio: "local".into(), ..Default::default() };
+            let mut client = connector_with_volume(&config, volume.clone());
+            let sound = client.get_static_channel_processor_mut::<ironrdp_rdpsnd::client::Rdpsnd>().unwrap();
+            let formats = ServerAudioOutputPdu::AudioFormat(ServerAudioFormatPdu {
+                version: Version::V8,
+                formats: vec![AudioFormat {
+                    format: WaveFormat::PCM, n_channels: 2, n_samples_per_sec: 44100,
+                    n_avg_bytes_per_sec: 176400, n_block_align: 4, bits_per_sample: 16, data: None,
+                }],
+            });
+            sound.process(&ironrdp_core::encode_vec(&formats).unwrap()).unwrap();
+            let mut training = vec![6, 0x23, 0xfc, 3, 0xda, 0x89, 0, 4];
+            training.resize(1024, 0);
+            sound.process(&training).unwrap();
+            let mut update = |left, right| {
+                let pdu = ServerAudioOutputPdu::Volume(VolumePdu { volume_left: left, volume_right: right });
+                sound.process(&ironrdp_core::encode_vec(&pdu).unwrap()).unwrap();
+            };
+            let playout = || {
+                let mut pcm = [20_000i16, -20_000];
+                volume.apply(&mut pcm, 2);
+                pcm
+            };
+            assert_eq!(playout(), [0, 0]);
+            update(u16::MAX, 0);
+            assert_eq!(playout(), [0, 0]);
+            pane.set_local(50);
+            assert_eq!(playout(), [10_000, 0]);
+            update(0, 0);
+            assert_eq!(playout(), [0, 0]);
+            update(u16::MAX, u16::MAX);
+            assert_eq!(playout(), [10_000, -10_000]);
         }
     }
 

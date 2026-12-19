@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listenDesktopBuffers } from "./desktopBuffers";
 import { getVersion } from "@tauri-apps/api/app";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -48,6 +49,7 @@ import type {
   UpdateProgress,
 } from "../types/domain";
 import type { HistoryInfo, HistoryPage } from "../utils/historyView";
+import type { DesktopQuality } from "../utils/nodeDesktop";
 import { DEFAULT_LOG_FILE_PATTERN } from "../utils/settingsDefaults";
 
 /** One step of a full-history search (history/mod.rs SearchResult). */
@@ -110,6 +112,82 @@ export interface RdpConsoleStatus {
   consoleDrive: "off" | "mounting" | "mounted" | "unavailable";
   /** The remote host's ConPTY, e.g. "bundled 1.25.2611.09001" or "system (load)". */
   consolePty?: string | null;
+}
+
+interface DesktopStatsBase {
+  instanceId: string;
+  channelId?: number;
+  codec: string;
+  fps: number;
+  kbps: number;
+  queuedFrames: number;
+  viewOnly: boolean;
+  clipboard: boolean;
+  audio: boolean;
+}
+
+/** Node telemetry describes the sender and its actual permissions. */
+export interface NodeDesktopStats extends DesktopStatsBase {
+  protocol?: "node";
+  actions?: boolean;
+  privacy?: boolean;
+  clipboardFiles?: boolean;
+  rttMs: number | null;
+  encodeMs: number;
+  targetKbps: number;
+}
+
+/** RDP and VNC report received updates and throughput measured at the client. */
+export interface ClientDesktopStats extends DesktopStatsBase, DesktopQuality {
+  protocol: "rdp" | "vnc";
+  dynamicResize?: boolean;
+  sentKbps: number;
+  width: number;
+  height: number;
+  refreshFps: number;
+  jpegQuality: number | null;
+  compression: number | null;
+  updateMs: number | null;
+}
+
+export type DesktopStats = NodeDesktopStats | ClientDesktopStats;
+export type NodeDesktopAction = "privacyOn" | "privacyOff" | "restart" | "lock";
+
+export interface NodeDesktopMonitor {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+/** Monitor IDs come from the node. Zero selects the entire virtual desktop. */
+export interface NodeDesktopMonitors {
+  instanceId: string;
+  channelId?: number;
+  revision: number;
+  selected: number;
+  monitors: NodeDesktopMonitor[];
+}
+
+/** The node is the authority on pauses. Never lift a pause using a client-side timeout. */
+export interface NodeDesktopPointer {
+  inputStamp?: string | null;
+  channelId?: number;
+  inputIssue?: "higherPrivilege" | "rejected";
+  instanceId: string;
+  epoch: number;
+  paused: boolean;
+  /** Desktop unavailable to both viewers and controllers. Older nodes only report input pauses. */
+  suspended?: boolean;
+  mediaEpoch?: number;
+  remainingMs: number;
+  x: number | null;
+  y: number | null;
+  width: number;
+  height: number;
+  visible: boolean;
 }
 
 /** An MCP agent's mouse on a remote desktop (`mcp_desktop.rs`), in remote pixels. */
@@ -718,30 +796,40 @@ export const backend = {
     width: number,
     height: number,
     scale: number,
-    onFrame: (buf: ArrayBuffer) => void
+    onFrame: (buf: ArrayBuffer) => void,
+    initialVolume = 100,
+    initialMonitor: number | null = null,
+    onChannel?: (id: number) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     if (!isTauriRuntime()) return;
     const channel = new Channel<ArrayBuffer>(onFrame);
+    onChannel?.(channel.id);
+    const close = listenDesktopBuffers(instanceId, channel, signal);
     await invoke("desktop_connect", {
       instanceId,
       session,
+      initialVolume,
+      initialMonitor,
       width: Math.round(width),
       height: Math.round(height),
       scale: Math.round(scale),
       channel,
+      sharedBuffers: close !== undefined,
+    }).catch((err) => {
+      close?.();
+      throw err;
     });
   },
 
-  desktopInput(instanceId: string, events: DesktopInput[]): void {
+  desktopInput(instanceId: string, events: DesktopInput[], inputStamp?: string): void {
     if (!isTauriRuntime() || events.length === 0) return;
-    void invoke("desktop_input", { instanceId, events }).catch(() => undefined);
+    void invoke("desktop_input", { instanceId, events, inputStamp }).catch(() => undefined);
   },
 
-  desktopResize(instanceId: string, width: number, height: number, scale: number): void {
+  desktopResize(instanceId: string, size: { width: number; height: number; scale: number } | null): void {
     if (!isTauriRuntime()) return;
-    void invoke("desktop_resize", { instanceId, width: Math.round(width), height: Math.round(height), scale: Math.round(scale) }).catch(
-      () => undefined
-    );
+    void invoke("desktop_resize", { instanceId, size }).catch(() => undefined);
   },
 
   /** Windows key combinations (Win+X, Alt+Tab, ...) go to this desktop pane while `on`. */
@@ -750,9 +838,46 @@ export const backend = {
     void invoke("desktop_capture_keys", { instanceId, on }).catch(() => undefined);
   },
 
-  desktopAck(instanceId: string, seq: number): void {
+  desktopAck(instanceId: string, channelId: number, seq: number): void {
     if (!isTauriRuntime()) return;
-    void invoke("desktop_ack", { instanceId, seq }).catch(() => undefined);
+    void invoke("desktop_ack", { instanceId, channelId, seq }).catch(() => undefined);
+  },
+
+  async onDesktopStats(handler: (stats: DesktopStats) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<DesktopStats>("node-desktop-stats", (e) => handler(e.payload));
+  },
+
+  async onNodeDesktopPointer(handler: (pointer: NodeDesktopPointer) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NodeDesktopPointer>("node-desktop-pointer", (e) => handler(e.payload));
+  },
+
+  async onNodeDesktopMonitors(handler: (layout: NodeDesktopMonitors) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NodeDesktopMonitors>("node-desktop-monitors", (e) => handler(e.payload));
+  },
+
+  async nodeDesktopAction(instanceId: string, action: NodeDesktopAction, inputStamp: string, confirmed: boolean): Promise<void> {
+    await invoke("node_desktop_action", { instanceId, action, inputStamp, confirmed });
+  },
+
+  async saveDesktopPng(png: Uint8Array): Promise<boolean> {
+    return invoke<boolean>("desktop_save_png", png);
+  },
+
+  async desktopMonitor(instanceId: string, revision: number, monitorId: number): Promise<void> {
+    await invoke("node_desktop_monitor", { instanceId, revision, monitorId });
+  },
+
+  async desktopVolume(instanceId: string, volume: number): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("desktop_volume", { instanceId, volume: Math.round(volume) });
+  },
+
+  async desktopQuality(instanceId: string, settings: DesktopQuality): Promise<void> {
+    const { quality, maxFps, bandwidthKbps } = settings;
+    await invoke("node_desktop_quality", { instanceId, quality, maxFps, bandwidthKbps });
   },
 
   async desktopDisconnect(instanceId: string): Promise<void> {

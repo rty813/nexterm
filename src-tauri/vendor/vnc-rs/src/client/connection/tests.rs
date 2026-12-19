@@ -2,6 +2,119 @@ use super::*;
 use std::time::Duration;
 use tokio::io::duplex;
 
+#[tokio::test]
+async fn tight_preferences_and_update_events_are_independent_of_decoder_capabilities() {
+    use crate::{TightPreferences, UpdateOptions};
+
+    async fn encoding_list(server: &mut tokio::io::DuplexStream) -> Vec<i32> {
+        assert_eq!(server.read_u16().await.unwrap(), 0x0200);
+        let count = server.read_u16().await.unwrap();
+        let mut list = Vec::new();
+        for _ in 0..count {
+            list.push(server.read_i32().await.unwrap());
+        }
+        list
+    }
+
+    let (stream, mut server) = duplex(4096);
+    server.write_u16(8).await.unwrap();
+    server.write_u16(8).await.unwrap();
+    server.write_all(&Vec::from(PixelFormat::rgba())).await.unwrap();
+    server.write_u32(0).await.unwrap();
+    let options = UpdateOptions {
+        report_updates: true,
+        tight: Some(TightPreferences {
+            jpeg_quality: Some(5),
+            compression: 3,
+            prefer_tight: true,
+        }),
+    };
+    let client = VncClient::new(
+        stream,
+        true,
+        Some(PixelFormat::rgba()),
+        vec![
+            VncEncoding::Zrle,
+            VncEncoding::Tight,
+            VncEncoding::CopyRect,
+            VncEncoding::Raw,
+            VncEncoding::ExtendedClipboardPseudo,
+            VncEncoding::LastRectPseudo,
+        ],
+        options,
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.read_u8().await.unwrap(), 1);
+    server.read_exact(&mut [0; 20]).await.unwrap();
+    assert_eq!(
+        encoding_list(&mut server).await,
+        [7, 16, 1, 0, -1_063_131_698, -224, -253, -27]
+    );
+    let mut request = [0; 10];
+    server.read_exact(&mut request).await.unwrap();
+    assert_eq!(request, [3, 0, 0, 0, 0, 0, 0, 8, 0, 8]);
+
+    client
+        .input(X11Event::TightPreferences(TightPreferences {
+            jpeg_quality: None,
+            compression: 8,
+            prefer_tight: false,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        encoding_list(&mut server).await,
+        [16, 7, 1, 0, -1_063_131_698, -224, -248]
+    );
+    let rect = Rect { x: 0, y: 1, width: 1, height: 1 };
+    let mut packet = vec![0, 0, 0xff, 0xff];
+    // A JPEG might already be in flight when the client withdraws the hint.
+    packet.extend_from_slice(&rect_header(rect, VncEncoding::Tight.into())[4..]);
+    packet.extend([0x90, 2, 0xff, 0xd8]);
+    for _ in 0..2 {
+        packet.extend_from_slice(&rect_header(rect, VncEncoding::Raw.into())[4..]);
+        packet.extend([5, 6, 7, 255]);
+    }
+    packet.extend_from_slice(&rect_header(rect, VncEncoding::LastRectPseudo.into())[4..]);
+    packet.extend([0, 0, 0, 0]); // empty update
+    server.write_all(&packet).await.unwrap();
+    let recv = || resize_tests::event(&client);
+    assert!(matches!(recv().await, VncEvent::SetResolution(_)));
+    assert!(matches!(recv().await, VncEvent::JpegImage(_, data) if data == [0xff, 0xd8]));
+    assert!(matches!(recv().await, VncEvent::RawImage(..)));
+    assert!(matches!(recv().await, VncEvent::RawImage(..)));
+    assert!(matches!(
+        recv().await, VncEvent::UpdateComplete(kinds)
+        if kinds == [VncEncoding::Tight, VncEncoding::Raw]
+    ));
+    assert!(matches!(recv().await, VncEvent::UpdateComplete(kinds) if kinds.is_empty()));
+    client.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn tight_hints_stay_in_range_and_are_not_valid_rectangles() {
+    let mut bytes = Vec::new();
+    ClientMsg::SetEncodings(
+        vec![VncEncoding::Tight],
+        Some(crate::TightPreferences {
+            jpeg_quality: Some(255),
+            compression: 255,
+            prefer_tight: true,
+        }),
+    )
+    .write(&mut bytes)
+    .await
+    .unwrap();
+    assert_eq!(&bytes[..4], &[2, 0, 0, 3]);
+    assert_eq!(&bytes[4..8], &7_i32.to_be_bytes());
+    assert_eq!(&bytes[8..12], &(-247_i32).to_be_bytes());
+    assert_eq!(&bytes[12..16], &(-23_i32).to_be_bytes());
+    for code in [-256_i32, -247, -32, -23] {
+        assert!(VncEncoding::from_wire(code as u32).is_err());
+    }
+}
+
 fn rect_header(rect: Rect, encoding: u32) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 1];
     for value in [rect.x, rect.y, rect.width, rect.height] {
@@ -92,6 +205,7 @@ async fn invalid_rectangles_and_lengths_are_rejected_before_payload_reads() {
                     VncEncoding::Zrle,
                     VncEncoding::DesktopSizePseudo,
                 ],
+                false,
                 &AtomicU32::new(pack_screen((64, 64))),
                 &DesktopState::default(),
                 &ClipboardState::default(),
@@ -136,6 +250,7 @@ async fn raw_is_implicit_and_resize_changes_decoder_bounds() {
         },
         &mut stopped,
         &[VncEncoding::DesktopSizePseudo],
+        false,
         &AtomicU32::new(pack_screen((64, 64))),
         &DesktopState::default(),
         &ClipboardState::default(),
@@ -182,6 +297,7 @@ async fn shutdown_interrupts_a_full_event_queue() {
         &deliver,
         &mut stopped,
         &[],
+        false,
         &screen,
         &desktop,
         &clip_state,
@@ -293,6 +409,7 @@ async fn full_input_queue_does_not_hold_the_client_lock_during_close() {
         input_ch: input_ch.clone(),
         inner: Arc::new(Mutex::new(VncInner {
             name: String::new(),
+            encodings: vec![VncEncoding::Raw],
             screen: Arc::new(AtomicU32::new(pack_screen((1, 1)))),
             desktop,
             clipboard: Arc::new(ClipboardState::default()),
