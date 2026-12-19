@@ -48,3 +48,23 @@ export function preferredMonitor(value: string | null, layout: NodeDesktopMonito
   if (id === 0 || layout.monitors.some((monitor) => monitor.id === id)) return id;
   return layout.monitors.find((monitor) => monitor.primary)?.id ?? null;
 }
+
+/** Physical desktop pixels represented by a monitor layout. Quality scaling
+ * changes the transmitted canvas dimensions, while Actual size remains tied
+ * to the selected Windows monitor or virtual-desktop bounds. */
+export function nodeDesktopSourceSize(
+  layout: NodeDesktopMonitors | null,
+  selected = layout?.selected,
+): { width: number; height: number } | null {
+  if (!layout || selected === undefined) return null;
+  if (selected !== 0) {
+    const monitor = layout.monitors.find((item) => item.id === selected);
+    return monitor ? { width: monitor.width, height: monitor.height } : null;
+  }
+  if (!layout.monitors.length) return null;
+  const left = Math.min(...layout.monitors.map((monitor) => monitor.x));
+  const top = Math.min(...layout.monitors.map((monitor) => monitor.y));
+  const right = Math.max(...layout.monitors.map((monitor) => monitor.x + monitor.width));
+  const bottom = Math.max(...layout.monitors.map((monitor) => monitor.y + monitor.height));
+  return right > left && bottom > top ? { width: right - left, height: bottom - top } : null;
+}

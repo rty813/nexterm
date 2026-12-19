@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { NodeDesktopMonitors } from "../services/backend";
-import { NodeInputSequence } from "../utils/desktopView";
-import { acceptNodeMonitors, canSelectMonitor, monitorPreferenceKey, preferredMonitor, storedMonitor } from "../utils/nodeMonitors";
+import { imageBox, nodePointerAt, NodeInputSequence, toRemote } from "../utils/desktopView";
+import { acceptNodeMonitors, canSelectMonitor, monitorPreferenceKey, nodeDesktopSourceSize, preferredMonitor, storedMonitor } from "../utils/nodeMonitors";
 
 const center = { id: 1, primary: true, x: 0, y: 0, width: 1920, height: 1080 };
 const triple: NodeDesktopMonitors = {
@@ -16,6 +16,24 @@ const triple: NodeDesktopMonitors = {
 };
 
 describe("Node desktop monitor selection", () => {
+  it("uses physical monitor geometry independently of the transmitted canvas size", () => {
+    expect(nodeDesktopSourceSize({ ...triple, selected: 2 })).toEqual({ width: 1920, height: 1080 });
+    expect(nodeDesktopSourceSize(triple)).toEqual({ width: 5760, height: 1200 });
+
+    const source = nodeDesktopSourceSize({ ...triple, selected: 2 })!;
+    const canvas = { width: 1280, height: 720 };
+    const box = imageBox(600, 400, source.width, source.height, "actual", 1);
+    expect(box).toEqual({ x: 0, y: 0, w: 1920, h: 1080 });
+    // The enlarged 1280x720 stream still maps the pane center to the center
+    // of the selected physical display.
+    expect(toRemote(960, 540, box, canvas.width, canvas.height)).toEqual({ x: 640, y: 360 });
+    expect(nodePointerAt({
+      instanceId: "desk", epoch: 1, paused: true, remainingMs: 0,
+      x: 1279, y: 719, width: canvas.width, height: canvas.height, visible: true,
+    }, true, box, canvas.width, canvas.height)).toEqual({ left: 1919.25, top: 1079.25 });
+    expect(nodeDesktopSourceSize(triple, 99)).toBeNull();
+  });
+
   it("uses physical order without renumbering displays or mutating the event", () => {
     const layout = acceptNodeMonitors("desk", null, triple)!;
     expect(layout.monitors.map((m) => m.id)).toEqual([3, 1, 2]);

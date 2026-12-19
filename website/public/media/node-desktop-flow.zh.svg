@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">Windows 节点桌面共享流程</title>
+  <desc id="desc">Windows 目标电脑通过加密的局域网或中继连接，将桌面传到 Nexterm 控制端。</desc>
+  <defs>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2d81a6"/>
+      <stop offset="1" stop-color="#26a58f"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1198" height="318" rx="24" fill="#f6f9fc" stroke="#dde6ef"/>
+  <rect x="26" y="36" width="324" height="248" rx="18" fill="#fff" stroke="#dce6ee"/>
+  <rect x="438" y="36" width="324" height="248" rx="18" fill="#fff" stroke="#dce6ee"/>
+  <rect x="850" y="36" width="324" height="248" rx="18" fill="#fff" stroke="#dce6ee"/>
+  <rect x="50" y="60" width="44" height="26" rx="13" fill="#e8f3f8"/>
+  <text x="72" y="78" text-anchor="middle" fill="#28728f" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="700">01</text>
+  <text x="108" y="79" fill="#46596d" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" font-weight="600">目标电脑</text>
+  <rect x="133" y="105" width="110" height="72" rx="9" fill="#edf4fa" stroke="#7e9db5" stroke-width="3"/>
+  <rect x="143" y="115" width="90" height="52" rx="3" fill="#174566"/>
+  <path d="M168 129h14v14h-14zm18 0h14v14h-14zm-18 18h14v14h-14zm18 0h14v14h-14z" fill="#70c9e9"/>
+  <path d="M177 178v12m22-12v12m-35 2h48" fill="none" stroke="#7e9db5" stroke-width="3" stroke-linecap="round"/>
+  <text x="188" y="222" text-anchor="middle" fill="#15283b" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" font-weight="700">Windows + Nexterm Node</text>
+  <text x="188" y="251" text-anchor="middle" fill="#65798a" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14">当前已登录并解锁的桌面</text>
+  <path d="M364 160h48m-11-11 11 11-11 11" fill="none" stroke="url(#line)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="462" y="60" width="44" height="26" rx="13" fill="#e8f5f2"/>
+  <text x="484" y="78" text-anchor="middle" fill="#208879" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="700">02</text>
+  <text x="520" y="79" fill="#46596d" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" font-weight="600">已有加密连接</text>
+  <circle cx="600" cy="146" r="42" fill="#e8f5f2"/>
+  <path d="M585 144v-10a15 15 0 0 1 30 0v10m-33 0h36v26h-36z" fill="none" stroke="#208879" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="600" cy="155" r="3" fill="#208879"/>
+  <path d="M600 158v5" stroke="#208879" stroke-width="3" stroke-linecap="round"/>
+  <text x="600" y="222" text-anchor="middle" fill="#15283b" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19" font-weight="700">局域网直连 · 自建中继</text>
+  <text x="600" y="251" text-anchor="middle" fill="#65798a" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14">复用 Node 加密通道</text>
+  <path d="M776 160h48m-11-11 11 11-11 11" fill="none" stroke="url(#line)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="874" y="60" width="44" height="26" rx="13" fill="#e8f5f2"/>
+  <text x="896" y="78" text-anchor="middle" fill="#208879" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="700">03</text>
+  <text x="932" y="79" fill="#46596d" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" font-weight="600">控制端</text>
+  <rect x="913" y="105" width="198" height="111" rx="10" fill="#f5f8fc" stroke="#91a6b7" stroke-width="3"/>
+  <path d="M914 118a10 10 0 0 1 10-10h176a10 10 0 0 1 10 10v12H914z" fill="#e5edf5"/>
+  <circle cx="930" cy="119" r="3" fill="#e38e82"/><circle cx="941" cy="119" r="3" fill="#e7bd6e"/><circle cx="952" cy="119" r="3" fill="#68b99f"/>
+  <rect x="936" y="151" width="152" height="43" rx="9" fill="#143d5b"/>
+  <text x="1012" y="179" text-anchor="middle" fill="#e6f3fb" font-family="Consolas, monospace" font-size="20" font-weight="600">rdp @lab-pc</text>
+  <text x="1012" y="251" text-anchor="middle" fill="#65798a" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14">在 RDP 窗格查看或控制</text>
+</svg>

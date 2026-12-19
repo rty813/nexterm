@@ -187,15 +187,15 @@ export const features = [
   },
   {
     image: 'remote-node',
-    guide: 'remote-node',
+    guide: 'node-desktop',
     position: 'center top',
     zh: [
-      '远程节点',
-      '在另一台电脑上运行 Nexterm Node，就能访问它所在的内网，或使用接在那台电脑上的串口和 Android 设备。'
+      'Windows 节点桌面',
+      '在 Windows 电脑运行 Nexterm Node，可通过加密连接查看或控制它当前已解锁的桌面，也能访问所在内网、串口和 Android 设备。无需启用 Windows 远程桌面或额外开放 RDP 端口。'
     ],
     en: [
-      'Remote nodes',
-      'Run Nexterm Node on another machine to reach its network, serial ports and Android devices.'
+      'Windows Node desktops',
+      'Run Nexterm Node on Windows to view or control its unlocked desktop over an encrypted connection, or reach its network, serial ports and Android devices. No Windows Remote Desktop service or extra RDP port is needed.'
     ]
   },
   {

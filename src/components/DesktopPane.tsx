@@ -10,7 +10,7 @@ import { DesktopActions, DesktopViewMenu, DesktopVolume } from "./DesktopActions
 import { DesktopStream, useDesktopOverlay } from "./DesktopStream";
 import { CanvasRate, parsePlayback, preference } from "../utils/desktopMetrics";
 import "../styles/desktop.css";
-import { monitorPreferenceKey, storedMonitor } from "../utils/nodeMonitors";
+import { monitorPreferenceKey, nodeDesktopSourceSize, storedMonitor } from "../utils/nodeMonitors";
 import { NodeMonitorControl, useNodeMonitors } from "./NodeMonitorControl";
 import { DEFAULT_DESKTOP, type DesktopConfig, type TerminalLeafNode } from "../types/domain";
 import {
@@ -249,7 +249,10 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
   };
 
   const dpr = view.dpr;
-  const box = imageBox(view.w, view.h, remote.w, remote.h, scale, dpr);
+  const nativeSource = shared && scale === "actual"
+    ? nodeDesktopSourceSize(monitors.layout, monitors.pending ?? undefined)
+    : null;
+  const box = imageBox(view.w, view.h, nativeSource?.width ?? remote.w, nativeSource?.height ?? remote.h, scale, dpr);
 
   // Move the picture and remote pointers together, without re-rendering the
   // toolbar or introducing a frame of latency on each mouse move.

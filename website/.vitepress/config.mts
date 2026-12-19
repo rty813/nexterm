@@ -82,7 +82,8 @@ export default defineConfig({
                   { text: 'AI Agent 与 MCP', link: '/guide/mcp' },
                   { text: '会话分享', link: '/guide/session-share' },
                   { text: '浏览器远程访问', link: '/guide/remote-access' },
-                  { text: '远程节点', link: '/guide/remote-node' }
+                  { text: '远程节点', link: '/guide/remote-node' },
+                  { text: 'Windows 桌面共享', link: '/guide/node-desktop' }
                 ]
               }
             ]
@@ -124,6 +125,7 @@ export default defineConfig({
                 { text: '会话分享', link: '/guide/session-share' },
                 { text: '浏览器远程访问', link: '/guide/remote-access' },
                 { text: '远程节点', link: '/guide/remote-node' },
+                { text: 'Windows 桌面共享', link: '/guide/node-desktop' },
                 { text: '自建中继', link: '/guide/relay' }
               ]
             },
@@ -194,7 +196,8 @@ export default defineConfig({
                   { text: 'AI agents and MCP', link: '/en/guide/mcp' },
                   { text: 'Session sharing', link: '/en/guide/session-share' },
                   { text: 'Browser access', link: '/en/guide/remote-access' },
-                  { text: 'Remote nodes', link: '/en/guide/remote-node' }
+                  { text: 'Remote nodes', link: '/en/guide/remote-node' },
+                  { text: 'Windows desktop sharing', link: '/en/guide/node-desktop' }
                 ]
               }
             ]
@@ -236,6 +239,7 @@ export default defineConfig({
                 { text: 'Session sharing', link: '/en/guide/session-share' },
                 { text: 'Browser access', link: '/en/guide/remote-access' },
                 { text: 'Remote nodes', link: '/en/guide/remote-node' },
+                { text: 'Windows desktop sharing', link: '/en/guide/node-desktop' },
                 { text: 'Self-hosted relay', link: '/en/guide/relay' }
               ]
             },

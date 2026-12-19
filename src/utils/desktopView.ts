@@ -106,9 +106,11 @@ export interface Box {
 }
 
 /**
- * Where the remote picture is drawn in a `viewW` x `viewH` pane (CSS pixels).
- * Dynamic mode also fits proportionally while waiting for a new resolution.
- * Actual size draws one remote pixel per device pixel and pans on overflowing axes.
+ * Where the source picture is drawn in a `viewW` x `viewH` pane (CSS pixels).
+ * For Node desktop Actual size, source dimensions are the selected monitor's
+ * physical size even when the transmitted canvas has been downscaled. Pointer
+ * input still maps through that canvas. Dynamic mode also fits proportionally
+ * while waiting for a new resolution.
  */
 export function imageBox(viewW: number, viewH: number, remoteW: number, remoteH: number, mode: WindowMode, dpr = 1): Box {
   if (remoteW <= 0 || remoteH <= 0 || viewW <= 0 || viewH <= 0) return { x: 0, y: 0, w: 0, h: 0 };
