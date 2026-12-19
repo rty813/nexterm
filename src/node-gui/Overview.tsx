@@ -1,12 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Check, Copy, Eye, EyeOff, KeyRound, Link2, RefreshCw, Unplug, X } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, KeyRound, Link2, MonitorUp, RefreshCw, Unplug, X } from "lucide-react";
 import { api, errorText, type NodeConfig, type SessionStatus, type Snapshot } from "./api";
 import { confirmAsk, useNow } from "./store";
 import { formatNodeId } from "../utils/nodes";
 import {
+  activeDesktops,
   authKey,
+  desktopScope,
   formatAgo,
   formatBytes,
   formatSince,
@@ -34,14 +36,24 @@ export function useCopied(): [string | null, (key: string, text: string) => void
 const ROTATIONS: RotationMode[] = ["after_each", "interval", "manual", "off"];
 
 /** Main page: ID, passwords, relay state and live connections, like a remote-control app. */
-export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void }> = ({ snap, onError }) => {
+export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void; onDesktopSettings: () => void }> = ({
+  snap, onError, onDesktopSettings,
+}) => {
   const { t } = useTranslation();
   const [copied, copy] = useCopied();
-  const [showCode, setShowCode] = useState(true);
   const [pwDialog, setPwDialog] = useState(false);
   const status = snap.status;
   const cfg = snap.config;
   const relay = relayStateKey(status?.relayState.state);
+  const sharing = activeDesktops(status).length > 0 || status?.pending?.some((r) => r.desktop) === true;
+  const desktopEnabled = [cfg?.default_policy, cfg?.password_policy].some((p) => p?.desktop && p.desktop !== "off");
+  const defaultMode = cfg?.default_policy.desktop ?? "off";
+  const passwordMode = cfg?.password_policy?.desktop ?? "off";
+  const separatePolicies = cfg?.password_policy && passwordMode !== defaultMode;
+  const [showCode, setShowCode] = useState(!desktopEnabled && !sharing);
+  useEffect(() => {
+    if (sharing || desktopEnabled) setShowCode(false);
+  }, [sharing, desktopEnabled]);
 
   const guard = (p: Promise<unknown>) => void p.catch((e) => onError(errorText(e)));
 
@@ -90,11 +102,12 @@ export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void }
             <label>{t("overview.code")}</label>
             {snap.code ? (
               <div className="ng-big-row">
-                <span className="ng-code mono">{showCode ? spacedCode(snap.code) : t("overview.codeHidden")}</span>
-                <button type="button" className="ng-icon" title={showCode ? t("common.hide") : t("common.show")} onClick={() => setShowCode(!showCode)}>
-                  {showCode ? <EyeOff size={15} /> : <Eye size={15} />}
+                <span className="ng-code mono">{showCode && !sharing ? spacedCode(snap.code) : t("overview.codeHidden")}</span>
+                <button type="button" className="ng-icon" disabled={sharing}
+                  title={t(sharing ? "desktop.hidden" : showCode ? "common.hide" : "common.show")} onClick={() => setShowCode(!showCode)}>
+                  {showCode && !sharing ? <EyeOff size={15} /> : <Eye size={15} />}
                 </button>
-                <button type="button" className="ng-icon" title={t("common.copy")} onClick={() => copy("code", snap.code!)}>
+                <button type="button" className="ng-icon" disabled={sharing} title={t(sharing ? "desktop.hidden" : "common.copy")} onClick={() => copy("code", snap.code!)}>
                   {copied === "code" ? <Check size={15} /> : <Copy size={15} />}
                 </button>
                 <button type="button" className="ng-icon" title={t("overview.newCode")} onClick={() => guard(api.rotateCode())}>
@@ -152,6 +165,16 @@ export const Overview: React.FC<{ snap: Snapshot; onError: (e: string) => void }
               )}
             </div>
           </div>
+          {cfg && (
+            <div className="ng-field">
+              <label>{t("desktop.settings")}</label>
+              <div className="ng-inline">
+                <MonitorUp size={14} className={desktopEnabled ? "ng-ok" : "ng-muted"} />
+                <span>{t(separatePolicies ? "desktop.byPolicy" : `desktop.${defaultMode}`)}</span>
+                <button type="button" className="ng-btn sm" onClick={onDesktopSettings}>{t("desktop.configure")}</button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -219,7 +242,9 @@ const Connections: React.FC<{ snap: Snapshot; onError: (e: string) => void }> = 
                     {s.streams.map((st) => (
                       <tr key={st.key}>
                         <td className="ng-tag-cell">{st.kind}</td>
-                        <td className="mono ng-ellipsis">{st.target}</td>
+                        <td className="mono ng-ellipsis" title={st.desktop ? desktopScope(st.desktop, t) : undefined}>
+                          {st.desktop ? desktopScope(st.desktop, t) : st.target}
+                        </td>
                         <td className="ng-num-cell">
                           {t("overview.in")} {formatBytes(st.bytesIn)}
                         </td>

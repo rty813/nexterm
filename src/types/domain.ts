@@ -100,15 +100,23 @@ export function isTerminalSession(s: Pick<SessionConfig, "protocol" | "adb"> | u
 
 /** RDP / VNC session options (Rust `DesktopConfig`). */
 export interface DesktopConfig {
+  /** RDP to the node's shared Windows desktop, distinct from dialing a host through it. */
+  nodeDesktop: boolean;
+  /** "custom" is accepted when reading profiles from older clients. */
+  quality: "auto" | "speed" | "quality" | "text" | "custom";
+  maxFps: number;
+  /** Node RDP limit or VNC refresh budget in kbit/s. Zero leaves it automatic. */
+  bandwidthKbps: number;
+  hardwareEncoding: boolean;
   /** RDP logon domain. */
   domain: string;
-  /** Fixed desktop size (resize "fixed"). */
+  /** Legacy profile dimensions. Ordinary RDP always uses the pane's size. */
   width: number;
   height: number;
-  /** fit-window: the remote desktop follows the pane size; fixed: width x height. */
+  /** Retained for older clients. Shared desktops never opt in to remote resizing on login. */
   resize: "fit-window" | "fixed";
-  /** How the picture is drawn in the pane. */
-  scale: "fit" | "actual" | "stretch";
+  /** Local rendering always preserves the aspect ratio. */
+  scale: "fit" | "actual";
   /** RDP color depth. */
   colorDepth: 16 | 24 | 32;
   /** RDP Network Level Authentication. */
@@ -117,7 +125,7 @@ export interface DesktopConfig {
   clipboard: boolean;
   /** RDP: files and folders go through the clipboard too (needs `clipboard`). */
   clipboardFiles: boolean;
-  /** VNC: never send input. */
+  /** VNC and node desktops: never send input. */
   viewOnly: boolean;
   /** RDP audio: play here, leave on the remote computer, or off. */
   audio: "local" | "remote" | "off";
@@ -127,6 +135,11 @@ export interface DesktopConfig {
 }
 
 export const DEFAULT_DESKTOP: DesktopConfig = {
+  nodeDesktop: false,
+  quality: "auto",
+  maxFps: 30,
+  bandwidthKbps: 0,
+  hardwareEncoding: true,
   domain: "",
   width: 1920,
   height: 1080,
@@ -305,7 +318,7 @@ export interface SessionConfig {
   files?: FilesConfig | null;
   /** The collection of an API workbench session (protocol "api"). */
   api?: ApiConfig | null;
-  /** Remote node (10-digit ID) the first hop goes through (SSH / Telnet / TCP). */
+  /** Remote node (10-digit ID or direct IP for RDP) providing the target or routing the connection. */
   node?: string | null;
   /**
    * A saved SSH session (its id) this session goes through (database, file and remote desktop

@@ -1,8 +1,13 @@
 import type { AuthType, CredentialSummary, ProtocolType, SessionConfig } from "../types/domain";
+import { isNodeDesktop } from "./nodeDesktop";
 
 /** Protocols whose login can come from the credential manager (Rust `credentials::takes_login`); Telnet answers the login prompts with it. */
 export function takesCredential(protocol: ProtocolType): boolean {
   return protocol === "ssh" || protocol === "telnet" || protocol === "rdp" || protocol === "vnc" || protocol === "database" || protocol === "files" || protocol === "api";
+}
+
+export function takesSessionLogin(session: SessionConfig): boolean {
+  return !isNodeDesktop(session) && takesCredential(session.protocol);
 }
 
 /** The login credentials a session of this protocol can use, by name: only SSH takes private keys. */
@@ -70,7 +75,7 @@ export type BatchLogin =
  */
 export function applyBatchLogin<S extends SessionConfig>(session: S, change: BatchLogin, list: CredentialSummary[]): S | null {
   const { protocol } = session;
-  if (!takesCredential(protocol)) return null;
+  if (!takesSessionLogin(session)) return null;
   if (change.kind === "credential") {
     const credential = list.find((c) => c.id === change.credentialId);
     if (!credential || !credentialsFor(protocol, [credential]).length) return null;

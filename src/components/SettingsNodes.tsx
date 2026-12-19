@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, MonitorUp, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
+import { Check, Monitor, MonitorUp, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
 import type { AppSettings, NodeSummary } from "../types/domain";
 import { nodeStore, useNodeStore } from "../services/nodes";
 import { remoteOf } from "../utils/settingsDefaults";
 import { confirmAsk } from "../utils/confirm";
 import { formatNodeId } from "../utils/nodes";
+import { nodeDesktopStatus } from "../utils/nodeDesktop";
 import { backend } from "../services/backend";
 import { NodeConnectDialog } from "./NodeConnectDialog";
 
-type Props = { saved: AppSettings };
+type Props = { saved: AppSettings; onDesktop: (node: string) => void };
 
 /** Settings → Remote nodes: saved nodes with their live status; rename, remove, add. */
-export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
+export const NodeSettingsEditor: React.FC<Props> = ({ saved, onDesktop }) => {
   const { t } = useTranslation();
   const { nodes, status } = useNodeStore();
   const [dialog, setDialog] = useState<{ id?: string; relay?: string } | null>(null);
@@ -58,7 +59,6 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
 
   return (
     <div className="settings-general">
-      <p className="adv-hint">{t("nodes.hint")}</p>
       <div className="node-toolbar">
         <button type="button" className="btn-primary btn-sm" onClick={() => setDialog({})}>
           <Plus size={13} /> {t("nodes.add")}
@@ -85,6 +85,7 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
             const s = status[n.id];
             const online = s?.online ?? n.online;
             const hello = s?.hello;
+            const desktop = nodeDesktopStatus(s);
             return (
               <li key={n.id} className="node-card">
                 <div className="node-card-head">
@@ -178,6 +179,15 @@ export const NodeSettingsEditor: React.FC<Props> = ({ saved }) => {
                     ) : (
                       <span className="muted">{t("nodes.capsUnknown")}</span>
                     )}
+                  </dd>
+                  <dt>{t("nodes.desktop.target")}</dt>
+                  <dd className="node-desktop-action">
+                    <button type="button" className="btn-secondary btn-xs" onClick={() => onDesktop(n.id)}
+                      title={t("nodes.desktop.openHint", { id: n.id })}
+                      disabled={desktop === "unsupported" || desktop === "upgrade"}>
+                      <Monitor size={13} /> {t("nodes.desktop.open")}
+                    </button>
+                    <span className="muted">{t(`nodes.desktop.availability.${desktop}`)}</span>
                   </dd>
                   <dt>{t("nodes.relay")}</dt>
                   <dd className="mono">{n.relayUrl || <span className="muted">{t("nodes.relayDefault")}</span>}</dd>

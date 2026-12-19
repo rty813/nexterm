@@ -251,6 +251,7 @@ dependencies = [
  "num-traits",
  "rusticata-macros",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -601,6 +602,15 @@ name = "bit-vec"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+
+[[package]]
+name = "bit-vec"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "bit-vec"
@@ -1274,6 +1284,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-epoch"
 version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1628,6 +1648,7 @@ dependencies = [
  "asn1-rs",
  "displaydoc",
  "nom 7.1.3",
+ "num-bigint 0.4.8",
  "num-traits",
  "rusticata-macros",
 ]
@@ -3395,6 +3416,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-acceptor"
+version = "0.12.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "async-trait",
+ "ironrdp-async",
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-pdu",
+ "ironrdp-svc",
+ "rand 0.9.5",
+ "sha2 0.10.9",
+ "tracing",
+ "windows",
+]
+
+[[package]]
+name = "ironrdp-ainput"
+version = "0.10.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "bitflags 2.13.2",
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "num-derive 0.5.1",
+ "num-traits",
+]
+
+[[package]]
 name = "ironrdp-async"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3499,6 +3549,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-displaycontrol"
+version = "0.10.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-pdu",
+ "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
 name = "ironrdp-dvc"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3508,6 +3570,17 @@ dependencies = [
  "ironrdp-core",
  "ironrdp-pdu",
  "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
+name = "ironrdp-echo"
+version = "0.6.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-pdu",
  "tracing",
 ]
 
@@ -3601,6 +3674,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-rdpeai"
+version = "0.2.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-pdu",
+ "ironrdp-rdpsnd",
+ "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
 name = "ironrdp-rdpei"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3611,6 +3697,47 @@ dependencies = [
  "ironrdp-dvc",
  "ironrdp-pdu",
  "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
+name = "ironrdp-rdpemt"
+version = "0.1.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "ironrdp-core",
+ "ironrdp-error",
+ "subtle",
+ "tracing",
+]
+
+[[package]]
+name = "ironrdp-rdpeudp"
+version = "0.1.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "bitflags 2.13.2",
+ "ironrdp-core",
+ "ironrdp-error",
+ "tracing",
+]
+
+[[package]]
+name = "ironrdp-rdpeudp-tokio"
+version = "0.2.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "bytes",
+ "ironrdp-async",
+ "ironrdp-core",
+ "ironrdp-error",
+ "ironrdp-pdu",
+ "ironrdp-rdpemt",
+ "ironrdp-rdpeudp",
+ "ironrdp-tls 0.3.0 (git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb)",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 
@@ -3632,8 +3759,6 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpsnd-native"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03efdf6b486987efb6c1c0f9038742f0fb5a5d7e527955f8dbde11cfe46c0e89"
 dependencies = [
  "cpal",
  "ironrdp-core",
@@ -3646,6 +3771,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-server"
+version = "0.14.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "ironrdp-acceptor",
+ "ironrdp-ainput",
+ "ironrdp-async",
+ "ironrdp-cliprdr",
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-displaycontrol 0.10.0 (git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb)",
+ "ironrdp-dvc",
+ "ironrdp-echo",
+ "ironrdp-egfx",
+ "ironrdp-error",
+ "ironrdp-graphics",
+ "ironrdp-pdu",
+ "ironrdp-rdpdr",
+ "ironrdp-rdpeai",
+ "ironrdp-rdpei",
+ "ironrdp-rdpemt",
+ "ironrdp-rdpeudp",
+ "ironrdp-rdpeudp-tokio",
+ "ironrdp-rdpsnd",
+ "ironrdp-svc",
+ "ironrdp-tokio",
+ "rand 0.9.5",
+ "rayon",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "ironrdp-session"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3653,7 +3814,7 @@ checksum = "962ae82b680b3e60ad2f847f74a2b94af3330aa7a146cdb1c2be13420afa8493"
 dependencies = [
  "ironrdp-bulk",
  "ironrdp-core",
- "ironrdp-displaycontrol",
+ "ironrdp-displaycontrol 0.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "ironrdp-dvc",
  "ironrdp-egfx",
  "ironrdp-error",
@@ -3687,13 +3848,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-tls"
+version = "0.3.0"
+source = "git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb#1a54d7a66f5f777cd4edcd207af750f42d981ffb"
+dependencies = [
+ "rustls-native-certs",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "ironrdp-tokio"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45f72d972fe3b5c41602af5dae2a7efb2194879e618c65ccf3c524aaa6d81de4"
 dependencies = [
  "ironrdp-async",
+ "ironrdp-connector",
+ "reqwest 0.12.28",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -4626,6 +4800,7 @@ dependencies = [
  "aes 0.9.4",
  "alacritty_terminal",
  "anyhow",
+ "async-trait",
  "base64 0.22.1",
  "bcrypt-pbkdf",
  "blowfish",
@@ -4636,10 +4811,10 @@ dependencies = [
  "dirs 5.0.1",
  "futures-util",
  "ironrdp-cliprdr",
- "ironrdp-cliprdr-native",
  "ironrdp-connector",
  "ironrdp-core",
- "ironrdp-displaycontrol",
+ "ironrdp-displaycontrol 0.10.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "ironrdp-displaycontrol 0.10.0 (git+https://github.com/Devolutions/IronRDP?rev=1a54d7a66f5f777cd4edcd207af750f42d981ffb)",
  "ironrdp-dvc",
  "ironrdp-egfx",
  "ironrdp-graphics",
@@ -4648,9 +4823,10 @@ dependencies = [
  "ironrdp-rdpdr",
  "ironrdp-rdpsnd",
  "ironrdp-rdpsnd-native",
+ "ironrdp-server",
  "ironrdp-session",
  "ironrdp-svc",
- "ironrdp-tls",
+ "ironrdp-tls 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "ironrdp-tokio",
  "md-5 0.10.6",
  "memchr",
@@ -4658,12 +4834,16 @@ dependencies = [
  "mysql_async",
  "native-tls",
  "nexterm-api",
+ "nexterm-clipboard",
  "nexterm-core",
+ "nexterm-node-desktop",
+ "nexterm-video",
  "pbkdf2",
  "png",
  "postgres-native-tls",
+ "rcgen",
  "regex",
- "reqwest",
+ "reqwest 0.13.5",
  "ring",
  "rusqlite",
  "russh",
@@ -4684,16 +4864,19 @@ dependencies = [
  "tokio",
  "tokio-native-tls",
  "tokio-postgres",
+ "tokio-rustls",
  "tokio-util",
  "url",
  "uuid",
  "vnc-rs",
+ "webview2-com",
  "windows",
  "windows-sys 0.52.0",
  "x509-cert",
  "zeroize",
  "zip",
  "zstd",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4753,6 +4936,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexterm-clipboard"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "ironrdp-cliprdr",
+ "ironrdp-cliprdr-native",
+ "ironrdp-core",
+ "ironrdp-svc",
+ "tempfile",
+ "windows",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "nexterm-core"
 version = "0.6.0"
 dependencies = [
@@ -4783,16 +4980,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexterm-desktop-host"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "cpal",
+ "ironrdp-acceptor",
+ "ironrdp-cliprdr",
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
+ "ironrdp-graphics",
+ "ironrdp-pdu",
+ "ironrdp-rdpsnd",
+ "ironrdp-server",
+ "ironrdp-session",
+ "ironrdp-svc",
+ "ironrdp-tls 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "ironrdp-tokio",
+ "nexterm-clipboard",
+ "nexterm-video",
+ "opus2",
+ "rcgen",
+ "ring",
+ "serde",
+ "tokio",
+ "tokio-rustls",
+ "windows",
+ "windows-version",
+ "x509-cert",
+]
+
+[[package]]
 name = "nexterm-node"
 version = "0.6.0"
 dependencies = [
  "clap",
  "dirs 5.0.1",
  "nexterm-core",
+ "nexterm-node-desktop",
  "rpassword",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "nexterm-node-desktop"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "nexterm-core",
+ "nexterm-desktop-host",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4802,6 +5047,7 @@ dependencies = [
  "dirs 5.0.1",
  "futures-util",
  "nexterm-core",
+ "nexterm-node-desktop",
  "serde",
  "serde_json",
  "tauri",
@@ -4812,6 +5058,19 @@ dependencies = [
  "tokio",
  "windows",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "nexterm-video"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
+ "libloading 0.8.9",
+ "windows",
+ "yuv",
 ]
 
 [[package]]
@@ -5222,6 +5481,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c19903c598813dba001b53beeae59bb77ad4892c5c1b9b3500ce4293a0d06c2"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "oid-registry"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+dependencies = [
+ "asn1-rs",
 ]
 
 [[package]]
@@ -6352,12 +6620,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "rc2"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ceda21af1ae61033b63175653a1af86cae399d79cd03ca80ba347eb3a6c4a7fe"
 dependencies = [
  "cipher 0.5.2",
+]
+
+[[package]]
+name = "rcgen"
+version = "0.14.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "x509-parser",
+ "yasna",
 ]
 
 [[package]]
@@ -6446,6 +6747,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "reqwest"
+version = "0.12.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures-core",
+ "h2",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "js-sys",
+ "log",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sync_wrapper",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tower-service",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -7232,6 +7567,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]
@@ -8033,7 +8380,7 @@ dependencies = [
  "percent-encoding",
  "plist",
  "raw-window-handle",
- "reqwest",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "serde_repr",
@@ -10165,6 +10512,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "x509-parser"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+dependencies = [
+ "asn1-rs",
+ "data-encoding",
+ "der-parser",
+ "lazy_static",
+ "nom 7.1.3",
+ "oid-registry",
+ "ring",
+ "rusticata-macros",
+ "thiserror 2.0.21",
+ "time",
+]
+
+[[package]]
+name = "yasna"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+dependencies = [
+ "bit-vec 0.9.1",
+ "time",
+]
+
+[[package]]
 name = "yoke"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10487,8 +10862,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.5",
 ]
-
-[[patch.unused]]
-name = "ironrdp-rdpsnd"
-version = "0.11.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=f86e3c49f349127b7e7f3c737ca10de49cc20f8d#f86e3c49f349127b7e7f3c737ca10de49cc20f8d"

@@ -5,13 +5,20 @@
 //! the terminal's `terminal-state` event, so tabs show the same status dots, and the server
 //! certificate (RDP) / jump host key prompts reuse the `host-key-prompt` round trip.
 
+mod audio;
+mod actions;
 mod certs;
+mod channel;
 pub mod frame;
 mod keyhook;
+mod metrics;
 pub mod mcp_keys;
 pub mod mcp_view;
 pub mod keymap;
 pub(crate) mod console;
+mod node;
+#[cfg(all(test, windows))]
+mod lab;
 mod rdp;
 mod vnc;
 
@@ -25,7 +32,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use channel::ChannelSink;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, watch};
 
@@ -33,7 +40,7 @@ use crate::manager::TerminalSink;
 use crate::models::{DesktopConfig, ProtocolType, SessionConfig};
 use crate::net::BoxedStream;
 use crate::ssh_conn::TunnelGuard;
-use frame::{FrameOut, FrameSink};
+use frame::FrameOut;
 
 /// Input from the pane. Coordinates are remote desktop pixels.
 #[derive(Debug, Clone, Deserialize)]
@@ -67,10 +74,28 @@ pub enum InputEvent {
     Clipboard { text: String },
 }
 
+/// A dynamic desktop target, in device pixels (100 = 96 DPI).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct PaneSize {
+    pub width: u16,
+    pub height: u16,
+    pub scale: u32,
+}
+
+impl PaneSize {
+    fn bounded(self) -> Self {
+        let (width, height) = clamp_size(u32::from(self.width), u32::from(self.height));
+        Self { width, height, scale: self.scale.clamp(100, 500) }
+    }
+}
+
 pub(crate) enum Control {
     Input(Vec<InputEvent>),
-    /// Pane size in device pixels and its scale (100 = 96 DPI).
-    Resize { width: u16, height: u16, scale: u32 },
+    /// Tag input to an authorised interval. Never replay a queued click after a pause.
+    NodeInput { epoch: u64, events: Vec<InputEvent> },
+    Tune(nexterm_core::node::desktop::Tuning),
+    /// None cancels an outstanding debounce or fallback reconnect.
+    Resize(Option<PaneSize>),
     /// MCP: have the server send what changed (`full`: the whole picture) even while the
     /// pane is behind or hidden (VNC only asks for updates while the pane keeps up; RDP
     /// pushes them anyway and ignores this).
@@ -78,9 +103,28 @@ pub(crate) enum Control {
     Close,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) struct Priority {
+    pub paused: bool,
+    pub epoch: u64,
+    pub media_epoch: u64,
+    pub clipboard_sequence: u32,
+}
+
+impl Priority {
+    fn suspended(&self) -> bool {
+        self.media_epoch & 1 != 0
+    }
+}
+
 /// Connection state of a desktop pane, as last reported by its session.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 struct LiveState {
+    volume: audio::PlaybackVolume,
+    view_only: bool,
+    actions: actions::Session,
+    desktop_ctrl: Option<nexterm_core::node::stream::CtrlSender>,
+    monitors: Option<nexterm_core::node::desktop::MonitorLayout>,
     status: String,
     error: Option<String>,
     /// Set while connected: a new id for every login, and a sender that is
@@ -89,9 +133,21 @@ struct LiveState {
 }
 
 impl LiveState {
+    /// Only meaningful within this pane's current login and grant. A stale
+    /// WebView IPC call or a multi-step action must never acquire a new turn.
+    fn input_stamp(&self, priority: Priority) -> Option<String> {
+        if self.view_only || priority.paused || priority.epoch == 0 {
+            return None;
+        }
+        self.login.as_ref().map(|(id, _)| format!("{id}/{}", priority.epoch))
+    }
+
     fn transition(&mut self, status: &str, message: &Option<String>) {
         if status != "connected" {
             self.login = None;
+            self.actions = Default::default();
+            self.desktop_ctrl = None;
+            self.monitors = None;
         } else if self.login.is_none() {
             self.login = Some((uuid::Uuid::new_v4(), watch::channel(()).0));
         }
@@ -145,14 +201,19 @@ pub struct DesktopStatus {
     /// "connecting" | "connected" | "error" | "disconnected"
     pub status: String,
     pub error: Option<String>,
-    /// VNC view-only session: input is ignored.
+    /// VNC / Node view-only session: input is ignored.
     pub view_only: bool,
+    pub(crate) input_stamp: Option<String>,
     pub width: u32,
     pub height: u32,
 }
 
 /// What a protocol task works with.
 pub(crate) struct SessionCtx {
+    /// Tauri allocates a new frame channel for each connection attempt.
+    channel_id: u32,
+    metrics: Arc<metrics::Metrics>,
+    priority: watch::Sender<Priority>,
     console: console::Projection,
     pub instance_id: String,
     pub session: SessionConfig,
@@ -170,6 +231,14 @@ pub(crate) struct SessionCtx {
 }
 
 impl SessionCtx {
+    fn metrics(&self) -> &Arc<metrics::Metrics> {
+        &self.metrics
+    }
+
+    fn local_priority(&self) -> watch::Receiver<Priority> {
+        self.priority.subscribe()
+    }
+
     pub fn state(&self, status: &str, message: Option<String>) {
         if !self.superseded.load(Ordering::SeqCst) {
             {
@@ -181,15 +250,9 @@ impl SessionCtx {
     }
 }
 
-struct ChannelSink(Channel<InvokeResponseBody>);
-
-impl FrameSink for ChannelSink {
-    fn send(&self, frame: Vec<u8>) -> bool {
-        self.0.send(InvokeResponseBody::Raw(frame)).is_ok()
-    }
-}
-
 struct Entry {
+    channel_id: u32,
+    priority: watch::Sender<Priority>,
     console: console::Projection,
     tx: mpsc::UnboundedSender<Control>,
     frames: Arc<FrameOut>,
@@ -198,24 +261,43 @@ struct Entry {
     label: String,
     protocol: &'static str,
     target: String,
-    view_only: bool,
+    node_desktop: bool,
     live: Arc<Mutex<LiveState>>,
-    /// The pane's last size request while an MCP agent held it (the remote desktop keeps
-    /// its size meanwhile, so screenshot coordinates stay valid); applied on hand-back.
-    held_resize: Option<(u16, u16, u32)>,
+    /// Latest dynamic target. Withhold it while another controller holds the pane.
+    resize: PaneResize,
+}
+
+#[derive(Default)]
+struct PaneResize {
+    target: Option<PaneSize>,
+    held: bool,
+}
+
+impl PaneResize {
+    fn update(&mut self, size: Option<PaneSize>, hold: bool, tx: &mpsc::UnboundedSender<Control>) {
+        let old = self.target.filter(|_| !self.held);
+        self.target = size.map(PaneSize::bounded);
+        self.held = hold;
+        let next = self.target.filter(|_| !hold);
+        if old != next {
+            let _ = tx.send(Control::Resize(next));
+        }
+    }
 }
 
 impl Entry {
     fn status(&self) -> DesktopStatus {
         let live = lock(&self.live).clone();
         let (width, height) = self.frames.size();
+        let priority = *self.priority.borrow();
         DesktopStatus {
+            input_stamp: live.input_stamp(priority),
             label: self.label.clone(),
             protocol: self.protocol,
             target: self.target.clone(),
             status: live.status,
             error: live.error,
-            view_only: self.view_only,
+            view_only: live.view_only || (self.node_desktop && (priority.paused || !self.frames.painted())),
             width,
             height,
         }
@@ -243,7 +325,7 @@ impl DesktopManager {
     pub(crate) fn console(&self, pane: &str) -> Option<console::Projection> {
         lock(&self.sessions)
             .get(pane)
-            .filter(|e| e.protocol == "rdp" && lock(&e.live).login.is_some())
+            .filter(|e| e.protocol == "rdp" && !e.node_desktop && lock(&e.live).login.is_some())
             .map(|e| e.console.clone())
     }
 
@@ -251,6 +333,9 @@ impl DesktopManager {
     pub fn terminal_parent(&self, pane: &str) -> Result<RdpParent, String> {
         let sessions = lock(&self.sessions);
         let entry = sessions.get(pane).filter(|e| e.protocol == "rdp").ok_or("找不到 RDP 窗格")?;
+        if entry.node_desktop {
+            return Err("请使用节点自身的 PowerShell 会话".into());
+        }
         let live = lock(&entry.live);
         let (connection, login) = live.login.as_ref().ok_or("RDP 尚未连接或已断开")?;
         Ok(RdpParent {
@@ -277,33 +362,55 @@ impl DesktopManager {
         width: u32,
         height: u32,
         scale: u32,
-        channel: Channel<InvokeResponseBody>,
+        initial_volume: u8,
+        window: tauri::WebviewWindow,
+        channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+        shared_buffers: bool,
         sink: Arc<dyn TerminalSink>,
     ) -> Result<()> {
         if !session.protocol.is_desktop() {
             anyhow::bail!("不是远程桌面会话");
         }
-        if session.host.trim().is_empty() {
+        let node_desktop = session.node_desktop();
+        if node_desktop {
+            node::request(&session)?;
+        } else if session.host.trim().is_empty() {
             anyhow::bail!("未设置主机地址");
         }
         self.disconnect(&instance_id);
         let desktop = session.desktop.clone().unwrap_or_default();
-        let (width, height) = if desktop.resize == "fixed" {
-            clamp_size(u32::from(desktop.width), u32::from(desktop.height))
-        } else {
-            clamp_size(width, height)
-        };
-        let frames = Arc::new(FrameOut::new(Box::new(ChannelSink(channel))));
+        if session.protocol == ProtocolType::Vnc {
+            metrics::settings(&desktop).validate()?;
+        }
+        // Start an ordinary RDP login at the pane's actual size, including for
+        // legacy fixed-size profiles. Shared desktops negotiate their own size.
+        let (width, height) = clamp_size(width, height);
+        let channel_id = channel.id();
+        let frames = Arc::new(FrameOut::new(Box::new(ChannelSink::new(window, channel, shared_buffers))));
         let (tx, rx) = mpsc::unbounded_channel();
         let protocol = session.protocol.clone();
         let superseded = Arc::new(AtomicBool::new(false));
-        let live = Arc::new(Mutex::new(LiveState { status: "connecting".into(), ..Default::default() }));
         let is_rdp = protocol == ProtocolType::Rdp;
         let label = session.label.clone();
-        let target = format!("{}:{}", session.host.trim(), session.port);
-        let view_only = !is_rdp && desktop.view_only;
+        let target = if node_desktop {
+            format!("node:{}", session.node.as_deref().unwrap_or_default())
+        } else {
+            format!("{}:{}", session.host.trim(), session.port)
+        };
+        let volume = audio::PlaybackVolume::default();
+        volume.set_local(initial_volume);
+        let live = Arc::new(Mutex::new(LiveState {
+            volume,
+            status: "connecting".into(),
+            view_only: node_desktop || (!is_rdp && desktop.view_only),
+            ..Default::default()
+        }));
         let console = console::Projection::default();
-        let ctx = SessionCtx {
+        let priority = watch::channel(Priority { paused: node_desktop, ..Default::default() }).0;
+        let mut ctx = SessionCtx {
+            channel_id,
+            metrics: Default::default(),
+            priority: priority.clone(),
             console: console.clone(),
             instance_id: instance_id.clone(),
             session,
@@ -316,21 +423,28 @@ impl DesktopManager {
             superseded: Arc::clone(&superseded),
             live: Arc::clone(&live),
         };
-        keyhook::retarget(&instance_id, &tx);
+        keyhook::retarget(&instance_id, &tx, node_desktop.then(|| priority.subscribe()));
         let task = tauri::async_runtime::spawn(async move {
             ctx.state("connecting", None);
+            let report = metrics::reporter(&ctx);
             let session: BoxFuture<'_, Result<()>> = match protocol {
-                ProtocolType::Rdp => Box::pin(rdp::run(&ctx, rx)),
+                ProtocolType::Rdp => Box::pin(rdp::run(&mut ctx, rx)),
                 _ => Box::pin(vnc::run(&ctx, rx)),
             };
-            let result = session.await;
+            let result = tokio::select! {
+                result = session => result,
+                _ = report, if !node_desktop => unreachable!("metrics reporter never completes"),
+            };
             ctx.console.stop();
             match result {
                 Ok(()) => ctx.state("disconnected", None),
                 Err(err) => ctx.state("error", Some(format!("{err:#}"))),
             }
+            ctx.frames.finish();
         });
         let entry = Entry {
+            channel_id,
+            priority,
             console,
             tx,
             frames,
@@ -339,30 +453,93 @@ impl DesktopManager {
             label,
             protocol: if is_rdp { "rdp" } else { "vnc" },
             target,
-            view_only,
+            node_desktop,
             live,
-            held_resize: None,
+            resize: PaneResize::default(),
         };
         lock(&self.sessions).insert(instance_id, entry);
         Ok(())
     }
 
     pub fn input(&self, instance_id: &str, events: Vec<InputEvent>) {
-        if let Some(e) = lock(&self.sessions).get(instance_id) {
-            let _ = e.tx.send(Control::Input(events));
-        }
+        let _ = self.input_at(instance_id, events, None);
     }
 
-    /// The pane changed size. `hold`: an MCP agent holds the pane, so only remember it.
-    pub fn resize(&self, instance_id: &str, width: u32, height: u32, scale: u32, hold: bool) {
-        let (width, height) = clamp_size(width, height);
-        let scale = scale.clamp(100, 500);
+    pub(crate) fn input_at(&self, instance_id: &str, events: Vec<InputEvent>, stamp: Option<&str>) -> bool {
+        let sessions = lock(&self.sessions);
+        let Some(e) = sessions.get(instance_id) else { return false };
+        let live = lock(&e.live);
+        if live.view_only {
+            return false;
+        }
+        if !e.node_desktop {
+            return stamp.is_none() && e.tx.send(Control::Input(events)).is_ok();
+        }
+        let state = *e.priority.borrow();
+        let release = events.iter().all(|ev| matches!(ev, InputEvent::ReleaseAll));
+        if state.paused || (!release && (!e.frames.painted() || stamp.is_none()))
+            || (stamp.is_some() && stamp != live.input_stamp(state).as_deref()) {
+            return false;
+        }
+        e.tx.send(Control::NodeInput { epoch: state.epoch, events }).is_ok()
+    }
+
+    /// This only changes local playback. It works in view-only mode, too.
+    pub fn volume(&self, id: &str, volume: u8) -> Result<(), String> {
+        if volume > 100 {
+            return Err("音量超出范围".into());
+        }
+        let sessions = lock(&self.sessions);
+        let entry = sessions.get(id).ok_or("桌面已关闭")?;
+        if entry.protocol != "rdp" {
+            return Err("此会话不支持音频".into());
+        }
+        lock(&entry.live).volume.set_local(volume);
+        Ok(())
+    }
+
+    pub fn select_monitor(&self, id: &str, revision: u32, monitor_id: u32) -> Result<(), String> {
+        use nexterm_core::node::{desktop::MonitorChoice, proto::Ctrl};
+        let sessions = lock(&self.sessions);
+        let entry = sessions.get(id).ok_or("桌面已关闭")?;
+        let live = lock(&entry.live);
+        if !entry.node_desktop || live.status != "connected" {
+            return Err("节点桌面尚未连接".into());
+        }
+        let layout = live.monitors.as_ref().ok_or("节点尚未报告显示器布局")?;
+        if layout.revision != revision || !layout.includes(monitor_id) {
+            return Err("显示器布局已更改，请重新选择".into());
+        }
+        if layout.selected == monitor_id {
+            return Ok(());
+        }
+        let ctrl = live.desktop_ctrl.as_ref().ok_or("节点桌面已断开")?;
+        ctrl.send(&Ctrl::DesktopMonitor { choice: MonitorChoice { revision, monitor_id } })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn tune(&self, id: &str, tuning: nexterm_core::node::desktop::Tuning) -> Result<(), String> {
+        tuning.validate().map_err(|e| e.to_string())?;
+        let sessions = lock(&self.sessions);
+        let entry = sessions.get(id).ok_or("桌面已关闭")?;
+        if entry.protocol == "vnc" {
+            if lock(&entry.live).status != "connected" {
+                return Err("VNC 尚未连接".into());
+            }
+            return entry.tx.send(Control::Tune(tuning)).map_err(|_| "VNC 已断开".into());
+        }
+        if !entry.node_desktop {
+            return Err("普通 RDP 的画质预设需要重新连接才能生效".into());
+        }
+        let ctrl = lock(&entry.live).desktop_ctrl.clone().ok_or("节点桌面尚未连接")?;
+        ctrl.send(&nexterm_core::node::proto::Ctrl::DesktopQuality { tuning }).map_err(|e| e.to_string())
+    }
+
+    /// Switch to local scaling with None, or follow a requested device-pixel size.
+    pub fn resize(&self, instance_id: &str, size: Option<PaneSize>, hold: bool) {
         if let Some(e) = lock(&self.sessions).get_mut(instance_id) {
-            if hold {
-                e.held_resize = Some((width, height, scale));
-            } else {
-                e.held_resize = None;
-                let _ = e.tx.send(Control::Resize { width, height, scale });
+            if !e.node_desktop && !(e.protocol == "vnc" && lock(&e.live).view_only) {
+                e.resize.update(size, hold, &e.tx);
             }
         }
     }
@@ -371,6 +548,9 @@ impl DesktopManager {
     /// whatever the user still held.
     pub fn agent_took(&self, instance_id: &str) {
         keyhook::release(instance_id);
+        if let Some(e) = lock(&self.sessions).get_mut(instance_id) {
+            e.resize.update(e.resize.target, true, &e.tx);
+        }
         self.input(instance_id, vec![InputEvent::ReleaseAll]);
     }
 
@@ -382,9 +562,7 @@ impl DesktopManager {
             return;
         };
         let _ = e.tx.send(Control::Input(vec![InputEvent::ReleaseAll]));
-        if let Some((width, height, scale)) = e.held_resize.take() {
-            let _ = e.tx.send(Control::Resize { width, height, scale });
-        }
+        e.resize.update(e.resize.target, false, &e.tx);
     }
 
     /// Ask the server for new pixels now (see [`Control::Refresh`]).
@@ -413,15 +591,28 @@ impl DesktopManager {
             keyhook::release(instance_id);
             return;
         }
-        let tx = lock(&self.sessions).get(instance_id).map(|e| e.tx.clone());
-        if let Some(tx) = tx {
-            keyhook::capture(instance_id, hwnd, tx);
+        let sessions = lock(&self.sessions);
+        if let Some(e) = sessions.get(instance_id)
+            .filter(|e| !lock(&e.live).view_only && (!e.node_desktop || (!e.priority.borrow().paused && e.frames.painted()))) {
+            keyhook::capture(instance_id, hwnd, e.tx.clone(), e.node_desktop.then(|| e.priority.subscribe()));
         }
     }
 
-    pub fn ack(&self, instance_id: &str, seq: u32) {
-        let frames = lock(&self.sessions).get(instance_id).map(|e| Arc::clone(&e.frames));
-        if let Some(f) = frames {
+    fn channel_frames(&self, instance_id: &str, channel_id: u32) -> Option<Arc<FrameOut>> {
+        // A freshly reconnected pane can reuse both its ID and its batch numbers.
+        lock(&self.sessions).get(instance_id)
+            .filter(|e| e.channel_id == channel_id && !e.superseded.load(Ordering::Acquire)
+                && lock(&e.live).status == "connected")
+            .map(|e| Arc::clone(&e.frames))
+    }
+
+    pub(crate) fn webview_frames(&self, instance_id: &str, channel_id: u32, owner: &str) -> Option<Arc<FrameOut>> {
+        self.channel_frames(instance_id, channel_id).filter(|frames| frames.owned_by(owner))
+    }
+
+    #[cfg(all(test, windows))]
+    fn ack(&self, instance_id: &str, channel_id: u32, seq: u32) {
+        if let Some(f) = self.channel_frames(instance_id, channel_id) {
             f.ack(seq);
         }
     }
@@ -433,8 +624,22 @@ impl DesktopManager {
             return;
         };
         entry.superseded.store(true, Ordering::SeqCst);
-        lock(&entry.live).login = None;
+        let desktop_ctrl = {
+            let mut live = lock(&entry.live);
+            live.login = None;
+            live.actions = Default::default();
+            live.desktop_ctrl.take()
+        };
         entry.console.stop();
+        if entry.node_desktop {
+            // Drop queued desktop data and input. The worker will release
+            // held keys and buttons, even if no RDP logoff can be delivered.
+            if let Some(ctrl) = desktop_ctrl {
+                ctrl.abort("已停止共享桌面");
+            }
+            entry.task.abort();
+            return;
+        }
         let _ = entry.tx.send(Control::Close);
         let task = entry.task;
         tauri::async_runtime::spawn(async move {
@@ -506,13 +711,13 @@ pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream,
                 .open(s.host.trim(), s.port)
                 .await
                 .with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
-            return Ok((SyncIo::new(stream), Some(TunnelGuard::via(link))));
+            return Ok((ctx.metrics().stream(stream), Some(TunnelGuard::via(link))));
         }
         let jump = s.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty());
         if let Some(jump) = jump {
             let tunnel: BoxFuture<'_, _> = Box::pin(crate::ssh_conn::jump_tunnel(&ctx.instance_id, s, jump, &ctx.sink));
             let (stream, guard) = tunnel.await?;
-            return Ok((SyncIo::new(stream), Some(guard)));
+            return Ok((ctx.metrics().stream(stream), Some(guard)));
         }
         // ProxyCommand is an SSH-only proxy; RDP / VNC need a TCP path.
         let proxy = s.proxy.as_ref().filter(|p| p.kind != "command");
@@ -527,7 +732,7 @@ pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream,
             None => Box::pin(crate::net::connect_stream(s.host.trim(), s.port, &s.username, proxy, Duration::from_secs(20))),
         };
         let stream = connect.await.with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
-        Ok((SyncIo::new(stream), None))
+        Ok((ctx.metrics().stream(stream), None))
     })
 }
 
@@ -536,6 +741,46 @@ pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn std::future::Future<Output = T> +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_target_is_cancelled_when_held_and_only_the_latest_choice_survives() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut pane = PaneResize::default();
+        let a = PaneSize { width: 1281, height: 720, scale: 125 };
+        let b = PaneSize { width: 1440, height: 900, scale: 150 };
+        pane.update(Some(a), false, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Control::Resize(Some(PaneSize { width: 1280, .. })))));
+        pane.update(Some(a), false, &tx);
+        assert!(rx.is_empty());
+        pane.update(pane.target, true, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Control::Resize(None))));
+        pane.update(Some(b), true, &tx);
+        assert!(rx.is_empty());
+        pane.update(pane.target, false, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Control::Resize(Some(size))) if size == b));
+        pane.update(None, false, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Control::Resize(None))));
+        pane.update(Some(b), true, &tx);
+        pane.update(None, true, &tx);
+        pane.update(pane.target, false, &tx);
+        assert!(rx.is_empty(), "a local mode selected during a hold must not resize on return");
+    }
+
+    #[test]
+    fn stale_ipc_calls_cannot_obtain_a_new_turn_or_login() {
+        let mut live = LiveState::default();
+        let running = Priority { epoch: 2, paused: false, ..Default::default() };
+        assert!(live.input_stamp(running).is_none());
+        live.transition("connected",&None);
+        let first = live.input_stamp(running).unwrap();
+        assert!(live.input_stamp(Priority { epoch: 3, paused: true, ..running }).is_none());
+        assert_ne!(first, live.input_stamp(Priority {epoch:4,..running}).unwrap());
+        live.transition("connecting",&None);
+        live.transition("connected",&None);
+        assert_ne!(first, live.input_stamp(running).unwrap());
+        live.view_only=true;
+        assert!(live.input_stamp(running).is_none());
+    }
 
     #[test]
     fn terminal_lifetime_follows_the_actual_login() {

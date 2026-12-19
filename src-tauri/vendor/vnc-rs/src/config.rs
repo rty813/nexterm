@@ -50,6 +50,28 @@ impl From<VncEncoding> for u32 {
     }
 }
 
+/// Hints in RFB SetEncodings. A peer can ignore either hint. These are
+/// never valid rectangle encodings and must stay out of the decoder list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TightPreferences {
+    /// Omit the JPEG pseudo-encoding for lossless graphics. Higher means
+    /// better quality. The RFB range is 0 through 9.
+    pub jpeg_quality: Option<u8>,
+    /// 0 through 9, from faster to stronger compression.
+    pub compression: u8,
+    /// When both are available, prefer Tight over ZRLE.
+    pub prefer_tight: bool,
+}
+
+/// Optional capabilities of a viewer that can pace its own refresh requests.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UpdateOptions {
+    /// Emit one [crate::VncEvent::UpdateComplete] per server update.
+    pub report_updates: bool,
+    /// Initial Tight hints, before the first full update request.
+    pub tight: Option<TightPreferences>,
+}
+
 /// All supported vnc versions
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq)]

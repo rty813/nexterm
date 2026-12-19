@@ -9,12 +9,12 @@
                       ┌────────────────────────────────┴───────────────────────────────┐
                       ▼                                                                ▼
         代为发起 TCP 连接（内网资源）                                   直接使用节点机本地资源
-  SSH / Telnet / Raw TCP / RDP / VNC / 数据库 / 文件传输                串口 / ADB 设备 / 本地 Shell
+  SSH / Telnet / Raw TCP / RDP / VNC / 数据库 / 文件传输             串口 / ADB / Shell / 文件 / 桌面
 ```
 
 ## 架构与安全设计
 
-- **协议与凭据留在控制端**：节点只提供底层通道（TCP 拨号、串口、ADB server、伪终端）。SSH、RDP、VNC、数据库、文件传输等协议仍在控制端运行，**账号密码和私钥不会离开控制端**。
+- 经节点访问指定主机时，控制端负责目标协议和认证。连接节点自己的 Windows 桌面时，节点会在本机用户授权后启动一次性 RDP 服务端，详见[节点桌面](node-desktop.zh-CN.md)。
 - **端到端加密，中继不可见**：控制端与节点之间使用 SPAKE2（密码）或设备密钥 + X25519 握手，并校验节点的 Ed25519 身份公钥，后续流量全程 AES-256-GCM 加密。中继仅负责 10 位节点 ID 登记、挑战防抢占与密文转发（详见 [relay/README.md](../relay/README.md#远程节点)）。
 - **多路复用与流控**：控制端对同一节点只维持一条加密连接，所有窗口与标签页共用，按需建立，全部流关闭 5 分钟后自动断开；单流 256 KB、单连接 4 MB 信用流控。
 - **连接确认与信任设备**：
@@ -41,6 +41,8 @@
 3. 在「概览」页查看节点 ID、一次性密码（可更换或设置永久密码）、当前连接与活动流；在「信任设备」页管理或撤销已信任的控制端；在「设置」页可开启开机自启、关闭到托盘、调整连接确认策略或更换节点 ID；在「日志」页查看审计记录。
 
 > 如果节点已通过命令行 `nexterm-node run` 运行，打开图形界面会自动通过本机控制端口连接并管理该进程，无需重复启动。
+
+Windows 图形界面自行运行节点时，可在 **设置 → 程序 → 运行权限** 查看身份，按需选择 **以管理员身份运行**。先保存设置、结束活动会话并处理待确认请求。重启需要本机授权，已允许的终端、文件和桌面操作也将使用管理员权限。锁屏时已有的桌面共享会暂停，回到原桌面后自动恢复，详见[节点桌面指南](node-desktop.zh-CN.md)。
 
 ### 方式二：命令行（`nexterm-node`）
 
@@ -114,7 +116,8 @@ sudo nexterm-node approve <编号>
 | 协议 / 功能 | 经由远程节点时的行为 |
 | --- | --- |
 | **SSH（含跳板机第一跳）、Telnet、Raw TCP** | 由节点代为发起出站 TCP 连接（暂不支持 `ProxyCommand`） |
-| **RDP / VNC** | 由节点代为拨出桌面连接 |
+| **RDP / VNC · 指定主机** | 由节点代为拨出到现有桌面服务的连接 |
+| **RDP · 节点桌面** | 按节点权限查看或控制已登录的 Windows 桌面，确认提示遵循「新连接需要确认」 |
 | **数据库（MySQL / PostgreSQL / SQL Server / ClickHouse / Redis / MongoDB）** | 由节点代为发起网络连接；**SQLite 为本地文件，不支持经节点连接** |
 | **文件管理（SFTP / SCP / FTP / FTPS / WebDAV / S3）** | 由节点代为发起出站连接（FTP 主动模式仅限直连，不支持经节点） |
 | **串口（Serial）** | 列出并打开节点机上的串口设备 |
@@ -145,14 +148,14 @@ sudo nexterm-node approve <编号>
 
 ## 进阶：手动限制权限策略（`node.toml`）
 
-默认情况下，连接授权通过即开放全部能力（TCP / 串口 / ADB / Shell），界面不暴露细粒度策略。如需收紧节点权限，可手动编辑数据目录中的 `node.toml`（修改后节点自动重载）：
+默认策略允许 TCP、串口、ADB 和 Shell，关闭桌面共享。Windows 用户可在节点设置中单独配置桌面权限。要收紧其他权限，请编辑数据目录中的 `node.toml`，节点会自动重载配置。
 
 ```toml
 [auth]
 one_time = "after_each"     # after_each | interval | manual | off
 one_time_interval = "30m"   # one_time = "interval" 时生效，如 30m、2h
 trust_with_one_time = true  # 是否允许用一次性密码登录时信任设备
-require_confirm = true      # 新连接需要确认
+require_confirm = true      # 控制节点登录和每次桌面共享的确认提示。关闭后仍按权限和认证结果判断
 confirm_trusted = false     # 信任设备重连是否也需要确认
 
 [default_policy]
@@ -163,6 +166,10 @@ serial = ["COM3"]           # "all" | "off" | ["COM3", "/dev/ttyUSB*"]
 adb = true
 pty = false
 pty_custom = false
+desktop = "off"             # off | view | control，确认提示由 [auth] require_confirm 控制
+desktop_clipboard = false   # 双向文本剪贴板，仅在允许控制时可用
+desktop_clipboard_files = false # 文件和文件夹复制，需同时开启文本剪贴板
+desktop_audio = false       # 播放本机系统音频
 max_streams = 64
 
 # 可选：为未信任的密码登录单独设置更严格的策略

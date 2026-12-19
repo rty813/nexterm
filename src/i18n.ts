@@ -281,7 +281,7 @@ export const resources = {
         disconnect: "断开当前窗格连接",
         quickPrefix: "快速连接",
         quickPlaceholder:
-          "ssh user@host:22  |  telnet://10.0.0.1  |  tcp://127.0.0.1:47331  |  powershell / cmd / wsl / gitbash  (Alt+Enter 分屏打开)",
+          "ssh user@host:22  |  rdp @节点名  |  telnet://10.0.0.1  |  tcp://127.0.0.1:47331  |  powershell / cmd / wsl / gitbash  (Alt+Enter 分屏打开)",
         connectBtn: "立即连接",
         splitRight: "向右分屏",
         splitDown: "向下分屏",
@@ -977,7 +977,7 @@ export const resources = {
         disconnect: "Disconnect Active Pane",
         quickPrefix: "Quick",
         quickPlaceholder:
-          "ssh user@host:22  |  tcp://127.0.0.1:47331  |  powershell / cmd / wsl / gitbash  (Alt+Enter: Split)",
+          "ssh user@host:22  |  rdp @node  |  tcp://127.0.0.1:47331  |  powershell / cmd / wsl / gitbash  (Alt+Enter to split)",
         connectBtn: "Connect",
         splitRight: "Split Right",
         splitDown: "Split Down",

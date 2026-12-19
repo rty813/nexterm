@@ -68,6 +68,11 @@ pub enum VncEvent {
     ///
     JpegImage(Rect, ImageData),
 
+    /// End of a server FramebufferUpdate, including empty updates. Contains
+    /// only the pixel encodings actually seen, once per kind in wire order.
+    /// Enabled by [crate::UpdateOptions::report_updates].
+    UpdateComplete(Vec<crate::VncEncoding>),
+
     // PngImage(Rect, ImageData),
     /// Will be generated if [crate::VncEncoding::CursorPseudo] is set
     ///
@@ -141,6 +146,9 @@ pub enum X11Event {
     /// Forces the server to send the entire framebuffer, useful after
     /// CursorPseudo is negotiated to clear cursor ghosts from the framebuffer.
     FullRefresh,
+    /// Resend SetEncodings with new Tight preferences. The decoder list and
+    /// negotiated extensions remain unchanged, including clipboard support.
+    TightPreferences(crate::TightPreferences),
     /// Key down/up
     ///
     KeyEvent(ClientKeyEvent),

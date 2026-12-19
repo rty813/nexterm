@@ -272,6 +272,7 @@ async fn wait_for_owner(
 ) -> Result<(), RejectReason> {
     let wait = inner.approval_timeout();
     let req = ApprovalRequest {
+        desktop: None,
         id: 0,
         auth,
         device: device.map(device_id_hex),
@@ -656,6 +657,7 @@ fn describe_open(req: &OpenRequest) -> (&'static str, String) {
         OpenRequest::Tcp { host, port, .. } => ("tcp", fmt_target(host, *port)),
         OpenRequest::Serial { port, serial } => ("serial", format!("{} @{}", port.trim(), serial.baud_rate)),
         OpenRequest::Files { request } => ("files", format!("{request:?}")),
+        OpenRequest::Desktop { request } => ("desktop", request.access.label(false)),
         OpenRequest::Adb => ("adb", "adb server".into()),
         OpenRequest::Pty { shell, command, .. } => (
             "pty",
@@ -672,7 +674,7 @@ impl OpenHandler for HostOpener {
         let inner = self.inner.clone();
         let sid = self.sid;
         Box::pin(async move {
-            let (kind, target) = describe_open(&req);
+            let (kind, mut target) = describe_open(&req);
             let bytes_in = Arc::new(AtomicU64::new(0));
             let bytes_out = Arc::new(AtomicU64::new(0));
             // Check the limit and reserve the slot in one step (pending opens count too).
@@ -689,11 +691,37 @@ impl OpenHandler for HostOpener {
                     inner.audit.record(&AuditEvent::open(&dev, &auth, kind, &target, Err(&d.message)));
                     return Err(d.into());
                 }
+                let desktop = if let OpenRequest::Desktop { request } = &req {
+                    let access = if inner.desktop.get().is_none() {
+                        Err(OpenErr::new(OpenErr::UNSUPPORTED, "此节点未提供桌面服务，请使用支持该功能的 Windows 版 Nexterm Node"))
+                    } else {
+                        policy.desktop_access(request.access).map_err(OpenErr::from).and_then(|grant| {
+                            let busy = st.sessions.values().flat_map(|s| s.streams.values())
+                                .any(|e| e.desktop.is_some() && !e.ctrl.is_closed());
+                            if busy {
+                                return Err(OpenErr::new(OpenErr::DENIED, "本机桌面已有连接或正在等待确认"));
+                            }
+                            Ok(grant)
+                        })
+                    };
+                    let grant = match access {
+                        Ok(grant) => grant,
+                        Err(err) => {
+                            drop(st);
+                            inner.audit.record(&AuditEvent::open(&dev, &auth, kind, &target, Err(&err.message)));
+                            return Err(err);
+                        }
+                    };
+                    target = grant.label(false);
+                    Some(grant)
+                } else { None };
                 let s = st.sessions.get_mut(&sid).expect("checked above");
                 s.streams.insert(
                     ctx.stream,
                     StreamEntry {
                         kind,
+                        desktop,
+                        pending_desktop: desktop.is_some(),
                         target: target.clone(),
                         since: unix_ms(),
                         bytes_in: bytes_in.clone(),
@@ -727,6 +755,7 @@ impl OpenHandler for HostOpener {
                     Ok(()) => host_open::open_serial(&port, &serial).await,
                     Err(d) => Err(d.into()),
                 },
+                OpenRequest::Desktop { request } => super::host_desktop::open(&inner, sid, request, ctx).await,
                 #[cfg(windows)]
                 OpenRequest::Files { request } => super::host_files::open(policy, request, inner.clone(), &dev, &auth).await,
                 #[cfg(not(windows))]

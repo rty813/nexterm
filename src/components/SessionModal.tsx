@@ -21,9 +21,12 @@ import { PasswordInput } from "./PasswordInput";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
+import { DesktopQualityField, NodeDesktopFields, WindowModeField } from "./NodeDesktopFields";
+import { initialWindowMode, windowModeSettings } from "../utils/desktopModes";
 import { ViaSessionPicker } from "./ViaSessionPicker";
 import { takesVia } from "../utils/viaSession";
-import { nodeAdbVia, protocolUsesNode } from "../utils/nodes";
+import { desktopNodeIp, formatNodeId, nodeAdbVia, protocolUsesNode } from "../utils/nodes";
+import { desktopPreset, isNodeDesktop, nodeDesktopConfig, nodeDesktopSession } from "../utils/nodeDesktop";
 import { useCredentials } from "../services/credentials";
 import { resolveLogin } from "../utils/credentials";
 import { formatEnvText, parseEnvText } from "../utils/sessionEnv";
@@ -120,7 +123,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     initial?.protocol ?? "ssh"
   );
   const [host, setHost] = useState(initial?.host ?? "");
-  const [port, setPort] = useState<number>(initial?.port || 22);
+  const [port, setPort] = useState<number>(initial?.port || (isNodeDesktop(initial) ? 3389 : 22));
   const [username, setUsername] = useState(initial?.username ?? "");
   const [authType, setAuthType] = useState<AuthType>(
     initial?.authType ?? "password"
@@ -156,7 +159,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [antiIdleSecs, setAntiIdleSecs] = useState<number>(initial?.antiIdleSecs ?? 0);
   const [antiIdleString, setAntiIdleString] = useState(initial?.antiIdleString ?? "");
   const [advanced, setAdvanced] = useState(() => initialAdvanced(initial));
-  const [desktop, setDesktopCfg] = useState<DesktopConfig>({ ...DEFAULT_DESKTOP, ...(initial?.desktop ?? {}) });
+  // Keep the two RDP targets' drafts separate. Switching to a shared desktop must not
+  // silently enable a regular host's audio, file redirection or login settings.
+  const [desktop, setDesktopCfg] = useState<DesktopConfig>(() => ({
+    ...DEFAULT_DESKTOP, ...(isNodeDesktop(initial) ? {} : initial?.desktop), nodeDesktop: false,
+  }));
+  const [shareTarget, setShareTarget] = useState(() => isNodeDesktop(initial));
+  const [shared, setShared] = useState(() => nodeDesktopConfig(isNodeDesktop(initial) ? initial?.desktop : null));
+  const nodeTarget = protocol === "rdp" && shareTarget;
+  const desktopKind = protocol === "rdp" ? "rdp" : "vnc";
   const setDesktop = (patch: Partial<DesktopConfig>) => setDesktopCfg((d) => ({ ...d, ...patch }));
   const isDesktop = isDesktopProtocol(protocol);
   const [adbCfg, setAdbCfg] = useState<AdbConfig>({ serial: "", connect: "usb", view: "shell", ...(initial?.adb ?? {}) });
@@ -177,7 +188,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     (initial?.protocol === "database" || initial?.protocol === "files") && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 }
   );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
-  const [node, setNode] = useState<string | null>(initial?.node ?? null);
+  const [node, setNode] = useState<string | null>(isNodeDesktop(initial) ? null : initial?.node ?? null);
+  const [desktopNode, setDesktopNode] = useState(initial?.node ?? null);
   // A saved SSH session to go through: replaces the node, jump host and proxy.
   const [via, setVia] = useState(initial?.via ?? "");
   const viaOn = takesVia(protocol, protocol === "database" ? dbCfg.engine : undefined) && via ? via : "";
@@ -322,11 +334,25 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ? dbFallbackLabel({ host, port, username: login.username, db: dbCfg })
       : isApi
       ? "API"
+      : nodeTarget
+      ? desktopNode ? `RDP @${formatNodeId(desktopNode)}` : t("nodes.desktop.target")
       : isDesktop
       ? `${protocol.toUpperCase()} ${host}${port && port !== DEFAULT_PORTS[protocol] ? `:${port}` : ""}`
       : protocol.toUpperCase();
 
   const buildResult = (): SessionConfig => {
+    if (nodeTarget) {
+      return nodeDesktopSession({
+        id: sessionId,
+        label: label.trim() || fallbackLabel(),
+        group: group.trim(),
+        icon,
+        notes: notes.trim() ? notes.trimEnd() : undefined,
+        tabColor: advanced.tabColor,
+        node: desktopNode,
+        desktop: { ...shared, ...desktopPreset(shared.quality) },
+      });
+    }
     const jumpCfg: JumpHostConfig | null =
       (protocol === "ssh" || isDesktop || isFiles || (isDb && dbCfg.engine !== "sqlite")) && !viaOn && jumpEnabled && jumpHost.trim()
         ? {
@@ -372,9 +398,13 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       antiIdleSecs: Number(antiIdleSecs) > 0 ? Number(antiIdleSecs) : undefined,
       antiIdleString: Number(antiIdleSecs) > 0 && antiIdleString ? antiIdleString : undefined,
       ...advancedToSession(advanced, protocol),
-      desktop: isDesktop ? { ...desktop, domain: protocol === "rdp" ? desktop.domain.trim() : "" } : null,
+      desktop: isDesktop ? {
+        ...desktop, ...desktopPreset(desktop.quality),
+        ...windowModeSettings(initialWindowMode(desktopKind, desktop)),
+        domain: protocol === "rdp" ? desktop.domain.trim() : "",
+      } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
-      // Only SSH / Telnet / TCP go through a node; other sessions keep no `node` field.
+      // The node and via session are mutually exclusive.
       node: protocolUsesNode(protocol, protocol === "database" ? dbCfg.engine : undefined) && node && !viaOn ? node : undefined,
       via: viaOn || undefined,
       db: isDb ? dbCfg : null,
@@ -438,6 +468,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     if (saving) return;
     const result = buildResult();
     setError("");
+    if (nodeTarget && !desktopNode) return setError(t("nodes.desktop.pick"));
     try {
       if (isApi) {
         const folder = result.api?.folder;
@@ -486,6 +517,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
   const pickKind = (k: SessionKind) => {
     const keepPort = !portIsDefault();
+    if (k.protocol !== "rdp" && node && desktopNodeIp(node)) setNode(null);
     setProtocol(k.protocol);
     if (k.protocol === "database") {
       if (k.engine !== dbCfg.engine || !isDb) {
@@ -629,9 +661,21 @@ export const SessionModal: React.FC<SessionModalProps> = ({
 
           <section className={`form-section ${isApi ? "api-session-connection" : ""}`}>
             <h4>{t("sessionForm.connection")}</h4>
-            {takesVia(protocol, isDb ? dbCfg.engine : undefined) ? (
+            {protocol === "rdp" && (
+              <div className="seg-tabs rdp-target" role="group" aria-label={t("nodes.desktop.targetLabel")}>
+                <button type="button" className={nodeTarget ? "" : "active"} aria-pressed={!nodeTarget} onClick={() => setShareTarget(false)}>
+                  {t("nodes.desktop.host")}
+                </button>
+                <button type="button" className={nodeTarget ? "active" : ""} aria-pressed={nodeTarget} onClick={() => setShareTarget(true)}>
+                  {t("nodes.desktop.target")}
+                </button>
+              </div>
+            )}
+            {nodeTarget ? (
+              <NodeDesktopFields node={desktopNode} onNode={setDesktopNode} desktop={shared} onChange={(patch) => setShared((d) => ({ ...d, ...patch }))} />
+            ) : takesVia(protocol, isDb ? dbCfg.engine : undefined) ? (
               <div className="form-grid-2">
-                <NodePicker protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} disabledReason={viaOn ? t("via.nodeOff") : undefined} />
+                <NodePicker key={`${protocol}-${viaOn}`} protocol={protocol} dbEngine={isDb ? dbCfg.engine : undefined} value={node} onChange={setNode} disabledReason={viaOn ? t("via.nodeOff") : undefined} />
                 <ViaSessionPicker sessions={sessions} value={via} onChange={pickVia} />
               </div>
             ) : (
@@ -673,7 +717,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 )}
               />
             )}
-            {isRemote && (
+            {isRemote && !nodeTarget && (
               <div className="form-grid-3">
                 <label className="field col-span-2">
                   <span>{t("sessionModal.host")}</span>
@@ -831,7 +875,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </>
             )}
 
-            {isDesktop && (
+            {isDesktop && !nodeTarget && (
               <>
                 {picker(false)}
                 <div className={protocol === "rdp" && !login.credentialId ? "form-grid-3" : "form-grid-2"}>
@@ -864,57 +908,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                     </label>
                   )}
                 </div>
-                <div className="form-grid-3">
-                  <label className="field">
-                    <span>{t("desktop.resolution")}</span>
-                    <select
-                      className="text-input"
-                      value={desktop.resize}
-                      onChange={(e) => setDesktop({ resize: e.target.value as DesktopConfig["resize"] })}
-                    >
-                      <option value="fit-window">{t("desktop.fitWindow")}</option>
-                      <option value="fixed">{t("desktop.fixedSize")}</option>
-                    </select>
-                  </label>
-                  {desktop.resize === "fixed" ? (
-                    <label className="field">
-                      <span>{t("desktop.size")}</span>
-                      <div className="input-with-btn">
-                        <input
-                          type="number"
-                          className="text-input"
-                          min={200}
-                          max={8192}
-                          value={desktop.width}
-                          onChange={(e) => setDesktop({ width: Number(e.target.value) || DEFAULT_DESKTOP.width })}
-                        />
-                        <input
-                          type="number"
-                          className="text-input"
-                          min={200}
-                          max={8192}
-                          value={desktop.height}
-                          onChange={(e) => setDesktop({ height: Number(e.target.value) || DEFAULT_DESKTOP.height })}
-                        />
-                      </div>
-                    </label>
-                  ) : (
-                    <span />
-                  )}
-                  <label className="field">
-                    <span>{t("desktop.scaleMode")}</span>
-                    <select
-                      className="text-input"
-                      value={desktop.scale}
-                      onChange={(e) => setDesktop({ scale: e.target.value as DesktopConfig["scale"] })}
-                    >
-                      <option value="fit">{t("desktop.scale.fit")}</option>
-                      <option value="actual">{t("desktop.scale.actual")}</option>
-                      <option value="stretch">{t("desktop.scale.stretch")}</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="form-grid-3">
+                <div className={protocol === "rdp" ? "form-grid-2" : "form-grid-3"}>
+                  <DesktopQualityField quality={desktop.quality} onChange={setDesktop} />
+                  {protocol === "vnc" && <WindowModeField mode={desktop.scale} onChange={setDesktop} />}
                   {protocol === "rdp" && (
                     <label className="field">
                       <span>{t("desktop.colorDepth")}</span>
@@ -954,12 +950,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                       <option value="local">{t("desktop.windowsKeysLocal")}</option>
                     </select>
                   </label>
-                  {protocol !== "rdp" && (
-                    <>
-                      <span />
-                      <span />
-                    </>
-                  )}
                 </div>
                 <div className="desktop-checks">
                   {protocol === "rdp" && (
@@ -1064,7 +1054,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             </label>
           </section>
 
-          {!isApi && (
+          {!isApi && !nodeTarget && (
           <section className={`form-section form-more ${moreOpen ? "open" : ""}`}>
             <button type="button" className="form-more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
               <ChevronRight size={14} />

@@ -30,7 +30,11 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 dirs = "5"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell"] }
+nexterm-node-desktop = { path = "../nexterm-node-desktop" }
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_Registry",
+    "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
 windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
 
 [features]

@@ -97,6 +97,7 @@ where
                                     connector.allow_shared,
                                     connector.pixel_format,
                                     connector.encodings,
+                                    connector.updates,
                                 )
                                 .await?,
                             ));
@@ -203,6 +204,7 @@ where
                             connector.allow_shared,
                             connector.pixel_format,
                             connector.encodings,
+                            connector.updates,
                         )
                         .await?,
                     ))
@@ -234,6 +236,7 @@ where
     allow_shared: bool,
     pixel_format: Option<PixelFormat>,
     encodings: Vec<VncEncoding>,
+    updates: crate::UpdateOptions,
 }
 
 impl<S, F> VncConnector<S, F>
@@ -277,6 +280,7 @@ where
             rfb_version: VncVersion::RFB38,
             pixel_format: None,
             encodings: Vec::new(),
+            updates: crate::UpdateOptions::default(),
         }
     }
 
@@ -376,6 +380,12 @@ where
     ///
     pub fn set_pixel_format(mut self, pf: PixelFormat) -> Self {
         self.pixel_format = Some(pf);
+        self
+    }
+
+    /// Specify Tight hints and opt in to frame completion events.
+    pub fn set_update_options(mut self, options: crate::UpdateOptions) -> Self {
+        self.updates = options;
         self
     }
 

@@ -148,6 +148,342 @@ fn tcp(port: u16) -> OpenRequest {
     OpenRequest::Tcp { host: "127.0.0.1".into(), port, proxy: None, timeout_ms: None }
 }
 
+mod desktop {
+    use super::*;
+    use crate::node::desktop::{Access, DesktopInfo, DesktopRequest, Tuning};
+    use crate::node::policy::DesktopMode;
+
+    fn request() -> OpenRequest {
+        OpenRequest::Desktop { request: DesktopRequest {
+            initial_monitor: None,
+            local_priority: true,
+            access: Access { view_only: false, clipboard: true, clipboard_files: true, audio: true },
+            tuning: Tuning::default(),
+            hardware_encoding: true,
+        } }
+    }
+
+    fn provider(
+        request: DesktopRequest,
+        _: crate::node::mux::OpenContext,
+    ) -> futures_util::future::BoxFuture<'static, Result<(crate::net::BoxedStream, DesktopInfo), OpenErr>> {
+        Box::pin(async move {
+            let (a, b) = tokio::io::duplex(8192);
+            tokio::spawn(async move {
+                let (mut r, mut w) = tokio::io::split(b);
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+            Ok((Box::new(a) as crate::net::BoxedStream, DesktopInfo {
+                local_priority: true,
+                access: request.access, fingerprint: "certificate".into(),
+                username: "test".into(), password: "fake-private-fixture-value".into(),
+            }))
+        })
+    }
+
+    async fn connect(f: &Fixture) -> Mux {
+        let code = f.host.one_time_code().unwrap();
+        let (mux, mut ev, _) = pw_login(&f.host, &code).await.map_err(|e| e.0).unwrap();
+        let _ = hello(&mut ev).await;
+        mux
+    }
+
+    async fn pending(f: &Fixture) -> ApprovalRequest {
+        tokio::time::timeout(T, async {
+            loop {
+                if let Some(req) = f.host.pending_approvals().into_iter().next() {
+                    return req;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn restart_guard_counts_approvals_and_hidden_desktop_startup() {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.desktop = DesktopMode::View;
+        let f = fixture("desktop-busy", cfg, None);
+        f.host.install_desktop(|_, _| Box::pin(std::future::pending()));
+        assert!(!f.host.has_active_work());
+        let (p, _answer) = f.host.inner.add_approval(ApprovalRequest {
+            id: 0, desktop: None, auth: AuthKind::OneTime, device: None,
+            device_name: String::new(), peer: "test".into(), expires_at: unix_ms() + 5000,
+        });
+        assert!(f.host.has_active_work());
+        assert!(f.host.answer_approval(p.id, false));
+        let mux = connect(&f).await;
+        assert!(!f.host.has_active_work(), "idle controller");
+        let mut cfg = f.host.config();
+        cfg.auth.require_confirm = true;
+        f.host.apply_config(cfg);
+        let (opened, _) = tokio::join!(mux.open(request()), async {
+            let p = pending(&f).await;
+            assert!(f.host.has_active_work());
+            assert!(f.host.approve_desktop(p.id, p.desktop.unwrap(), p.expires_at));
+            tokio::task::yield_now().await;
+            assert!(f.host.pending_approvals().is_empty());
+            assert!(f.host.status().sessions[0].streams.is_empty());
+            assert!(f.host.has_active_work(), "share approved but worker not ready yet");
+            mux.close("done");
+        });
+        assert!(opened.is_err());
+        wait_until(|| !f.host.has_active_work()).await;
+    }
+
+    #[tokio::test]
+    async fn prompt_switch_off_never_queues_approval_and_still_applies_policy() {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.desktop = DesktopMode::Control;
+        cfg.default_policy.desktop_clipboard = true;
+        cfg.default_policy.desktop_audio = true;
+        cfg.auth.confirm_trusted = true;
+        let f = fixture("desktop-no-prompt", cfg, None);
+        f.host.install_desktop(provider);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        f.host.set_approval(Some(Arc::new(move |req| { let _ = tx.send(req); })));
+        let mux = connect(&f).await;
+        let mut cfg = f.host.config();
+        assert!(!cfg.auth.require_confirm);
+        for (mode, view_only) in [(DesktopMode::Control, false), (DesktopMode::View, true)] {
+            cfg.password_policy = Some(Policy { desktop: mode, desktop_clipboard: true, desktop_clipboard_files: true, desktop_audio: false, ..Default::default() });
+            f.host.apply_config(cfg.clone());
+            let (mut stream, ok) = tokio::time::timeout(Duration::from_secs(3), mux.open(request())).await.unwrap().unwrap();
+            let info: DesktopInfo = serde_json::from_value(ok.info).unwrap();
+            assert_eq!(info.access, Access { view_only, clipboard: !view_only, clipboard_files: !view_only, audio: false });
+            assert!(matches!(rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+            assert!(f.host.pending_approvals().is_empty());
+            assert_eq!(f.host.status().sessions[0].streams[0].desktop, Some(info.access));
+            assert!(f.host.has_active_work());
+            assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+            cfg.auth.require_confirm = true;
+            f.host.apply_config(cfg.clone());
+            stream.write_all(b"ok").await.unwrap();
+            let mut reply = [0; 2];
+            stream.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"ok");
+            drop(stream);
+            wait_until(|| f.host.status().sessions[0].streams.is_empty()).await;
+            assert!(!f.host.has_active_work());
+            cfg.auth.require_confirm = false;
+        }
+        cfg.password_policy = Some(Policy { desktop: DesktopMode::Off, ..Default::default() });
+        f.host.apply_config(cfg);
+        assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+        assert!(rx.try_recv().is_err());
+        assert!(f.host.pending_approvals().is_empty());
+        assert!(std::fs::read_to_string(f.dir.join(crate::node::audit::FILE_NAME)).unwrap().contains("desktop"));
+        mux.close("done");
+    }
+
+    #[test]
+    fn clipboard_files_require_request_and_explicit_control_grant() {
+        let old: Access = serde_json::from_str(r#"{"viewOnly":false,"clipboard":true,"audio":false}"#).unwrap();
+        let mut policy: Policy = serde_json::from_str(r#"{"desktop":"control","desktop_clipboard":true}"#).unwrap();
+        assert!(!policy.desktop_clipboard_files && !old.clipboard_files);
+        let requested = Access { clipboard_files: true, ..old };
+        assert_eq!(policy.desktop_access(requested).unwrap(), old);
+        policy.desktop_clipboard_files = true;
+        assert_eq!(policy.desktop_access(old).unwrap(), old);
+        assert_eq!(policy.desktop_access(requested).unwrap(), requested);
+        assert_eq!(serde_json::to_value(requested).unwrap()["clipboardFiles"], true);
+        assert_eq!(policy.summary()["desktopClipboardFiles"], cfg!(windows));
+        assert!(requested.label(true).contains("files") && requested.label(false).contains("文件"));
+        for denied in [Access { view_only: true, ..requested }, Access { clipboard: false, ..requested }] {
+            let actual = policy.desktop_access(denied).unwrap();
+            assert!(!actual.clipboard && !actual.clipboard_files);
+        }
+        policy.desktop_clipboard = false;
+        assert!(!policy.desktop_access(requested).unwrap().clipboard_files);
+        assert_eq!(policy.summary()["desktopClipboardFiles"], false);
+    }
+
+    #[tokio::test]
+    async fn file_permission_is_part_of_consent_and_revocation() {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.desktop = DesktopMode::Control;
+        cfg.default_policy.desktop_clipboard = true;
+        cfg.default_policy.desktop_clipboard_files = true;
+        let f = fixture("desktop-file-consent", cfg, None);
+        f.host.install_desktop(provider);
+        let mux = connect(&f).await;
+        let mut owner = f.host.config();
+        owner.auth.require_confirm = true;
+        f.host.apply_config(owner.clone());
+        let (opened, _) = tokio::join!(mux.open(request()), async {
+            let p = pending(&f).await;
+            let access = p.desktop.unwrap();
+            assert!(access.clipboard_files);
+            assert!(!f.host.approve_desktop(p.id, Access { clipboard_files: false, ..access }, p.expires_at));
+            assert!(f.host.approve_desktop(p.id, access, p.expires_at));
+        });
+        let (mut stream, ok) = opened.unwrap();
+        assert_eq!(ok.info["access"]["clipboardFiles"], true);
+        owner.default_policy.desktop_clipboard_files = false;
+        f.host.apply_config(owner);
+        assert!(tokio::time::timeout(T, stream.read(&mut [0])).await.unwrap().is_err());
+        round_trip(&mux, echo_server().await).await;
+        mux.close("done");
+    }
+
+    #[tokio::test]
+    async fn changing_confirmation_cancels_the_pending_share_and_only_affects_new_requests() {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.desktop = DesktopMode::Control;
+        let f = fixture("desktop-confirm-live", cfg, None);
+        f.host.install_desktop(provider);
+        let mux = connect(&f).await;
+        let mut cfg = f.host.config();
+        cfg.auth.require_confirm = true;
+        f.host.apply_config(cfg.clone());
+        let (first, stale) = tokio::join!(mux.open(request()), async {
+            let p = pending(&f).await;
+            cfg.auth.require_confirm = false;
+            f.host.apply_config(cfg.clone());
+            p
+        });
+        assert!(first.is_err());
+        wait_until(|| f.host.pending_approvals().is_empty()).await;
+        assert!(!f.host.approve_desktop(stale.id, stale.desktop.unwrap(), stale.expires_at));
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(3), mux.open(request())).await.unwrap().unwrap();
+        assert!(f.host.pending_approvals().is_empty());
+        drop(stream);
+        wait_until(|| f.host.status().sessions[0].streams.is_empty()).await;
+        cfg.auth.require_confirm = true;
+        f.host.apply_config(cfg);
+        let (result, _) = tokio::join!(mux.open(request()), async {
+            let p = pending(&f).await;
+            assert!(f.host.answer_approval(p.id, false));
+        });
+        assert!(matches!(result, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+        mux.close("done");
+    }
+
+    #[tokio::test]
+    async fn default_off_opt_in_and_explicit_consent_then_policy_revocation() {
+        let f = fixture("desktop-auth", NodeConfig::default(), None);
+        let mux = connect(&f).await;
+        // The login fixture skips the initial prompt. Re-enable the node
+        // switch on the established connection to exercise desktop consent.
+        let mut owner = f.host.config();
+        owner.auth.require_confirm = true;
+        f.host.apply_config(owner);
+        assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::UNSUPPORTED));
+        f.host.install_desktop(provider);
+        assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+        assert!(f.host.pending_approvals().is_empty());
+        let mut cfg = f.host.config();
+        cfg.default_policy.desktop = DesktopMode::View;
+        cfg.default_policy.desktop_audio = false;
+        cfg.default_policy.desktop_clipboard = true;
+        f.host.apply_config(cfg.clone());
+        let ask = async {
+            let p = pending(&f).await;
+            let grant = Access { view_only: true, clipboard: false, clipboard_files: false, audio: false };
+            assert_eq!(p.desktop, Some(grant));
+            assert!(f.host.status().sessions[0].streams.is_empty());
+            assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+            assert!(!f.host.answer_approval(p.id, true), "old viewer must not grant desktop access");
+            let mut cmd = crate::node::control::Request { arg: Some(p.id.to_string()), ..crate::node::control::Request::new("approve") };
+            assert!(crate::node::control::dispatch(&f.host, &cmd).is_err());
+            cmd.cmd = "approve_desktop".into();
+            cmd.desktop = Some(Access { view_only: false, ..grant });
+            cmd.expires_at = Some(p.expires_at);
+            assert!(crate::node::control::dispatch(&f.host, &cmd).is_err());
+            assert!(!f.host.approve_desktop(p.id, grant, p.expires_at + 1));
+            cmd.desktop = Some(grant);
+            assert!(crate::node::control::dispatch(&f.host, &cmd).is_ok());
+            assert!(crate::node::control::dispatch(&f.host, &cmd).is_err());
+            grant
+        };
+        let (opened, grant) = tokio::join!(mux.open(request()), ask);
+        let (mut stream, ok) = opened.unwrap();
+        let info: DesktopInfo = serde_json::from_value(ok.info).unwrap();
+        assert_eq!(info.access, grant);
+        assert_eq!(f.host.status().sessions[0].streams[0].desktop, Some(grant));
+        assert!(!serde_json::to_string(&f.host.status()).unwrap().contains(&info.password));
+        stream.write_all(b"desktop").await.unwrap();
+        let mut echo = [0; 7];
+        stream.read_exact(&mut echo).await.unwrap();
+        assert_eq!(&echo, b"desktop");
+        cfg.default_policy.desktop = DesktopMode::Off;
+        f.host.apply_config(cfg);
+        assert!(tokio::time::timeout(T, stream.read(&mut echo)).await.unwrap().is_err());
+        round_trip(&mux, echo_server().await).await;
+        let log = std::fs::read_to_string(f.dir.join(crate::node::audit::FILE_NAME)).unwrap();
+        assert!(log.contains("desktop") && !log.contains(&info.password));
+        mux.close("done");
+    }
+
+    #[tokio::test]
+    async fn controllers_without_a_priority_barrier_cannot_request_control() {
+        let mut cfg = NodeConfig::default();
+        cfg.default_policy.desktop = DesktopMode::Control;
+        let f = fixture("desktop-before-priority", cfg, None);
+        f.host.install_desktop(provider);
+        let mux = connect(&f).await;
+        // The login fixture skips the initial prompt. Re-enable the node
+        // switch on the established connection to exercise desktop consent.
+        let mut owner = f.host.config();
+        owner.auth.require_confirm = true;
+        f.host.apply_config(owner);
+        let OpenRequest::Desktop { mut request } = request() else { unreachable!() };
+        request.local_priority = false;
+        let result = mux.open(OpenRequest::Desktop { request }).await;
+        assert!(matches!(result, Err(MuxError::Open(e)) if e.code == OpenErr::UNSUPPORTED));
+        assert!(f.host.pending_approvals().is_empty());
+        request.access.view_only = true;
+        let (opened, _) = tokio::join!(mux.open(OpenRequest::Desktop { request }), async {
+            let req = pending(&f).await;
+            let grant = req.desktop.unwrap();
+            assert!(grant.view_only);
+            assert!(f.host.approve_desktop(req.id, grant, req.expires_at));
+        });
+        assert!(opened.is_ok());
+        mux.close("done");
+    }
+
+    #[tokio::test]
+    async fn deny_timeout_cancel_and_revoke_pending_leave_no_access() {
+        let mut cfg = NodeConfig::default();
+        cfg.password_policy = Some(Policy { desktop: DesktopMode::Control, desktop_clipboard: false, desktop_audio: true, ..Default::default() });
+        let f = fixture("desktop-cancel", cfg, None);
+        f.host.install_desktop(provider);
+        let mux = connect(&f).await;
+        // The login fixture skips the initial prompt. Re-enable the node
+        // switch on the established connection to exercise desktop consent.
+        let mut owner = f.host.config();
+        owner.auth.require_confirm = true;
+        f.host.apply_config(owner);
+        let (result, _) = tokio::join!(mux.open(request()), async {
+            let req = pending(&f).await;
+            assert_eq!(req.desktop, Some(Access { view_only: false, clipboard: false, clipboard_files: false, audio: true }));
+            assert!(f.host.answer_approval(req.id, false));
+        });
+        assert!(matches!(result, Err(MuxError::Open(e)) if e.code == OpenErr::DENIED));
+        f.host.set_approval_timeout(Duration::from_millis(70));
+        assert!(matches!(mux.open(request()).await, Err(MuxError::Open(e)) if e.code == OpenErr::TIMEOUT));
+        f.host.set_approval_timeout(T);
+        let cancelled = tokio::select! {
+            _ = mux.open(request()) => panic!("missing consent"),
+            req = pending(&f) => req,
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !f.host.pending_approvals().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert!(!f.host.answer_approval(cancelled.id, true));
+        let (result, _) = tokio::join!(mux.open(request()), async {
+            let _ = pending(&f).await;
+            f.host.apply_config(NodeConfig::default());
+        });
+        assert!(result.is_err());
+        round_trip(&mux, echo_server().await).await;
+        mux.close("done");
+    }
+}
+
 async fn round_trip(mux: &Mux, port: u16) {
     let (mut s, ok) = tokio::time::timeout(T, mux.open(tcp(port))).await.unwrap().unwrap();
     assert!(ok.info["peer"].as_str().unwrap().contains(&port.to_string()));

@@ -1,4 +1,5 @@
 import type { SessionConfig, TerminalLeafNode } from "../types/domain";
+import { isNodeDesktop, nodeDesktopSession } from "./nodeDesktop";
 
 /** A saved password, including an empty one (servers that accept a blank password). `undefined`/`null` = not saved. */
 export function hasSavedPassword(session: Pick<SessionConfig, "password">): boolean {
@@ -64,6 +65,7 @@ export function withoutSessionSecrets(session: SessionConfig): SessionConfig {
  */
 export function paneFormSession(leaf: TerminalLeafNode, saved?: SessionConfig): SessionConfig {
   const base = { ...withoutSessionSecrets(leaf.session), tabColor: leaf.color ?? null };
+  if (isNodeDesktop(base)) return nodeDesktopSession(base);
   if (!saved) return base;
   return {
     ...base,
@@ -76,6 +78,7 @@ export function paneFormSession(leaf: TerminalLeafNode, saved?: SessionConfig): 
 
 /** The form over the live session; a secret the form leaves blank keeps the one the tab logged in with. */
 export function withLiveSecrets(live: SessionConfig, form: SessionConfig): SessionConfig {
+  if (isNodeDesktop(form)) return nodeDesktopSession(form);
   const next: SessionConfig = { ...live, ...form, password: form.password || live.password, passphrase: form.passphrase || live.passphrase };
   if (next.jumpHost && live.jumpHost && next.jumpHost.host === live.jumpHost.host && next.jumpHost.username === live.jumpHost.username) {
     next.jumpHost = { ...next.jumpHost, password: next.jumpHost.password || live.jumpHost.password, passphrase: next.jumpHost.passphrase || live.jumpHost.passphrase };
@@ -93,6 +96,10 @@ export function applyPaneSessionEdits(leaf: TerminalLeafNode, form: SessionConfi
 
 export function savePaneProfile(sessions: SessionConfig[], live: SessionConfig, form: SessionConfig, rememberPassword: boolean): SessionConfig[] {
   const existing = sessions.find((session) => session.id === live.id);
+  if (isNodeDesktop(form)) {
+    const profile = nodeDesktopSession(form);
+    return existing ? sessions.map((s) => s === existing ? profile : s) : [...sessions, profile];
+  }
   if (existing) return sessions.map((session) => session === existing ? { ...session, ...form } : session);
   const profile = { ...withoutSessionSecrets(live), ...form };
   if (rememberPassword && !form.password && live.authType === "password" && !live.credentialHandoff) profile.password = live.password;

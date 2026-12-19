@@ -19,7 +19,7 @@ const DbPaneBoundary = lazy(() => import("./DbPane").then((m) => ({ default: m.D
 const FilesPane = lazy(() => import("./FilesPane").then((m) => ({ default: m.FilesPane })));
 const ApiPane = lazy(() => import("./api/ApiPane").then((m) => ({ default: m.ApiPane })));
 import { useGitBashFound } from "../hooks/useGitBash";
-import { isDesktopProtocol, isLogcatSession } from "../types/domain";
+import { isDesktopProtocol, isLogcatSession, type DesktopConfig } from "../types/domain";
 import type { PaneExtras, ReconnectCredentials } from "./TerminalPane";
 import { GroupTabBar, SESSION_MIME, TAB_MIME, type GroupTabBarProps } from "./TabBar";
 import type { DropHint } from "../utils/dropZones";
@@ -150,7 +150,7 @@ interface SplitWorkspaceProps {
   onDimensionsChange: (paneId: string, cols: number, rows: number) => void;
   onSplitPane: (paneId: string, direction: SplitDirection) => void;
   onClosePane: (paneId: string) => void;
-  onReconnectPane: (paneId: string, creds?: ReconnectCredentials) => void;
+  onReconnectPane: (paneId: string, creds?: ReconnectCredentials, rdpQuality?: DesktopConfig["quality"]) => void;
   onResizeSplit: (splitId: string, ratio: number) => void;
   onQuickShell: (proto: ProtocolType) => void;
   onOpenNewSessionModal: () => void;
@@ -452,6 +452,7 @@ export const SplitWorkspace: React.FC<SplitWorkspaceProps> = ({
               </Suspense>
             ) : isDesktopProtocol(leaf.session.protocol) ? (
               <DesktopPane
+                key={leaf.reconnectCount}
                 leaf={leaf}
                 fullscreen={fullscreenPaneId === leaf.paneId}
                 windowFullscreen={focusMode}

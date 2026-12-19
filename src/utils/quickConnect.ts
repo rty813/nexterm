@@ -1,7 +1,8 @@
 import type { NodeSummary, SessionConfig } from "../types/domain";
 import { adbSessionFor } from "./adbSession";
 import { dbSessionFromUrl } from "./dbSession";
-import { protocolUsesNode, resolveNodeRef, splitNodeSuffix } from "./nodes";
+import { desktopNodeIp, nodeLabel, protocolUsesNode, resolveNodeRef, splitNodeSuffix } from "./nodes";
+import { nodeDesktopSession } from "./nodeDesktop";
 import { apiQuickInput } from "./apiLinks";
 
 function makeId(): string {
@@ -17,7 +18,8 @@ function makeId(): string {
  * - `ssh -p 2222 user@host` | `ssh user@host:2222` | `user@host:port` | `192.168.1.10`
  * - database URLs: `mysql://user@host/db`, `postgres://...`, `redis://...`, `mongodb+srv://...`
  * - a trailing ` @<node ID or saved node name>` connects through that remote node
- *   (`ssh root@10.0.0.5 @lab`, `telnet 10.0.0.1 @123 456 7890`; SSH / Telnet / TCP only).
+ *   (`ssh root@10.0.0.5 @lab`, `rdp host @lab`, `telnet 10.0.0.1 @123 456 7890`).
+ * - `rdp @lab` or `rdp @192.168.1.20:7590` opens the node's own desktop.
  * Null for what opens an API draft instead (`apiQuickInput`: http(s) / ws(s) / grpc(s) URLs,
  * curl / grpcurl / websocat commands).
  */
@@ -25,9 +27,16 @@ export function parseQuickConnectInput(raw: string, nodes: Pick<NodeSummary, "id
   if (apiQuickInput(raw, nodes)) return null;
   const { rest, ref } = splitNodeSuffix(raw);
   if (ref === null) return parsePlain(raw);
-  const node = resolveNodeRef(ref, nodes);
-  const parsed = node ? parsePlain(rest) : null;
-  if (!parsed || !["ssh", "telnet", "tcp"].includes(parsed.protocol) || !protocolUsesNode(parsed.protocol)) return null;
+  const saved = resolveNodeRef(ref, nodes);
+  if (rest.toLowerCase() === "rdp") {
+    const node = saved ?? desktopNodeIp(ref);
+    if (!node) return null;
+    return nodeDesktopSession({ id: makeId(), label: `RDP @${nodeLabel(node, nodes)}`, group: "Quick Connect", node });
+  }
+  const parsed = parsePlain(rest);
+  if (!parsed || !["ssh", "telnet", "tcp", "rdp"].includes(parsed.protocol) || !protocolUsesNode(parsed.protocol)) return null;
+  const node = saved ?? (parsed.protocol === "rdp" ? desktopNodeIp(ref) : null);
+  if (!node) return null;
   return { ...parsed, node };
 }
 

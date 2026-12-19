@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
  */
 
 export type AuthKind = "device" | "one_time" | "permanent";
+export type DesktopAccess = { viewOnly: boolean; clipboard: boolean; clipboardFiles?: boolean; audio: boolean };
 
 export type RelayState =
   | { state: "idle" }
@@ -26,6 +27,7 @@ export interface StreamStatus {
   key: string;
   kind: string;
   target: string;
+  desktop?: DesktopAccess;
   since: number;
   bytesIn: number;
   bytesOut: number;
@@ -91,6 +93,10 @@ export interface Policy {
   pty_custom: boolean;
   files?: "off" | "read" | "read_write" | null;
   file_roots?: string[];
+  desktop?: "off" | "view" | "control";
+  desktop_clipboard?: boolean;
+  desktop_clipboard_files?: boolean;
+  desktop_audio?: boolean;
   max_streams: number;
 }
 
@@ -132,17 +138,27 @@ export interface Prefs {
 
 export interface PrefsView extends Prefs {
   autostart: boolean;
+  /** Current GUI token and integrity level. Only reported on Windows. */
+  runLevel?: "standard" | "limited" | "fileLimited" | "administrator" | null;
 }
 
-/** A connection waiting for confirmation; answer with `answerApproval(id, allow)`. */
+/** A connection or desktop share waiting for the owner's confirmation. */
 export interface ApprovalRequest {
   id: number;
   auth: AuthKind;
   device: string | null;
   deviceName: string;
   peer: string;
+  /** A new consent request for exactly one desktop stream, after node login. */
+  desktop?: DesktopAccess;
   /** Unix ms when it is declined without an answer. */
   expiresAt: number;
+}
+
+/** Echo exactly what was shown. A desktop grant cannot authorize a different
+ * scope or a request with a reused id after the node has restarted. */
+export function approvalArgs({ id, desktop, expiresAt }: ApprovalRequest, allow: boolean) {
+  return allow && desktop ? { id, allow, desktop, expiresAt } : { id, allow };
 }
 
 export const api = {
@@ -162,9 +178,10 @@ export const api = {
   /** Resolves with the rules the node ignores. */
   saveConfig: (config: NodeConfig) => invoke<string[]>("save_config", { config }),
   getPrefs: () => invoke<PrefsView>("get_prefs"),
+  restartAsAdmin: () => invoke<void>("restart_as_admin"),
   savePrefs: (prefs: Prefs, autostart: boolean) => invoke<void>("save_prefs", { prefs, autostart }),
   setLanguage: (language: string) => invoke<void>("set_language", { language }),
-  answerApproval: (id: number, allow: boolean) => invoke<void>("answer_approval", { id, allow }),
+  answerApproval: (request: ApprovalRequest, allow: boolean) => invoke<void>("answer_approval", approvalArgs(request, allow)),
   auditLog: (lines?: number) => invoke<string[]>("audit_log", { lines: lines ?? null }),
   quit: () => invoke<void>("quit_app"),
   onState: (handler: (s: Snapshot) => void): Promise<UnlistenFn> => listen<Snapshot>("node-state", (e) => handler(e.payload)),

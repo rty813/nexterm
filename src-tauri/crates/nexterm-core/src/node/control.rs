@@ -31,6 +31,10 @@ pub struct Request {
     pub flag: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<super::desktop::Access>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 impl Request {
@@ -88,12 +92,22 @@ pub fn dispatch(host: &NodeHost, req: &Request) -> Result<Value, String> {
         "revoke_all" => Ok(json!({ "count": host.revoke_all_devices()? })),
         "kill" => host.kill(&arg()).map(|m| json!({ "message": m })),
         "pending" => Ok(serde_json::to_value(host.pending_approvals()).expect("pending")),
+        "approve_desktop" => {
+            let id: u64 = arg().parse().map_err(|_| format!("无效的请求编号：{}", arg()))?;
+            let access = req.desktop.ok_or("缺少桌面授权范围")?;
+            let expiry = req.expires_at.ok_or("缺少桌面授权有效期")?;
+            if host.approve_desktop(id, access, expiry) {
+                Ok(json!({}))
+            } else {
+                Err("桌面申请的权限不匹配或请求已过期，请重新确认".into())
+            }
+        }
         "approve" | "deny" => {
             let id: u64 = arg().parse().map_err(|_| format!("无效的请求编号：{}", arg()))?;
             if host.answer_approval(id, req.cmd == "approve") {
                 Ok(json!({}))
             } else {
-                Err(format!("没有等待确认的连接 {id}（可能已超时）"))
+                Err(format!("没有等待确认的连接 {id}（可能已超时，桌面请求请用新版 Node 单独确认）"))
             }
         }
         other => Err(format!("未知命令：{other}")),
@@ -151,6 +165,7 @@ pub fn remove_endpoint(dir: &Path) {
 }
 
 /// Why a control call could not be made.
+#[derive(Debug)]
 pub enum CallError {
     /// No running node (no endpoint file, or nothing listening).
     NotRunning,

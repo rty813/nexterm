@@ -248,9 +248,9 @@ pub fn call(app: &AppHandle, name: &str, pane: &str, args: &Value) -> Result<Too
                 return Err(format!("未知的 action「{action}」，可用：{}", ACTIONS.join("、")));
             }
             if status.view_only && action != "wait" {
-                return Err("这个 VNC 会话是只读模式，不能发送键盘和鼠标操作（只能截图）。".into());
+                return Err("此远程桌面仅允许查看，不能发送键盘和鼠标操作。".into());
             }
-            let driver = Driver { app, ctx, pane, frames: &frames };
+            let driver = Driver { app, ctx, pane, frames: &frames, input_stamp: status.input_stamp.as_deref() };
             let summary = match driver.run(action, args) {
                 Ok(s) => s,
                 Err(e) => {
@@ -416,6 +416,7 @@ fn region_shot(pane: &str, frames: &FrameOut, region: &Value, max_side: u32, fre
 
 /// Sends one action's input to the pane, step by step.
 struct Driver<'a> {
+    input_stamp: Option<&'a str>,
     app: &'a AppHandle,
     ctx: &'a crate::AppContext,
     pane: &'a str,
@@ -440,8 +441,8 @@ impl Driver<'_> {
         if let Some(e) = crate::mcp::control_error(self.pane) {
             return Err(e);
         }
-        if !events.is_empty() {
-            self.ctx.desktops.input(self.pane, events);
+        if !events.is_empty() && !self.ctx.desktops.input_at(self.pane, events, self.input_stamp) {
+            return Err("现场用户已接管，或桌面权限、连接或画面已变化，本次操作已取消。".into());
         }
         Ok(())
     }
@@ -645,7 +646,9 @@ impl Driver<'_> {
                 }
                 // Always lifted within this call (the pane may already be back with the user,
                 // whose hand-back released everything).
-                self.ctx.desktops.input(self.pane, mcp_keys::release(&keys));
+                if !self.ctx.desktops.input_at(self.pane, mcp_keys::release(&keys), self.input_stamp) {
+                    return Err("桌面控制已中断，远程按键已取消。".into());
+                }
                 held?;
                 Ok(format!("已按住 {} {secs:.1} 秒后松开。", text.trim()))
             }

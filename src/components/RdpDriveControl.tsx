@@ -79,7 +79,7 @@ function DriveHelp({ visible }: { visible: boolean }) {
         <CircleHelp size={15} aria-hidden />
       </button>
       {open && visible && (
-        <section id={id} ref={panel} className="rdp-drive-guide" role="dialog" tabIndex={-1}
+        <section id={id} ref={panel} className="rdp-drive-guide desktop-toolbar-popover" role="dialog" tabIndex={-1}
           aria-labelledby={id + "-title"} aria-describedby={id + "-intro"}
           onKeyDown={(event) => {
             event.stopPropagation();
@@ -95,7 +95,7 @@ function DriveHelp({ visible }: { visible: boolean }) {
             <button type="button" title={t("desktop.shell.closeHelp")} aria-label={t("desktop.shell.closeHelp")}
               onClick={dismiss}><X size={15} /></button>
           </header>
-          <div className="rdp-drive-guide-body" tabIndex={0}>
+          <div className="desktop-toolbar-popover-body" tabIndex={0}>
             <div id={id + "-intro"} className="rdp-drive-intro">
               <p>{t("desktop.shell.helpIntro")}</p>
               <p>{t("desktop.shell.helpAI")}</p>

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, KeyRound } from "lucide-react";
 import type { SessionConfig } from "../types/domain";
-import { applyBatchLogin, credentialsFor, takesCredential, type BatchLogin } from "../utils/credentials";
+import { applyBatchLogin, credentialsFor, takesSessionLogin, type BatchLogin } from "../utils/credentials";
 import { useCredentials } from "../services/credentials";
 import { backend } from "../services/backend";
 import { CredentialManager } from "./CredentialManager";
@@ -18,7 +18,7 @@ export const BatchLoginDialog: React.FC<{
 }> = ({ sessions, onSave, onClose }) => {
   const { t } = useTranslation();
   const { list, loaded } = useCredentials();
-  const targets = useMemo(() => sessions.filter((s) => takesCredential(s.protocol)), [sessions]);
+  const targets = useMemo(() => sessions.filter(takesSessionLogin), [sessions]);
   const shared = new Set(targets.map((s) => s.credentialId ?? "")).size === 1 ? targets[0]?.credentialId ?? "" : "";
   const [kind, setKind] = useState<BatchLogin["kind"]>(shared ? "credential" : "own");
   const [credentialId, setCredentialId] = useState(shared);

@@ -25,7 +25,7 @@ import { MoveGroupDialog } from "./MoveGroupDialog";
 import { hasSavedPassword } from "../utils/paneSession";
 import { onekeyChoiceLabel, SessionOnekeyDialog } from "./OnekeyPickers";
 import { useCredentials } from "../services/credentials";
-import { takesCredential } from "../utils/credentials";
+import { takesSessionLogin } from "../utils/credentials";
 import { BatchLoginDialog } from "./BatchLoginDialog";
 import { removeSessions, viaName, viaReferrers } from "../utils/viaSession";
 
@@ -115,7 +115,7 @@ export const SessionManager: React.FC<SessionManagerProps> = ({ sessions, onChan
   }, [sessions, query, protoFilter, groupFilter, sort]);
 
   const selectedSessions = sessions.filter((s) => selected.has(s.id));
-  const canChangeLogin = (list: SessionConfig[]) => list.some((s) => takesCredential(s.protocol));
+  const canChangeLogin = (list: SessionConfig[]) => list.some(takesSessionLogin);
   const allVisibleSelected = visible.length > 0 && visible.every((s) => selected.has(s.id));
 
   const toggleSort = (key: SortKey) =>

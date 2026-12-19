@@ -47,6 +47,30 @@ nexterm-node run
 
 RDP, VNC, database and file sessions can also select a node in their connection settings. The channel is end-to-end encrypted. The controller handles the destination protocol and authentication.
 
+## View or control a Windows node's desktop
+
+1. Update both applications. On the node, sign in to Windows and unlock the desktop. In **Nexterm Node → Settings**, enable desktop sharing for viewing or control, then save. Sharing defaults to off. Enabling control in the node interface selects text clipboard and system audio by default. To copy files or folders between Windows desktops, also enable **File clipboard** on the node.
+2. In Nexterm, use the desktop button under **Settings → Remote Nodes**, type `rdp @lab-pc` in Quick Connect, or save an **RDP → Node desktop** session. Pick a saved node or enter a node ID or IP address. For a direct connection, try `rdp @192.168.1.20:7590`. Sign in with the node credentials.
+3. If prompted, the person at the node has 30 seconds to review and approve the request. Stop sharing from the overview or tray menu.
+
+**Locking and resuming**. With both apps updated, locking Windows or switching to the UAC secure desktop pauses an existing share. The viewer hides the last picture. Audio, clipboard transfers and input pause, and privacy mode ends. If the connection stays open, sharing resumes when the person at the node returns to the original desktop. Starting a new share requires an unlocked desktop.
+
+**Run as administrator**. To work with elevated applications, save settings, finish active sessions and respond to pending requests first. On the node PC, choose **Nexterm Node → Settings → Program → Run as administrator** and approve the Windows prompt with the same account. Restarting keeps your node data. Allowed terminal, file and desktop operations also gain administrator rights for this run. Node desktop does not support remote unlocking or interaction with the UAC secure desktop.
+
+If only the Node window responds, check **Run as** on the host. If the program location restricts Node, quit it from the tray and extract the original archive into a new application folder under %LOCALAPPDATA%. Keep the original data directory and check the node ID and privileges before reconnecting. If the GUI manages another process, check which one hosts the desktop.
+
+**Confirm new connections** is on by default. Password sign-ins and each new desktop share prompt separately. Clear the checkbox and save to allow authenticated connections to share without a prompt. The node still enforces the configured desktop permissions. If upgrading with `require_confirm = false`, check which devices have access. Changing the checkbox cancels pending desktop requests and leaves active shares connected.
+
+**Switch displays.** On multi-monitor nodes, the toolbar lists display numbers in their physical order. Select a number to stream a single screen, or choose **All displays** to see the whole desktop in one pane. In a narrow pane, open the menu to see which display is primary and check each resolution. You can switch while viewing or while the local user has control. Switching needs no new approval and keeps the local display settings intact. Anyone approved to share the desktop can switch back to all displays. Unplugging the selected screen returns the view to the primary display. The next connection restores your last confirmed selection.
+
+**Local input always takes priority.** When someone uses the keyboard or mouse at the node, the viewer sees a pause notice and the local pointer. Video continues. Remote control resumes once all buttons and keys are up, the desktop has been idle for three seconds and the two ends have cleared old input. Congestion can delay resumption. Clicks and keystrokes from the pause are discarded.
+
+In **Display settings**, choose **Fit to window** or **Actual size**. In actual size, the picture pans with the pointer if it exceeds the window. Show stream statistics in a corner or along the top edge. Expand the overlay for graphs. Choose a quality preset in the same menu. Try **Prefer speed** for video or **Sharp text** for reading small type. Scaling preserves the monitor settings on the node.
+
+The speaker controls playback for this connection. The camera saves the selected display as a PNG. **Session actions** offers Task Manager, lock and restart on supported nodes with control permission. On Windows 10 version 2004 and later, **Privacy mode** displays a remote control notice on each local monitor while keeping the desktop visible to the viewer. Local input or the end of sharing removes the notice.
+
+The desktop travels inside the node's encrypted direct or relay connection. No additional RDP port is opened. To reach another computer through the node, keep using a host address. View-only access applies to the desktop channel. Review shell, file and TCP access separately.
+
 ## Transfer files on a Windows node
 
 Update both Nexterm and the Windows node. In a PowerShell, CMD or default shell session on that node, right-click and choose **Open in File Browser (Node)**. **This PC** lists available drives. You can transfer files and folders, preview files, or edit locally and upload changes on save. Drop files on the terminal to upload to its current directory. If Nexterm cannot identify that directory, choose the destination in the panel and click Upload.

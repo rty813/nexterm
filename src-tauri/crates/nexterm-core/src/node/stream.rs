@@ -101,6 +101,11 @@ impl CtrlSender {
         self.id
     }
 
+    /// Also true if the controller cancelled a still-pending OPEN.
+    pub fn is_closed(&self) -> bool {
+        self.shared.closed(self.id)
+    }
+
     pub fn send(&self, ctrl: &Ctrl) -> Result<(), MuxError> {
         self.shared.send_ctrl(self.id, ctrl)
     }

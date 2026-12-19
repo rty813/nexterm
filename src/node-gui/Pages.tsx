@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, ShieldOff, Trash2 } from "lucide-react";
-import { api, errorText, type DeviceSummary, type PrefsView, type Snapshot } from "./api";
-import { confirmAsk, useNow } from "./store";
+import { MonitorUp, RefreshCw, Shield, ShieldOff, Trash2 } from "lucide-react";
+import { api, errorText, type DeviceSummary, type Policy, type PrefsView, type Snapshot } from "./api";
+import { confirmAsk, refreshState, useNow } from "./store";
 import { rememberLanguage } from "./i18n";
-import { authKey, formatAgo, parseAuditLine, shortTime } from "../utils/nodeHost";
+import { authKey, formatAgo, nodeRunAccess, parseAuditLine, shortTime, withDesktopPolicy, type DesktopPolicy } from "../utils/nodeHost";
 import { DEFAULT_DIRECT_PORT } from "../utils/nodes";
 
 type PageProps = { snap: Snapshot; onError: (e: string) => void; onNotice: (m: string) => void };
@@ -53,7 +53,6 @@ export const DevicesPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =>
 
   return (
     <div className="ng-page">
-      <p className="ng-hint">{t("devices.hint")}</p>
       <div className="ng-toolbar">
         <button type="button" className="ng-btn sm" onClick={load}>
           <RefreshCw size={12} /> {t("common.refresh")}
@@ -107,6 +106,59 @@ export const DevicesPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =>
 // ---------------------------------------------------------------------------------------------
 // Settings
 
+function SharingFields({ label, policy, onEdit }: {
+  label: string;
+  policy: Policy;
+  onEdit: (change: DesktopPolicy) => void;
+}) {
+  const { t } = useTranslation();
+  const mode = policy.desktop ?? "off";
+  const id = React.useId();
+  return (
+    <>
+      <div className="ng-form-row">
+        <label htmlFor={id}>{label}</label>
+        <select id={id} value={mode} onChange={(e) => {
+          const desktop = e.target.value as Policy["desktop"];
+          onEdit({
+            desktop,
+            desktop_audio: desktop !== "off" && (mode === "off" || policy.desktop_audio === true),
+            desktop_clipboard: desktop === "control" && (mode !== "control" || policy.desktop_clipboard === true),
+            desktop_clipboard_files: desktop === "control" && mode === "control" && policy.desktop_clipboard_files === true,
+          });
+        }}>
+          <option value="off">{t("desktop.off")}</option>
+          <option value="view">{t("desktop.view")}</option>
+          <option value="control">{t("desktop.control")}</option>
+        </select>
+      </div>
+      {mode !== "off" && (
+        <div className="ng-checks">
+          {mode === "control" && (
+            <label className="ng-check">
+              <input type="checkbox" checked={policy.desktop_clipboard ?? false}
+                onChange={(e) => onEdit({ desktop_clipboard: e.target.checked, ...(!e.target.checked && { desktop_clipboard_files: false }) })} />
+              {t("desktop.clipboard")}
+            </label>
+          )}
+          {mode === "control" && (
+            <label className="ng-check">
+              <input type="checkbox" disabled={!policy.desktop_clipboard} checked={Boolean(policy.desktop_clipboard && policy.desktop_clipboard_files)}
+                onChange={(e) => onEdit({ desktop_clipboard_files: e.target.checked })} />
+              {t("desktop.clipboardFiles")}
+            </label>
+          )}
+          <label className="ng-check">
+            <input type="checkbox" checked={policy.desktop_audio ?? false}
+              onChange={(e) => onEdit({ desktop_audio: e.target.checked })} />
+            {t("desktop.audio")}
+          </label>
+        </div>
+      )}
+    </>
+  );
+}
+
 export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) => {
   const { t, i18n } = useTranslation();
   const cfg = snap.config;
@@ -118,8 +170,13 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
   const [trustOneTime, setTrustOneTime] = useState(cfg?.auth.trust_with_one_time ?? true);
   const [requireConfirm, setRequireConfirm] = useState(cfg?.auth.require_confirm ?? true);
   const [confirmTrusted, setConfirmTrusted] = useState(cfg?.auth.confirm_trusted ?? false);
+  const [defaultDesktop, setDefaultDesktop] = useState<DesktopPolicy | null>(null);
+  const [passwordDesktop, setPasswordDesktop] = useState<DesktopPolicy | null>(null);
   const [prefs, setPrefs] = useState<PrefsView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [restartError, setRestartError] = useState("");
+  const access = nodeRunAccess(snap.mode, prefs?.runLevel, snap.status, changed);
 
   useEffect(() => {
     void api
@@ -139,12 +196,30 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
         name: name.trim(),
         direct: { ...cfg.direct, enabled: lan, port: Number(lanPort) || 0 },
         auth: { ...cfg.auth, trust_with_one_time: trustOneTime, require_confirm: requireConfirm, confirm_trusted: confirmTrusted },
+        default_policy: withDesktopPolicy(cfg.default_policy, defaultDesktop),
+        ...(cfg.password_policy ? { password_policy: withDesktopPolicy(cfg.password_policy, passwordDesktop) } : {}),
       });
-      const { autostart, ...rest } = prefs;
-      await api.savePrefs({ ...rest, language: i18n.language }, autostart);
+      await refreshState();
+      setDefaultDesktop(null);
+      setPasswordDesktop(null);
+      await api.savePrefs({ closeToTray: prefs.closeToTray, language: i18n.language }, prefs.autostart);
+      setChanged(false);
       onNotice(t("settings.saved"));
     } catch (e) {
       onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restartAsAdmin = async () => {
+    if (busy || !access?.canElevate || access.blocked) return;
+    setBusy(true);
+    setRestartError("");
+    try {
+      await api.restartAsAdmin();
+    } catch (e) {
+      setRestartError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -169,7 +244,7 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
 
   return (
     <div className="ng-page">
-      <section className="ng-card">
+      <section className="ng-card" onChange={() => setChanged(true)}>
         <h3>{t("settings.node")}</h3>
         <div className="ng-form-row">
           <label>{t("settings.relay")}</label>
@@ -192,28 +267,63 @@ export const SettingsPage: React.FC<PageProps> = ({ snap, onError, onNotice }) =
             <input value={lanPort} onChange={(e) => setLanPort(e.target.value)} inputMode="numeric" />
           </div>
         )}
-        <div className="ng-muted ng-small ng-indent">{t("settings.lanHint")}</div>
         <label className="ng-check">
           <input type="checkbox" checked={trustOneTime} onChange={(e) => setTrustOneTime(e.target.checked)} /> {t("settings.trustOneTime")}
         </label>
         <label className="ng-check">
           <input type="checkbox" checked={requireConfirm} onChange={(e) => setRequireConfirm(e.target.checked)} /> {t("settings.requireConfirm")}
         </label>
-        <div className="ng-muted ng-small ng-indent">{t("settings.requireConfirmHint")}</div>
         <label className="ng-check ng-indent">
           <input type="checkbox" checked={confirmTrusted} disabled={!requireConfirm} onChange={(e) => setConfirmTrusted(e.target.checked)} />{" "}
           {t("settings.confirmTrusted")}
         </label>
       </section>
+      {cfg && (
+        <section className="ng-card" id="ng-desktop-settings" onChange={() => setChanged(true)}>
+          <h3><MonitorUp size={15} /> {t("desktop.settings")}</h3>
+          <SharingFields label={t("desktop.default")} policy={withDesktopPolicy(cfg.default_policy, defaultDesktop)}
+            onEdit={(change) => setDefaultDesktop((d) => ({ ...d, ...change }))} />
+          {cfg.password_policy ? (
+            <SharingFields label={t("desktop.password")} policy={withDesktopPolicy(cfg.password_policy, passwordDesktop)}
+              onEdit={(change) => setPasswordDesktop((d) => ({ ...d, ...change }))} />
+          ) : null}
+        </section>
+      )}
       <section className="ng-card">
         <h3>{t("settings.app")}</h3>
+        {access && (
+          <div className="ng-form-row">
+            <label>{t("settings.privileges")}</label>
+            <div className="ng-toolbar ng-run-access">
+              <span>{t(`settings.${access.level}`)}</span>
+              {access.canElevate && (
+                <span title={access.blocked ? t(`settings.${access.blocked}`) : undefined}>
+                  <button type="button" className="ng-btn sm" disabled={busy || !!access.blocked}
+                    aria-description={access.blocked ? t(`settings.${access.blocked}`) : undefined}
+                    onClick={() => void restartAsAdmin()}>
+                    <Shield size={13} /> {t("settings.restartAsAdmin")}
+                  </button>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+        {access?.canElevate && restartError && (
+          <div className="ng-banner error" role="alert">{restartError}</div>
+        )}
         {prefs && (
           <>
             <label className="ng-check">
-              <input type="checkbox" checked={prefs.autostart} onChange={(e) => setPrefs({ ...prefs, autostart: e.target.checked })} /> {t("settings.autostart")}
+              <input type="checkbox" checked={prefs.autostart} onChange={(e) => {
+                setChanged(true);
+                setPrefs({ ...prefs, autostart: e.target.checked });
+              }} /> {t("settings.autostart")}
             </label>
             <label className="ng-check">
-              <input type="checkbox" checked={prefs.closeToTray} onChange={(e) => setPrefs({ ...prefs, closeToTray: e.target.checked })} />{" "}
+              <input type="checkbox" checked={prefs.closeToTray} onChange={(e) => {
+                setChanged(true);
+                setPrefs({ ...prefs, closeToTray: e.target.checked });
+              }} />{" "}
               {t("settings.closeToTray")}
             </label>
           </>
@@ -274,7 +384,6 @@ export const LogsPage: React.FC<{ onError: (e: string) => void }> = ({ onError }
   return (
     <div className="ng-page">
       <div className="ng-toolbar">
-        <span className="ng-hint">{t("logs.hint")}</span>
         <span className="ng-grow" />
         <button type="button" className="ng-btn sm" onClick={load}>
           <RefreshCw size={12} /> {t("common.refresh")}

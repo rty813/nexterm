@@ -42,6 +42,22 @@ Open a desktop in a tab or a split pane. RDP supports NLA and first-use certific
 
 <DocImage src="/media/mcp-rdp.jpg" alt="An RDP desktop and terminal side by side" width="1553" height="775" />
 
+### Quality and performance {#desktop-quality}
+
+Ordinary RDP always follows the pane size, including connections routed through a node. Servers without live resizing may require a reconnect. The picture keeps its aspect ratio while the server adjusts.
+
+For Node desktops and VNC, choose a view mode in **Display settings** for this connection. Edit the session to save a default.
+
+- **Dynamic resolution** is available for controllable VNC sessions with a single screen and server support. Enabling it may resize the shared desktop.
+- **Fit to window** is the default for Node desktops and VNC. It keeps the current remote size and displays the entire picture, leaving margins if needed.
+- **Actual size** keeps the remote size and maps each picture pixel to one device pixel. Move the pointer to pan across an oversized desktop.
+
+All three connections share a floating toolbar. Open **Display settings → Stream statistics** to show a corner panel or a centered top bar. Display FPS and its graph count visible canvas refreshes with new content. The rate can drop to zero when the desktop is still. Expand the overlay to see resolution, codec and bandwidth. Under **Quality** in the same menu, choose **Automatic**, **Prefer speed**, **Prefer quality** or **Sharp text**. Screenshots contain only the remote picture.
+
+- **RDP** applies a preset when you confirm reconnection. This ends the current login and any linked terminal. The server decides the actual encoding and bitrate.
+- **VNC** applies presets immediately. Text mode withdraws the JPEG hint, prioritizes lossless updates and requests a full repaint. The server may ignore encoding preferences and determine its own data rate. Update wait includes time the server spends waiting for changes.
+- **[Node desktops](./remote-node)** apply presets immediately and adjust the frame rate and bandwidth automatically. Local input pauses remote control. Scaling changes only the transmitted picture and preserves the local monitor settings.
+
 ### PowerShell over RDP {#rdp-powershell}
 
 Select **Start terminal channel** on the RDP toolbar to use the remote Windows PowerShell in its own terminal tab. It runs over a dynamic virtual channel of the existing RDP connection: nothing to install on the remote PC, no ports to open, and the remote window does not need focus. Shell integration, command history and scrollback work as in other terminals.

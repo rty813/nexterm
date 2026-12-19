@@ -3,6 +3,8 @@ import { adbTargetSummary } from "./adbSession";
 import { dbTargetSummary } from "./dbSession";
 import { filesTargetSummary } from "./filesSession";
 import { apiTargetSummary } from "./apiSession";
+import { isNodeDesktop } from "./nodeDesktop";
+import { formatNodeId } from "./nodes";
 
 /** One-line target description shown in the sidebar, pane header and status bar. */
 export function sessionTargetSummary(s: SessionConfig): string {
@@ -14,6 +16,7 @@ export function sessionTargetSummary(s: SessionConfig): string {
       return `${s.host}:${s.port}`;
     case "rdp":
     case "vnc":
+      if (isNodeDesktop(s)) return `RDP @${formatNodeId(s.node ?? "")}`;
       return `${s.protocol.toUpperCase()} ${s.username ? `${s.username}@` : ""}${s.host}:${s.port}`;
     case "serial":
       return `${s.host} @ ${s.serial?.baudRate ?? 115200}`;

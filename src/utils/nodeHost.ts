@@ -5,6 +5,52 @@
  */
 
 import { PERMANENT_MIN_LEN } from "./nodes";
+import type { DesktopAccess, HostStatus, Mode, Policy, PrefsView } from "../node-gui/api";
+
+/** A viewer has no authority over the process hosting the node. Older and non-Windows
+ * GUIs omit the token state. The native command repeats the session checks. */
+export function nodeRunAccess(
+  mode: Mode,
+  runLevel: PrefsView["runLevel"],
+  status: Pick<HostStatus, "pending" | "sessions"> | null,
+  changed: boolean,
+) {
+  if (mode !== "host" || runLevel === undefined) return null;
+  const active = !status || status.pending?.length || status.sessions.some((s) => s.streams.length > 0);
+  return {
+    level: runLevel ?? "unknown",
+    canElevate: runLevel === "standard" || runLevel === "limited",
+    blocked: changed ? "saveFirst" : active ? "finishSessions" : null,
+  } as const;
+}
+
+export type DesktopPolicy = Pick<Policy, "desktop" | "desktop_audio" | "desktop_clipboard" | "desktop_clipboard_files">;
+
+/** Preserve file roots and unrelated policy changes made outside the GUI. */
+export function withDesktopPolicy(base: Policy, edit: DesktopPolicy | null): Policy {
+  if (!edit) return base;
+  const next = { ...base, ...edit };
+  if (next.desktop !== "control") next.desktop_clipboard = false;
+  if (!next.desktop_clipboard) next.desktop_clipboard_files = false;
+  if (!next.desktop || next.desktop === "off") next.desktop_audio = false;
+  return next;
+}
+
+/** The Stop button addresses the shared desktop stream, never the entire node session. */
+export function activeDesktops(status: Pick<HostStatus, "sessions"> | null) {
+  return (status?.sessions ?? []).flatMap((session) =>
+    session.streams.filter((stream) => stream.kind === "desktop")
+      .map((stream) => ({ key: stream.key, who: session.deviceName || session.peer, desktop: stream.desktop }))
+  );
+}
+
+export function desktopScope(access: DesktopAccess, t: (key: string) => string) {
+  const labels = [t(access.viewOnly ? "desktop.view" : "desktop.control")];
+  if (access.clipboard) labels.push(t("desktop.clipboard"));
+  if (access.clipboard && access.clipboardFiles) labels.push(t("desktop.clipboardFiles"));
+  if (access.audio) labels.push(t("desktop.audio"));
+  return labels.join(" · ");
+}
 
 export type RotationMode = "after_each" | "interval" | "manual" | "off";
 

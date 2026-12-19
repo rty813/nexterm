@@ -6511,15 +6511,69 @@ html.ctxmenu-host #root {
   background: #000;
   outline: none;
 }
-.desktop-pane.desktop-scroll {
-  overflow: auto;
+.desktop-pane.desktop-actual {
+  overflow: clip;
 }
+.desktop-actual :is(.desktop-canvas, .desktop-node-pointer, .desktop-ai-pointer) {
+  translate: var(--desk-pan-x, 0px) var(--desk-pan-y, 0px);
+}
+.desktop-actual .desktop-canvas { image-rendering: pixelated; }
 .desktop-canvas {
   position: absolute;
   display: block;
   touch-action: none;
   /* Scaled by CSS; keep text readable when shrunk. */
   image-rendering: auto;
+}
+/* The hardware cursor is anchored to the image, including a scrolled 1:1 view.
+   The status stays inside the visible pane and never catches a stray click. */
+.desktop-node-pointer {
+  position: absolute;
+  pointer-events: none;
+  overflow: clip;
+  z-index: 1;
+}
+.desktop-node-pointer svg {
+  position: absolute;
+  margin: -3px 0 0 -3px;
+  transform-origin: 3px 3px;
+  color: #fff;
+  fill: #1374dc;
+  filter: drop-shadow(0 1px 2px #0f2447cc);
+}
+.desktop-node-pause {
+  position: sticky;
+  z-index: 2;
+  top: 50px;
+  left: 0;
+  width: 100%;
+  height: 0;
+  pointer-events: none;
+}
+.desktop-node-pause > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 6px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  margin: auto;
+  padding: 6px 11px;
+  border: 1px solid #9ed1ff5e;
+  border-radius: 7px;
+  background: #102640f5;
+  box-shadow: 0 2px 8px #0004;
+  color: #f5faff;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.desktop-node-pause svg, .desktop-node-pause span[aria-hidden] {
+  color: #a7d6ff;
+  font-variant-numeric: tabular-nums;
 }
 .desktop-pane .pane-disconnect-banner {
   position: absolute;
@@ -6596,13 +6650,18 @@ html.ctxmenu-host #root {
   pointer-events: none;
   box-shadow: inset 0 0 0 2px rgba(168, 120, 255, 0.75);
 }
-/* Collapsed, only a small tab on the top edge takes clicks from the remote screen; hovering
-   it shows the buttons, clicking it pins them, dragging it moves it along the edge. */
+/* Keep the handle below the fixed stats bar, even while the picture pans. */
+.desktop-tools-anchor {
+  position: absolute;
+  z-index: 2;
+  top: var(--hud-height, 0px);
+  left: 0;
+  width: 100%;
+  height: 0;
+}
 .desktop-toolbar-wrap {
   position: absolute;
   top: 0;
-  /* Keep the expanded toolbar inside the pane wherever the tab was dragged. */
-  left: clamp(84px, var(--bar-x, 50%), calc(100% - 84px));
   transform: translateX(-50%);
   z-index: 2;
   display: flex;
@@ -6611,16 +6670,12 @@ html.ctxmenu-host #root {
 }
 .desktop-toolbar {
   display: none;
-  gap: 2px;
   margin-top: 4px;
-  padding: 2px;
-  border-radius: 6px;
-  background: rgba(20, 20, 24, 0.85);
 }
 .desktop-toolbar-wrap:hover .desktop-toolbar,
 .desktop-toolbar-wrap.pinned .desktop-toolbar,
 .desktop-toolbar-wrap.dragging .desktop-toolbar,
-.desktop-toolbar-wrap:has(.rdp-drive-guide) .desktop-toolbar,
+.desktop-toolbar-wrap:has(.desktop-toolbar-popover) .desktop-toolbar,
 .desktop-toolbar-wrap:has(:focus-visible) .desktop-toolbar {
   display: flex;
 }
@@ -6648,25 +6703,6 @@ html.ctxmenu-host #root {
 .desktop-toolbar-wrap.dragging .desktop-toolbar-handle {
   cursor: grabbing;
 }
-.desktop-toolbar .btn-ghost {
-  color: #ddd;
-}
-/* One fixed-width slot in the existing auto-hiding toolbar. */
-.desktop-pane:has(.rdp-drive) { container-type: inline-size; }
-.desktop-toolbar-wrap:has(.rdp-drive) {
-  --bar-half: 158px;
-  left: clamp(var(--bar-half), var(--bar-x, 50%), calc(100% - var(--bar-half)));
-}
-.desktop-toolbar:has(.rdp-drive) {
-  align-items: center;
-  background: rgba(25, 27, 32, 0.94);
-  box-shadow: 0 1px 4px #0003, inset 0 0 0 1px #ffffff1c;
-}
-.desktop-toolbar:has(.rdp-drive) > .btn-ghost {
-  width: 26px;
-  padding: 0;
-}
-.desktop-toolbar:has(.rdp-drive) > .btn-ghost:hover { background: #ffffff17; color: white; }
 .rdp-drive {
   display: inline-flex;
   align-items: center;
@@ -6676,7 +6712,7 @@ html.ctxmenu-host #root {
   border-right: 1px solid #ffffff29;
   color: #a8dafe;
 }
-.rdp-drive-main, .rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button {
+.rdp-drive-main, .rdp-drive-stop, .rdp-drive-help, .desktop-toolbar-popover header button {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -6693,13 +6729,13 @@ html.ctxmenu-host #root {
   background: transparent;
 }
 .rdp-drive-main { flex: 1; }
-.rdp-drive-stop, .rdp-drive-help, .rdp-drive-guide header button { flex: 0 0 24px; color: #c8ccd1; }
+.rdp-drive-stop, .rdp-drive-help, .desktop-toolbar-popover header button { flex: 0 0 24px; color: #c8ccd1; }
 .rdp-drive-help[aria-expanded="true"] { background: #93cfff25; color: #b8e0ff; }
 .rdp-drive button:not(:disabled) { cursor: pointer; }
 .rdp-drive button:hover:not(:disabled) { background: #ffffff17; }
 .rdp-drive button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
 .rdp-drive .rdp-drive-stop:hover:not(:disabled) { color: #ffac9e; background: #ff72621f; }
-.rdp-drive-guide {
+.desktop-toolbar-popover {
   --guide-width: min(344px, 100cqw - 12px);
   --guide-center: clamp(var(--bar-half), 100cqw * var(--bar-frac), 100cqw - var(--bar-half));
   position: absolute;
@@ -6725,16 +6761,84 @@ html.ctxmenu-host #root {
   white-space: normal;
   outline: none;
 }
-.rdp-drive-guide header {
+.desktop-toolbar-popover header {
   display: flex;
   align-items: center;
   gap: 7px;
   padding: 9px 9px 3px 14px;
   color: #a8dafe;
 }
-.rdp-drive-guide header > svg { flex: none; }
-.rdp-drive-guide h3 { flex: 1; color: #f4f7fc; font-size: 13px; font-weight: 600; }
-.rdp-drive-guide-body { padding: 2px 14px 12px; overflow: auto; overscroll-behavior: contain; }
+.desktop-toolbar-popover header > svg { flex: none; }
+.desktop-toolbar-popover h3 { flex: 1; color: #f4f7fc; font-size: 13px; font-weight: 600; }
+.desktop-toolbar-popover-body { padding: 2px 14px 12px; overflow: auto; overscroll-behavior: contain; }
+.desktop-monitors, .desktop-monitor-row {
+  display: flex;
+  align-items: center;
+  flex: none;
+  color: #d5dce4;
+}
+.desktop-monitors {
+  border-right: 1px solid #ffffff29;
+  padding-right: 3px;
+}
+.desktop-monitors button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  width: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.desktop-monitors button:hover:not(:disabled) { background: #ffffff17; color: white; }
+.desktop-monitors button:focus-visible { outline: 1px solid #a8dafe; outline-offset: -2px; }
+.desktop-monitors button[aria-pressed="true"] { color: #9fd4ff; background: #2182d64d; }
+.desktop-monitors button:disabled { opacity: .6; cursor: default; }
+.desktop-monitor-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 15px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-monitor-row [aria-pressed="true"] .desktop-monitor-number {
+  background: #9fd4ff;
+  border-color: transparent;
+  color: #102d47;
+}
+.desktop-monitor-spinner, .desktop-quality-spinner { animation: rdp-drive-spin 1s linear infinite; }
+.desktop-monitors .desktop-monitor-menu { width: 38px; gap: 1px; }
+.desktop-monitor-current { display: inline-flex; color: #a8dafe; }
+.desktop-monitors.with-row .desktop-monitor-menu { width: 16px; }
+.desktop-monitors.with-row .desktop-monitor-current { display: none; }
+.desktop-monitor-list .desktop-toolbar-popover-body { padding: 4px 7px 8px; }
+.desktop-monitor-list .desktop-toolbar-popover-body > button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto 14px;
+  gap: 7px;
+  width: 100%;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-monitor-list .desktop-toolbar-popover-body svg:last-child { grid-column: 4; }
+.desktop-monitor-list small, .desktop-monitor-size { color: #acbfd2; font-size: 11px; }
+.desktop-monitor-list small { display: block; }
+.desktop-monitor-status [role="alert"] { color: #ffdbd6; background: #541c20f5; border-color: #ffb7ab52; }
 .rdp-drive-intro { display: grid; gap: 7px; padding-bottom: 9px; border-bottom: 1px solid #ffffff20; }
 .rdp-drive-signature { border-top: 1px solid #ffffff20; padding-top: 8px; }
 .rdp-drive-signature summary { cursor: pointer; color: #ffd38d; font-weight: 500; }
@@ -6759,16 +6863,6 @@ html.ctxmenu-host #root {
   .rdp-drive .lucide-loader-circle { animation: rdp-drive-spin 1s linear infinite; }
 }
 @keyframes rdp-drive-spin { to { transform: rotate(360deg); } }
-@container (max-width: 359px) {
-  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 112px; }
-  .rdp-drive { width: 76px; }
-  .rdp-drive-label { display: none; }
-}
-@container (max-width: 223px) {
-  .desktop-toolbar-wrap:has(.rdp-drive) { --bar-half: 50cqw; }
-  .desktop-toolbar:has(.rdp-drive) { width: 100cqw; gap: 0; justify-content: center; }
-  .desktop-toolbar:has(.rdp-drive) > .btn-ghost { width: 22px; }
-}
 .desktop-status {
   position: absolute;
   inset: 0;
@@ -6779,6 +6873,8 @@ html.ctxmenu-host #root {
   font-size: 12.5px;
   pointer-events: none;
 }
+.session-form .rdp-target { align-self: flex-start; }
+.session-form .rdp-target button { flex: 0 0 auto; padding: 5px 16px; }
 .session-form .desktop-checks {
   display: flex;
   flex-wrap: wrap;
@@ -7987,6 +8083,13 @@ html.ctxmenu-host #root {
 .node-facts .muted {
   color: var(--fg-muted);
 }
+.node-desktop-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.node-desktop-action .muted { flex: 1 1 140px; }
 .node-cap {
   display: inline-block;
   margin: 0 4px 2px 0;

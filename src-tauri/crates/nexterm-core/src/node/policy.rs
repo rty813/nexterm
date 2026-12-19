@@ -15,6 +15,7 @@ use std::net::{IpAddr, SocketAddr};
 use serde::{Deserialize, Serialize};
 
 use super::proto::OpenErr;
+use super::desktop::Access;
 
 /// The TCP mode: which targets are allowed before `tcp_allow` is consulted.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -81,6 +82,16 @@ pub enum FileMode {
     ReadWrite,
 }
 
+/// Sharing the logged-in user's desktop is always opt-in, including upgraded nodes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopMode {
+    #[default]
+    Off,
+    View,
+    Control,
+}
+
 /// What one connected device may do on this node.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -96,11 +107,16 @@ pub struct Policy {
     pub files: Option<FileMode>,
     /// Absolute Windows folders. Empty permits all local drives.
     pub file_roots: Vec<String>,
+    pub desktop: DesktopMode,
+    pub desktop_clipboard: bool,
+    /// Do not turn a pre-existing text-only grant into a file grant on upgrade.
+    #[serde(default)]
+    pub desktop_clipboard_files: bool,
+    pub desktop_audio: bool,
     pub max_streams: u32,
 }
 
-/// Everything is allowed: the only gate is authorizing the connection. Stricter policies are
-/// still possible by editing `node.toml` by hand (no UI exposes them).
+/// Existing device capabilities keep their defaults. Screen sharing is opt-in.
 impl Default for Policy {
     fn default() -> Self {
         Policy {
@@ -113,6 +129,10 @@ impl Default for Policy {
             pty_custom: true,
             files: None,
             file_roots: Vec::new(),
+            desktop: DesktopMode::Off,
+            desktop_clipboard: false,
+            desktop_clipboard_files: false,
+            desktop_audio: false,
             max_streams: 64,
         }
     }
@@ -132,6 +152,10 @@ impl Policy {
             pty_custom: false,
             files: None,
             file_roots: Vec::new(),
+            desktop: DesktopMode::Off,
+            desktop_clipboard: false,
+            desktop_clipboard_files: false,
+            desktop_audio: false,
             max_streams: 64,
         }
     }
@@ -589,6 +613,20 @@ impl Policy {
         }
     }
 
+    pub fn desktop_access(&self, requested: Access) -> Result<Access, Denied> {
+        if self.desktop == DesktopMode::Off {
+            return Err(Denied::new("此节点未允许桌面共享，请在 Nexterm Node 设置中开启"));
+        }
+        let view_only = requested.view_only || self.desktop == DesktopMode::View;
+        let clipboard = !view_only && self.desktop_clipboard && requested.clipboard;
+        Ok(Access {
+            view_only,
+            clipboard,
+            clipboard_files: clipboard && self.desktop_clipboard_files && requested.clipboard_files,
+            audio: self.desktop_audio && requested.audio,
+        })
+    }
+
     /// Capabilities this policy allows (for `HELLO.caps`).
     pub fn caps(&self) -> Vec<&'static str> {
         let mut caps = Vec::new();
@@ -606,6 +644,9 @@ impl Policy {
         }
         if self.file_mode() != FileMode::Off {
             caps.push("files");
+        }
+        if cfg!(windows) && self.desktop != DesktopMode::Off {
+            caps.push("desktop");
         }
         caps
     }
@@ -627,6 +668,12 @@ impl Policy {
             "pty": self.pty,
             "files": self.file_mode(),
             "fileProtocol": 2,
+            "desktopProtocol": if cfg!(windows) { 1 } else { 0 },
+            "desktop": if cfg!(windows) { self.desktop } else { DesktopMode::Off },
+            "desktopClipboard": cfg!(windows) && self.desktop == DesktopMode::Control && self.desktop_clipboard,
+            "desktopClipboardFiles": cfg!(windows) && self.desktop == DesktopMode::Control
+                && self.desktop_clipboard && self.desktop_clipboard_files,
+            "desktopAudio": cfg!(windows) && self.desktop != DesktopMode::Off && self.desktop_audio,
             "ptyCustom": self.pty && self.pty_custom,
             "maxStreams": self.max_streams,
         })

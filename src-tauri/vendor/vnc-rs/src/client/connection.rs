@@ -108,6 +108,7 @@ fn extended_utf8_announcement(
 
 struct VncInner {
     name: String,
+    encodings: Vec<VncEncoding>,
     screen: Arc<AtomicU32>,
     desktop: Arc<DesktopState>,
     clipboard: Arc<ClipboardState>,
@@ -126,6 +127,7 @@ impl VncInner {
         shared: bool,
         mut pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        updates: crate::UpdateOptions,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -156,7 +158,9 @@ impl VncInner {
         let decoder_clipboard = Arc::clone(&clipboard);
         let decoder_input_tx = input_ch_tx.clone();
         trace!("client encodings: {:?}", encodings);
-        send_client_encoding(&mut stream, encodings.clone()).await?;
+        ClientMsg::SetEncodings(encodings.clone(), updates.tight)
+            .write(&mut stream)
+            .await?;
 
         trace!("Require the first frame");
         input_ch_tx
@@ -172,6 +176,7 @@ impl VncInner {
             .await?;
 
         // start the decoding thread
+        let decoder_encodings = encodings.clone();
         spawn(async move {
             trace!("Decoding thread starts");
             let mut conn_ch_rx = {
@@ -190,7 +195,8 @@ impl VncInner {
                 pf,
                 &output_func,
                 &mut decoding_stop_rx,
-                &encodings,
+                &decoder_encodings,
+                updates.report_updates,
                 &decoder_screen,
                 &decoder_desktop,
                 &decoder_clipboard,
@@ -220,6 +226,7 @@ impl VncInner {
         info!("VNC Client {name} starts");
         Ok(Self {
             name,
+            encodings,
             screen,
             desktop,
             clipboard,
@@ -237,6 +244,10 @@ impl VncInner {
         } else {
             let (width, height) = unpack_screen(self.screen.load(Ordering::Acquire));
             let msg = match event {
+                X11Event::TightPreferences(preferences) => Some(ClientMsg::SetEncodings(
+                    self.encodings.clone(),
+                    Some(preferences),
+                )),
                 X11Event::Refresh => Some(ClientMsg::FramebufferUpdateRequest(
                     Rect {
                         x: 0,
@@ -359,11 +370,12 @@ impl VncClient {
         shared: bool,
         pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        updates: crate::UpdateOptions,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let inner = VncInner::new(stream, shared, pixel_format, encodings).await?;
+        let inner = VncInner::new(stream, shared, pixel_format, encodings, updates).await?;
         Ok(Self {
             server_name: Arc::from(inner.name.as_str()),
             desktop: Arc::clone(&inner.desktop),
@@ -506,23 +518,14 @@ where
     Ok((name, (screen_width, screen_height)))
 }
 
-async fn send_client_encoding<S>(
-    stream: &mut S,
-    encodings: Vec<VncEncoding>,
-) -> Result<(), VncError>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    ClientMsg::SetEncodings(encodings).write(stream).await?;
-    Ok(())
-}
-
+#[allow(clippy::too_many_arguments)]
 async fn asycn_vnc_read_loop<S, F, Fut>(
     stream: &mut S,
     pf: &PixelFormat,
     output_func: &F,
     stop_ch: &mut oneshot::Receiver<()>,
     encodings: &[VncEncoding],
+    report_updates: bool,
     screen: &AtomicU32,
     desktop: &DesktopState,
     clipboard: &ClipboardState,
@@ -536,7 +539,7 @@ where
     tokio::select! {
         biased;
         _ = stop_ch => Ok(()),
-        result = read_vnc_messages(stream, pf, output_func, encodings, screen, desktop, clipboard, reply_tx) => result,
+        result = read_vnc_messages(stream, pf, output_func, encodings, report_updates, screen, desktop, clipboard, reply_tx) => result,
     }
 }
 
@@ -546,6 +549,7 @@ async fn read_vnc_messages<S, F, Fut>(
     pf: &PixelFormat,
     output_func: &F,
     encodings: &[VncEncoding],
+    report_updates: bool,
     shared_screen: &AtomicU32,
     desktop: &DesktopState,
     clipboard: &ClipboardState,
@@ -571,6 +575,7 @@ where
         match server_msg {
             ServerMsg::FramebufferUpdate(rect_num) => {
                 let mut updates = crate::desktop::UpdateBatch::default();
+                let mut pixel_encodings = Vec::new();
                 let mut framebuffer_changed = false;
                 for _ in 0..rect_num {
                     let rect = ImageRect::read(stream).await?;
@@ -585,6 +590,9 @@ where
                             | VncEncoding::CursorPseudo
                     ) {
                         crate::limits::rectangle(&rect.rect, screen)?;
+                        if report_updates && !pixel_encodings.contains(&rect.encoding) {
+                            pixel_encodings.push(rect.encoding);
+                        }
                     }
                     if !matches!(
                         rect.encoding,
@@ -681,6 +689,9 @@ where
                     }
                     desktop.observe(&update);
                     output_func(VncEvent::DesktopUpdate(update)).await?;
+                }
+                if report_updates {
+                    output_func(VncEvent::UpdateComplete(pixel_encodings)).await?;
                 }
             }
             // SetColorMapEntries,
