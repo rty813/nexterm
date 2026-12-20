@@ -316,22 +316,48 @@ function send(data) {
 
 let ctrl = false;
 let alt = false;
-function setMods(c, a) {
+let shift = false;
+function setMods(c, a, s) {
   ctrl = c;
   alt = a;
+  shift = s;
   for (const b of document.querySelectorAll("#keys .mod")) {
-    b.classList.toggle("on", (b.dataset.mod === "ctrl" && ctrl) || (b.dataset.mod === "alt" && alt));
+    b.classList.toggle(
+      "on",
+      (b.dataset.mod === "ctrl" && ctrl) || (b.dataset.mod === "alt" && alt) || (b.dataset.mod === "shift" && shift)
+    );
   }
 }
 function withMods(data) {
-  if (!ctrl && !alt) return data;
+  if (!ctrl && !alt && !shift) return data;
   let out = data;
-  if (ctrl && out.length === 1) {
-    const c = out.toUpperCase().charCodeAt(0);
-    if (c >= 64 && c <= 95) out = String.fromCharCode(c - 64);
+  if (out.length === 1) {
+    if (shift) out = out.toUpperCase();
+    if (ctrl) {
+      const c = out.toUpperCase().charCodeAt(0);
+      if (c >= 64 && c <= 95) out = String.fromCharCode(c - 64);
+    }
   }
   if (alt) out = "\x1b" + out;
-  setMods(false, false);
+  setMods(false, false, false);
+  return out;
+}
+/** Sticky modifiers on a toolbar key: Shift+Tab is back-tab, arrows get xterm's CSI 1;<m> form. */
+function withKeyMods(seq) {
+  if (!ctrl && !alt && !shift) return seq;
+  let out = seq;
+  if (out === "\t" && shift && !ctrl) {
+    out = "\x1b[Z";
+  } else if (out === "\x1b") {
+    if (alt) out = "\x1b\x1b";
+  } else if (/^\x1b\[[\d;]*[~A-Z]$/.test(out) && !out.includes(";")) {
+    const m = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+    const body = out.slice(2, -1);
+    out = `\x1b[${body || "1"};${m}${out.at(-1)}`;
+  } else if (out.length === 1) {
+    return withMods(out);
+  }
+  setMods(false, false, false);
   return out;
 }
 term.onData((data) => send(withMods(data)));
@@ -352,12 +378,13 @@ $("keys").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
   ev.preventDefault();
-  if (b.dataset.mod === "ctrl") return setMods(!ctrl, alt);
-  if (b.dataset.mod === "alt") return setMods(ctrl, !alt);
+  if (b.dataset.mod === "ctrl") return setMods(!ctrl, alt, shift);
+  if (b.dataset.mod === "alt") return setMods(ctrl, !alt, shift);
+  if (b.dataset.mod === "shift") return setMods(ctrl, alt, !shift);
   if (b.dataset.key === "kbd") return term.focus();
   let seq = KEYS[b.dataset.key] ?? b.dataset.key;
-  if (term.modes.applicationCursorKeysMode && /^\x1b\[[ABCD]$/.test(seq)) seq = "\x1bO" + seq[2];
-  send(withMods(seq));
+  if (!ctrl && !alt && !shift && term.modes.applicationCursorKeysMode && /^\x1b\[[ABCD]$/.test(seq)) seq = "\x1bO" + seq[2];
+  send(withKeyMods(seq));
 });
 $("keys").addEventListener("mousedown", (ev) => ev.preventDefault());
 

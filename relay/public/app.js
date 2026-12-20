@@ -479,6 +479,7 @@ let currentTab = null;
 let fontSize = Number(localStorage.getItem("wtn-font") || 13);
 let ctrl = false;
 let alt = false;
+let shift = false;
 
 // ---------- navigation ----------
 
@@ -1587,26 +1588,52 @@ function send(data) {
   void cur.sendJson({ t: "in", id: watching, d: data });
 }
 
-/** Apply the sticky Ctrl / Alt keys of the toolbar to typed text. */
+/** Apply the sticky Ctrl / Alt / Shift keys of the toolbar to typed text. */
 function withMods(data) {
-  if (!ctrl && !alt) return data;
+  if (!ctrl && !alt && !shift) return data;
   let out = data;
-  if (ctrl && out.length === 1) {
-    const c = out.toUpperCase().charCodeAt(0);
-    if (c >= 64 && c <= 95) out = String.fromCharCode(c - 64);
-    else if (out === " ") out = "\x00";
+  if (out.length === 1) {
+    if (shift) out = out.toUpperCase();
+    if (ctrl) {
+      const c = out.toUpperCase().charCodeAt(0);
+      if (c >= 64 && c <= 95) out = String.fromCharCode(c - 64);
+      else if (out === " ") out = "\x00";
+    }
   }
   if (alt) out = "\x1b" + out;
-  setMods(false, false);
+  setMods(false, false, false);
   return out;
 }
 
-function setMods(c, a) {
+function setMods(c, a, s) {
   ctrl = c;
   alt = a;
+  shift = s;
   for (const b of document.querySelectorAll("#keys .mod")) {
-    b.classList.toggle("on", (b.dataset.mod === "ctrl" && ctrl) || (b.dataset.mod === "alt" && alt));
+    b.classList.toggle(
+      "on",
+      (b.dataset.mod === "ctrl" && ctrl) || (b.dataset.mod === "alt" && alt) || (b.dataset.mod === "shift" && shift)
+    );
   }
+}
+
+/** Sticky modifiers on a toolbar key: Shift+Tab is back-tab, arrows get xterm's CSI 1;<m> form. */
+function withKeyMods(seq) {
+  if (!ctrl && !alt && !shift) return seq;
+  let out = seq;
+  if (out === "\t" && shift && !ctrl) {
+    out = "\x1b[Z";
+  } else if (out === "\x1b") {
+    if (alt) out = "\x1b\x1b";
+  } else if (/^\x1b\[[\d;]*[~A-Z]$/.test(out) && !out.includes(";")) {
+    const m = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+    const body = out.slice(2, -1);
+    out = `\x1b[${body || "1"};${m}${out.at(-1)}`;
+  } else if (out.length === 1) {
+    return withMods(out);
+  }
+  setMods(false, false, false);
+  return out;
 }
 
 term.onData((data) => send(withMods(data)));
@@ -1631,8 +1658,9 @@ $("keys").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
   ev.preventDefault();
-  if (b.dataset.mod === "ctrl") return setMods(!ctrl, alt);
-  if (b.dataset.mod === "alt") return setMods(ctrl, !alt);
+  if (b.dataset.mod === "ctrl") return setMods(!ctrl, alt, shift);
+  if (b.dataset.mod === "alt") return setMods(ctrl, !alt, shift);
+  if (b.dataset.mod === "shift") return setMods(ctrl, alt, !shift);
   const key = b.dataset.key;
   if (key === "kbd") {
     term.focus();
@@ -1649,11 +1677,8 @@ $("keys").addEventListener("click", async (ev) => {
   }
   let seq = KEYS[key] ?? key;
   // Application cursor mode (vim, less ...) uses SS3 arrows.
-  if (term.modes.applicationCursorKeysMode && /^\x1b\[[ABCDHF]$/.test(seq)) seq = "\x1bO" + seq[2];
-  if (alt && seq.length >= 1) seq = (seq.startsWith("\x1b") ? "" : "\x1b") + seq;
-  if (ctrl && seq.length === 1) seq = withMods(seq);
-  else setMods(false, false);
-  send(seq);
+  if (!ctrl && !alt && !shift && term.modes.applicationCursorKeysMode && /^\x1b\[[ABCDHF]$/.test(seq)) seq = "\x1bO" + seq[2];
+  send(withKeyMods(seq));
 });
 // Keep the soft keyboard open when tapping toolbar keys.
 $("keys").addEventListener("mousedown", (ev) => ev.preventDefault());
