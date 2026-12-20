@@ -237,6 +237,35 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   return out;
 }
 
+/** Columns shown with the frozen ones first (each group keeps its displayed order). */
+export function frozenFirst<T>(shown: T[], nameOf: (x: T) => string, frozen: Set<string>): T[] {
+  const pinned: T[] = [];
+  const rest: T[] = [];
+  for (const x of shown) (frozen.has(nameOf(x)) ? pinned : rest).push(x);
+  return pinned.length ? [...pinned, ...rest] : shown;
+}
+
+/**
+ * Reorders the visible columns `shown` (in display order) by moving `from` to insertion point `to`;
+ * columns that are not shown (hidden) keep their place in the stored `order`.
+ */
+export function reorderShown(order: string[], shown: string[], from: number, to: number): string[] {
+  const moved = moveItem(shown, from, to);
+  if (moved === shown) return order;
+  const visible = new Set(shown);
+  if (visible.size !== shown.length) return order;
+  const slots: number[] = [];
+  order.forEach((n, i) => {
+    if (visible.has(n)) slots.push(i);
+  });
+  if (slots.length !== shown.length) return order;
+  const out = order.slice();
+  slots.forEach((slot, i) => {
+    out[slot] = moved[i];
+  });
+  return out;
+}
+
 /** Insertion point (0..n) for a column dropped at `x` (canvas coordinates without the gutter). */
 export function dropIndex(offsets: number[], x: number): number {
   const n = offsets.length - 1;
@@ -340,6 +369,8 @@ export interface GridLayout {
   order?: string[];
   hidden?: string[];
   widths?: Record<string, number>;
+  /** Columns kept at the left edge while scrolling horizontally. */
+  frozen?: string[];
 }
 
 const LAYOUT_KEY = "nexterm.db.gridLayout";
@@ -363,13 +394,14 @@ export function loadGridLayout(key: string, storage: Pick<Storage, "getItem"> = 
   if (v.widths && typeof v.widths === "object") {
     for (const [k, w] of Object.entries(v.widths)) if (typeof w === "number" && Number.isFinite(w)) widths[k] = Math.max(MIN_COL_SHRINK, Math.min(4000, w));
   }
-  return { order: strings(v.order), hidden: strings(v.hidden), widths };
+  const frozen = strings(v.frozen);
+  return frozen?.length ? { order: strings(v.order), hidden: strings(v.hidden), widths, frozen } : { order: strings(v.order), hidden: strings(v.hidden), widths };
 }
 
 /** Saves a layout (an empty one removes the entry); the least recently saved entries go past the cap. */
 export function saveGridLayout(key: string, layout: GridLayout, storage: Store = localStorage): void {
   const all = readLayouts(storage);
-  const empty = !layout.order?.length && !layout.hidden?.length && !Object.keys(layout.widths ?? {}).length;
+  const empty = !layout.order?.length && !layout.hidden?.length && !Object.keys(layout.widths ?? {}).length && !layout.frozen?.length;
   if (empty) delete all[key];
   else all[key] = { ...layout, t: Date.now() };
   const keys = Object.keys(all);
