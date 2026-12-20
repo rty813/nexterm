@@ -3,8 +3,8 @@
 // plain-text snapshot of the buffer over it, aligned with what was on screen. The browser's own
 // selection (handles, magnifier, copy menu) works on that text; the bar adds Copy / Copy all.
 
-const LONG_PRESS_MS = 450;
-const MOVE_TOLERANCE = 10;
+const LONG_PRESS_MS = 600;
+const MOVE_TOLERANCE = 16;
 
 /**
  * @param {object} o
@@ -60,6 +60,59 @@ export function installTouchSelect({ term, wrap, body, labels }) {
   );
   wrap.addEventListener("touchend", cancel, { passive: true });
   wrap.addEventListener("touchcancel", cancel, { passive: true });
+  // While the browser scrolls the wrapper it may stop delivering touchmove (iOS), so the long
+  // press timer would fire mid-drag. Any scroll of the wrapper means the finger moved.
+  wrap.addEventListener("scroll", cancel, { passive: true });
+
+  // When a program (herdr, tmux, vim...) turns on mouse tracking, xterm.js stops handling touch
+  // scrolling, so dragging a finger does nothing. Turn vertical drags into wheel events, which
+  // xterm.js then reports to the program like a mouse wheel.
+  let lastY = null;
+  let carry = 0;
+  const tracking = () => term.modes?.mouseTrackingMode && term.modes.mouseTrackingMode !== "none";
+  wrap.addEventListener(
+    "touchstart",
+    (ev) => {
+      lastY = ev.touches.length === 1 && tracking() ? ev.touches[0].clientY : null;
+      carry = 0;
+    },
+    { passive: true }
+  );
+  wrap.addEventListener(
+    "touchmove",
+    (ev) => {
+      if (lastY === null || ev.touches.length !== 1 || overlay) return;
+      if (!tracking()) {
+        lastY = null;
+        return;
+      }
+      const t = ev.touches[0];
+      carry += lastY - t.clientY;
+      lastY = t.clientY;
+      if (ev.cancelable) ev.preventDefault();
+      const cell = cellSize();
+      const step = cell ? cell.height : 16;
+      const target = term.element?.querySelector(".xterm-screen") || term.element;
+      if (!target) return;
+      while (Math.abs(carry) >= step) {
+        const dir = Math.sign(carry);
+        carry -= dir * step;
+        target.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            clientX: t.clientX,
+            clientY: t.clientY,
+            deltaY: dir * step,
+            deltaMode: 0,
+          })
+        );
+      }
+    },
+    { passive: false }
+  );
+  wrap.addEventListener("touchend", () => (lastY = null), { passive: true });
+  wrap.addEventListener("touchcancel", () => (lastY = null), { passive: true });
 
   function cellSize() {
     const cell = term._core?._renderService?.dimensions?.css?.cell;

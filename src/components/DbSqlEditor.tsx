@@ -132,9 +132,10 @@ interface DbSqlEditorProps {
   /** Ctrl+Shift+E. */
   onExplain?: () => void;
   onFormat?: () => void;
-  /** Ctrl+O / Ctrl+S. */
+  /** Ctrl+O / Ctrl+S / Ctrl+Shift+S. */
   onOpenFile?: () => void;
   onSaveFile?: () => void;
+  onSaveAsFile?: () => void;
   /** Right click; the cursor moves to the click unless it is inside the selection. Without it the native menu shows. */
   onContextMenu?: (e: MouseEvent, view: EditorView) => void;
   handle?: React.MutableRefObject<SqlEditorHandle>;
@@ -146,14 +147,14 @@ interface DbSqlEditorProps {
 
 /** A CodeMirror 6 editor for SQL or JSON. */
 export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
-  value, onChange, language, schema, query, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
+  value, onChange, language, schema, query, placeholder, onRun, onExplain, onFormat, onOpenFile, onSaveFile, onSaveAsFile, onRunNewTab, onContextMenu, handle, readOnly, mark, autoFocus,
 }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
-  const cb = useRef({ onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu });
-  cb.current = { onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onContextMenu };
+  const cb = useRef({ onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onSaveAsFile, onContextMenu });
+  cb.current = { onChange, onRun, onRunNewTab, onExplain, onFormat, onOpenFile, onSaveFile, onSaveAsFile, onContextMenu };
 
   const langExtension = (): Extension =>
     language === "json"
@@ -169,7 +170,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
       cb.current.onRun(mode);
       return true;
     };
-    const call = (name: "onRunNewTab" | "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile") => () => {
+    const call = (name: "onRunNewTab" | "onExplain" | "onFormat" | "onOpenFile" | "onSaveFile" | "onSaveAsFile") => () => {
       const f = cb.current[name];
       if (!f) return false;
       f();
@@ -199,6 +200,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
           { key: "Shift-Mod-e", run: call("onExplain"), preventDefault: true },
           { key: "Shift-Alt-f", run: call("onFormat") },
           { key: "Mod-o", run: call("onOpenFile"), preventDefault: true },
+          { key: "Shift-Mod-s", run: call("onSaveAsFile"), preventDefault: true },
           { key: "Mod-s", run: call("onSaveFile"), preventDefault: true },
           { key: "Shift-Mod-u", run: (v) => setCase(v, "upper"), preventDefault: true },
           // Replaces CodeMirror's select-all-matches (Ctrl+D still adds the next match).

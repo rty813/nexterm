@@ -298,7 +298,9 @@ const DB_ZH = {
   },
   file: {
     open: "打开 SQL 文件",
-    save: "保存为 SQL 文件",
+    save: "保存 SQL 文件",
+    saveAs: "另存为…",
+    saveTip: "保存到 {{path}}",
     saved: "已保存到 {{path}}",
     run: "运行 SQL 文件",
     running: "正在运行 SQL 文件…",
@@ -484,7 +486,7 @@ const DB_ZH = {
   shell: {
     placeholder: "输入 MongoDB 命令，例如 db.users.find({ age: { $gt: 18 } }).sort({ name: 1 })。Ctrl+Enter 执行光标所在语句，F5 执行全部",
     open: "打开脚本",
-    save: "保存为 .js 文件",
+    save: "保存 .js 文件",
     help: "常用写法",
     insertTip: "点击插入到编辑器",
     helpNote: "支持 mongosh 的常用写法：find / findOne / aggregate / countDocuments / distinct / insertOne / insertMany / updateOne / updateMany / replaceOne / deleteOne / deleteMany / findOneAnd… / createIndex / getIndexes / dropIndex / drop / stats，db.runCommand / adminCommand，use 库名、show dbs、show collections。\n值可以用 ObjectId(\"…\")、ISODate(\"…\")、new Date()、NumberLong(…)、/正则/i。\n不支持变量、循环、函数等 JavaScript 语法。",
@@ -944,7 +946,9 @@ const DB_EN: typeof DB_ZH = {
   },
   file: {
     open: "Open SQL file",
-    save: "Save as SQL file",
+    save: "Save SQL file",
+    saveAs: "Save As…",
+    saveTip: "Save to {{path}}",
     saved: "Saved to {{path}}",
     run: "Run SQL file",
     running: "Running SQL file…",
@@ -1130,7 +1134,7 @@ const DB_EN: typeof DB_ZH = {
   shell: {
     placeholder: "Type MongoDB commands, e.g. db.users.find({ age: { $gt: 18 } }).sort({ name: 1 }). Ctrl+Enter runs the statement at the cursor, F5 runs everything",
     open: "Open script",
-    save: "Save as .js file",
+    save: "Save .js file",
     help: "Examples",
     insertTip: "Click to insert into the editor",
     helpNote: "The usual mongosh statements work: find / findOne / aggregate / countDocuments / distinct / insertOne / insertMany / updateOne / updateMany / replaceOne / deleteOne / deleteMany / findOneAnd… / createIndex / getIndexes / dropIndex / drop / stats, db.runCommand / adminCommand, use <db>, show dbs, show collections.\nValues may use ObjectId(\"…\"), ISODate(\"…\"), new Date(), NumberLong(…), /regex/i.\nVariables, loops and functions are not supported.",

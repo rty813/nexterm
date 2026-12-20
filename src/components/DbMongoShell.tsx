@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Braces, CircleHelp, FolderOpen, History, Play, PlayCircle, Save, Square, Table2, Trash2 } from "lucide-react";
+import { Braces, CircleHelp, FolderOpen, History, Play, PlayCircle, Save, SaveAll, Square, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
 import { backend } from "../services/backend";
+import { fileName, savePath } from "../utils/dbFile";
 import type { DbInfo } from "../types/db";
 import { DbSqlEditor, type SqlEditorHandle } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
@@ -84,6 +85,8 @@ async function runPlan(paneId: string, plan: Exclude<ShellPlan, { op: "use" }>, 
 export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, databases, initialDatabase, initialText, visible, onToast, onTextChange, onTitle, onSchemaChange }) => {
   const { t } = useTranslation();
   const [text, setText] = useState(initialText);
+  /** The file opened or last saved to; plain Save writes back to it without asking. */
+  const [filePath, setFilePath] = useState<string | null>(null);
   const [database, setDatabase] = useState(initialDatabase || info.database || "test");
   const [collections, setCollections] = useState<string[]>([]);
   const [results, setResults] = useState<ShellResult[]>([]);
@@ -104,7 +107,7 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
   const cancelled = useRef(false);
 
   useEffect(() => onTextChange(text), [text, onTextChange]);
-  useEffect(() => onTitle(database), [database, onTitle]);
+  useEffect(() => onTitle(filePath ? `${database} · ${fileName(filePath)}` : database), [database, filePath, onTitle]);
 
   // Collection names for completion.
   useEffect(() => {
@@ -222,11 +225,33 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
 
   const openFile = async () => {
     const path = await backend.pickFile(t("db.shell.open"), ["js", "txt", "json"]);
-    if (path) await db.readText(path).then(setText, (e) => onToast(String(e)));
+    if (!path) return;
+    try {
+      setText(await db.readText(path));
+      setFilePath(path);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+  const writeTo = async (path: string) => {
+    try {
+      await backend.writeTextFile(path, text);
+      onToast(t("db.file.saved", { path }));
+    } catch (e) {
+      onToast(String(e));
+    }
   };
   const saveFile = async () => {
-    const path = await backend.pickSavePath(t("db.shell.save"), "query.js", [{ name: "JavaScript", extensions: ["js"] }]);
-    if (path) await backend.writeTextFile(path, text).then(() => onToast(t("db.file.saved", { path })), (e) => onToast(String(e)));
+    const path = await savePath(filePath, () => backend.pickSavePath(t("db.shell.save"), "query.js", [{ name: "JavaScript", extensions: ["js"] }]));
+    if (!path) return;
+    setFilePath(path);
+    await writeTo(path);
+  };
+  const saveAsFile = async () => {
+    const path = await backend.pickSavePath(t("db.file.saveAs"), filePath ?? "query.js", [{ name: "JavaScript", extensions: ["js"] }]);
+    if (!path) return;
+    setFilePath(path);
+    await writeTo(path);
   };
 
   // Splitter between editor and results.
@@ -291,8 +316,11 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
         <button type="button" className="btn-ghost btn-xs" onClick={() => void openFile()} title={t("db.shell.open")}>
           <FolderOpen size={13} />
         </button>
-        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveFile()} title={t("db.shell.save")}>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveFile()} title={filePath ? t("db.file.saveTip", { path: filePath }) : t("db.shell.save")}>
           <Save size={13} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveAsFile()} title={t("db.file.saveAs")}>
+          <SaveAll size={13} />
         </button>
         <button type="button" className={`btn-ghost btn-xs ${showHelp ? "active" : ""}`} onClick={() => setShowHelp((v) => !v)} title={t("db.shell.help")}>
           <CircleHelp size={13} />
@@ -303,7 +331,7 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
       <div className="db-editor-body" ref={bodyRef}>
         <div className="db-editor-main" style={{ height: `${split * 100}%` }}>
           <div className="db-editor-wrap">
-            <DbSqlEditor value={text} onChange={setText} language="mongo" schema={completion} placeholder={t("db.shell.placeholder")} onRun={run} handle={handle} mark={mark} autoFocus />
+            <DbSqlEditor value={text} onChange={setText} language="mongo" schema={completion} placeholder={t("db.shell.placeholder")} onRun={run} onOpenFile={() => void openFile()} onSaveFile={() => void saveFile()} onSaveAsFile={() => void saveAsFile()} handle={handle} mark={mark} autoFocus />
           </div>
           {showHelp && (
             <div className="db-history db-shell-help">
