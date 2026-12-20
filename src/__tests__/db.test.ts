@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dbFallbackLabel, dbSessionFromUrl, dbTargetSummary, parseDbUrl, redactUri } from "../utils/dbSession";
 import { cellCopyText, cellText, parseEditInput, sameCell } from "../utils/dbCell";
-import { autoWidths, columnOffsets, dropIndex, loadGridLayout, mergeOrder, moveFocus, moveItem, nearestMatch, saveGridLayout, searchCells, selectionTsv, visibleRange, ROW_HEIGHT, MIN_COL_SHRINK } from "../utils/dbGrid";
+import { autoWidths, columnOffsets, dropIndex, frozenFirst, loadGridLayout, mergeOrder, moveFocus, moveItem, nearestMatch, reorderShown, saveGridLayout, searchCells, selectionTsv, visibleRange, ROW_HEIGHT, MIN_COL_SHRINK } from "../utils/dbGrid";
 import { addInsert, editCount, emptyEdits, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete } from "../utils/dbEdits";
 import { filterHistory, loadHistory, pushHistory, saveHistory } from "../utils/dbHistory";
 import { completionSchema, formatterLanguage, quoteIdent, quoteString } from "../utils/dbDialect";
@@ -561,9 +561,32 @@ describe("grid columns and search", () => {
     expect(loadGridLayout("t1", storage)).toEqual({});
     saveGridLayout("t1", { order: ["b", "a"], hidden: ["c"], widths: { a: 5, b: 200 } }, storage);
     expect(loadGridLayout("t1", storage)).toEqual({ order: ["b", "a"], hidden: ["c"], widths: { a: MIN_COL_SHRINK, b: 200 } });
+    saveGridLayout("t1", { frozen: ["b", "d"] }, storage);
+    expect(loadGridLayout("t1", storage)).toEqual({ order: undefined, hidden: undefined, widths: {}, frozen: ["b", "d"] });
     saveGridLayout("t1", { hidden: [], widths: {} }, storage);
     expect(loadGridLayout("t1", storage)).toEqual({});
     store.set("nexterm.db.gridLayout", "not json");
     expect(loadGridLayout("t1", storage)).toEqual({});
+    // Badly shaped frozen lists are ignored.
+    store.set("nexterm.db.gridLayout", JSON.stringify({ t2: { frozen: "a,b" } }));
+    expect(loadGridLayout("t2", storage).frozen).toBeUndefined();
+  });
+
+  it("shows frozen columns first and keeps hidden columns in place when reordering", () => {
+    const name = (s: string) => s;
+    expect(frozenFirst(["a", "b", "c", "d"], name, new Set(["c"]))).toEqual(["c", "a", "b", "d"]);
+    expect(frozenFirst(["a", "b", "c", "d"], name, new Set(["d", "b"]))).toEqual(["b", "d", "a", "c"]);
+    expect(frozenFirst(["a", "b"], name, new Set())).toEqual(["a", "b"]);
+
+    expect(reorderShown(["a", "b", "c", "d"], ["a", "b", "c", "d"], 2, 0)).toEqual(["c", "a", "b", "d"]);
+    // "h" is hidden: it keeps its slot in the stored order.
+    expect(reorderShown(["a", "h", "b", "c"], ["a", "b", "c"], 0, 3)).toEqual(["b", "h", "c", "a"]);
+    // Frozen "c" stays first; the others move among themselves.
+    expect(reorderShown(["a", "b", "c", "d"], ["c", "a", "b", "d"], 3, 1)).toEqual(["c", "d", "a", "b"]);
+    const ord = ["a", "b", "c"];
+    expect(reorderShown(ord, ["a", "b", "c"], 0, 1)).toBe(ord);
+    // Dropping a column where it already is changes nothing.
+    // A displayed column the stored order doesn't know leaves the order alone.
+    expect(reorderShown(ord, ["a", "x"], 0, 2)).toBe(ord);
   });
 });

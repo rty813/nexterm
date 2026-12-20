@@ -10,16 +10,17 @@ import {
   autoWidths,
   columnOffsets,
   dropIndex,
+  frozenFirst,
   gridClipboard,
   headHeight,
   inSelection,
   loadGridLayout,
   mergeOrder,
   moveFocus,
-  moveItem,
   nearestMatch,
   noteLine,
   planGridEdit,
+  reorderShown,
   rowsJson,
   saveGridLayout,
   searchCells,
@@ -116,10 +117,10 @@ interface DbResultGridProps {
   onShowNotes?: (on: boolean) => void;
 }
 
-const EMPTY_LAYOUT: Required<GridLayout> = { order: [], hidden: [], widths: {} };
+const EMPTY_LAYOUT: Required<GridLayout> = { order: [], hidden: [], widths: {}, frozen: [] };
 
 function fullLayout(l: GridLayout): Required<GridLayout> {
-  return { order: l.order ?? [], hidden: l.hidden ?? [], widths: l.widths ?? {} };
+  return { order: l.order ?? [], hidden: l.hidden ?? [], widths: l.widths ?? {}, frozen: l.frozen ?? [] };
 }
 
 type EditEnd = "commit" | "cancel" | "null" | "blur";
@@ -168,7 +169,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   /** Saves what differs from the defaults (the order only once the user moved a column). */
   const persist = (l: Required<GridLayout>) => {
     if (!layoutKey) return;
-    saveGridLayout(layoutKey, { order: l.order.length ? l.order : undefined, hidden: l.hidden, widths: l.widths });
+    saveGridLayout(layoutKey, { order: l.order.length ? l.order : undefined, hidden: l.hidden, widths: l.widths, frozen: l.frozen.length ? l.frozen : undefined });
   };
   const changeLayout = (fn: (l: Required<GridLayout>) => Required<GridLayout>, save = true) => {
     const next = fn(layoutRef.current);
@@ -179,14 +180,26 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
 
   const colIndex = useMemo(() => new Map(names.map((n, i) => [n, i])), [names]);
   const userHidden = useMemo(() => new Set(layout.hidden), [layout.hidden]);
+  const frozenSet = useMemo(() => new Set(layout.frozen), [layout.frozen]);
+  /** Columns shown, frozen ones first: they stay at the left while the rest scrolls sideways. */
   const shownCols = useMemo(
     () =>
-      order
-        .map((n) => colIndex.get(n))
-        .filter((i): i is number => i !== undefined && !hidden?.has(columns[i].name) && !userHidden.has(columns[i].name))
-        .map((i) => ({ c: columns[i], i })),
-    [order, colIndex, columns, hidden, userHidden]
+      frozenFirst(
+        order
+          .map((n) => colIndex.get(n))
+          .filter((i): i is number => i !== undefined && !hidden?.has(columns[i].name) && !userHidden.has(columns[i].name))
+          .map((i) => ({ c: columns[i], i })),
+        (x) => x.c.name,
+        frozenSet
+      ),
+    [order, colIndex, columns, hidden, userHidden, frozenSet]
   );
+  /** How many leading shown columns are frozen. */
+  const frozenCount = useMemo(() => {
+    let n = 0;
+    while (n < shownCols.length && frozenSet.has(shownCols[n].c.name)) n++;
+    return n;
+  }, [shownCols, frozenSet]);
   /** Columns the user can show or hide (not the ones the caller hides). */
   const choosable = useMemo(() => order.filter((n) => colIndex.has(n) && !hidden?.has(n)), [order, colIndex, hidden]);
   const notesOn = Boolean(columnInfo) && showNotes;
@@ -203,6 +216,10 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   }, [nameKey]);
   const widthOf = (name: string) => layout.widths[name] ?? auto[name] ?? 120;
   const offsets = useMemo(() => columnOffsets(shownCols.map(({ c }) => widthOf(c.name))), [shownCols, layout.widths, auto]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Width of the frozen block at the left; the columns after it scroll. */
+  const frozenWidth = offsets[frozenCount] ?? 0;
+  /** Offsets of the scrolling columns, starting at 0 after the frozen block. */
+  const scrollOffsets = useMemo(() => offsets.slice(frozenCount).map((x) => x - frozenWidth), [offsets, frozenCount, frozenWidth]);
   /** Width that fits the header and the first rows shown. */
   const fitWidth = (i: number) => {
     const sample: Cell[][] = [];
@@ -222,6 +239,9 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const gutter = Math.max(44, String(rowBase + rowCount).length * 8 + 18) + (onOpenRow ? 20 : 0);
   const [sel, setSel] = useState<Selection | null>(null);
   const [editing, setEditing] = useState<{ pos: CellPos; text: string; fill?: Selection } | null>(null);
+  /** The row kept at the top below the header (null: none). */
+  const [pinnedRow, setPinnedRow] = useState<number | null>(null);
+  const pinned = pinnedRow !== null && pinnedRow < rowCount ? pinnedRow : null;
   // The menu, clipboard read and native confirmation can outlive the target page.
   const target = useRef({ sel, editing, onEditBatch, rowCount });
   target.current = { sel, editing, onEditBatch, rowCount };
@@ -229,25 +249,27 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   useEffect(() => {
     setSel(null);
     setEditing(null);
+    setPinnedRow(null);
   }, [columns]);
 
   useEffect(() => {
     setSel(null);
     setEditing(null);
+    setPinnedRow(null);
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [resetKey]);
 
-  const range = visibleRange(vp.top, vp.height - head, rowCount, Math.max(0, vp.left - gutter), vp.width - gutter, offsets);
+  const range = visibleRange(vp.top, vp.height - head, rowCount, vp.left, Math.max(0, vp.width - gutter - frozenWidth), scrollOffsets);
   const total = offsets[offsets.length - 1];
   const renderedRange = useRef(range);
   renderedRange.current = range;
-  const metrics = useRef({ head, rowCount, gutter, offsets });
-  metrics.current = { head, rowCount, gutter, offsets };
+  const metrics = useRef({ head, rowCount, gutter, offsets, scrollOffsets, frozenWidth });
+  metrics.current = { head, rowCount, gutter, offsets, scrollOffsets, frozenWidth };
   const updateViewport = (el: HTMLDivElement) => {
     const next = { top: el.scrollTop, left: el.scrollLeft, width: el.clientWidth, height: el.clientHeight };
     const previous = vpRef.current;
-    const { head: currentHead, rowCount: currentRowCount, gutter: currentGutter, offsets: currentOffsets } = metrics.current;
-    const nextRange = visibleRange(next.top, next.height - currentHead, currentRowCount, Math.max(0, next.left - currentGutter), next.width - currentGutter, currentOffsets);
+    const m = metrics.current;
+    const nextRange = visibleRange(next.top, next.height - m.head, m.rowCount, next.left, Math.max(0, next.width - m.gutter - m.frozenWidth), m.scrollOffsets);
     const previousRange = renderedRange.current;
     const rangeChanged = nextRange.rows[0] !== previousRange.rows[0] || nextRange.rows[1] !== previousRange.rows[1] || nextRange.cols[0] !== previousRange.cols[0] || nextRange.cols[1] !== previousRange.cols[1];
     const sizeChanged = next.width !== previous.width || next.height !== previous.height;
@@ -276,16 +298,30 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     };
   }, []);
 
+  // Freezing columns or changing the header height shifts the ranges without a scroll event.
+  useEffect(() => {
+    if (scroll.current) updateViewport(scroll.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frozenWidth, head]);
+
   const scrollIntoView = (p: CellPos) => {
     const el = scroll.current;
     if (!el) return;
     const top = p.row * ROW_HEIGHT;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + head + ROW_HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = top + head + ROW_HEIGHT - el.clientHeight;
-    const x0 = offsets[p.col] ?? 0;
-    const x1 = offsets[p.col + 1] ?? x0;
-    if (x0 < el.scrollLeft) el.scrollLeft = x0;
-    else if (x1 + gutter > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.min(x0, x1 + gutter - el.clientWidth);
+    if (p.row !== pinned) {
+      // A frozen row sits under the header, so the body starts one row lower.
+      const pinOffset = pinned !== null ? ROW_HEIGHT : 0;
+      if (top - pinOffset < el.scrollTop) el.scrollTop = Math.max(0, top - pinOffset);
+      else if (top + head + ROW_HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = top + head + ROW_HEIGHT - el.clientHeight;
+    }
+    // Frozen columns are always visible; only scroll to the others.
+    if (p.col >= frozenCount) {
+      const x0 = offsets[p.col] - frozenWidth;
+      const x1 = offsets[p.col + 1] - frozenWidth;
+      const viewW = Math.max(0, el.clientWidth - gutter - frozenWidth);
+      if (x0 < el.scrollLeft) el.scrollLeft = x0;
+      else if (x1 > el.scrollLeft + viewW) el.scrollLeft = Math.min(x0, x1 - viewW);
+    }
   };
 
   /** Selects a cell and scrolls to it once the grid has its row (it can come a render or two later). */
@@ -584,6 +620,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         },
       },
       { label: t("db.grid.viewCell"), onClick: () => onOpenCell?.(p.row, col) },
+      { label: pinned === p.row ? t("db.grid.unfreezeRow") : t("db.grid.freezeRow"), onClick: () => togglePinnedRow(p.row) },
       { label: t("db.grid.find"), shortcut: "Ctrl+F", onClick: openSearch },
     ];
     if (onEditBatch && sel) {
@@ -601,12 +638,29 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   };
 
   // ---- Column commands (header menu, chooser).
+  /** Keeps a row at the top below the header (or releases it). */
+  const togglePinnedRow = (r: number) => setPinnedRow((cur) => (cur === r ? null : r));
+  const openRowMenu = (e: React.MouseEvent, r: number) => {
+    e.preventDefault();
+    openMenu(e, [{ label: pinned === r ? t("db.grid.unfreezeRow") : t("db.grid.freezeRow"), onClick: () => togglePinnedRow(r) }]);
+  };
   const setHidden = (name: string, hide: boolean) => {
     changeLayout((l) => {
       const set = new Set(l.hidden);
       if (hide) set.add(name);
       else set.delete(name);
       return { ...l, hidden: [...set] };
+    });
+    setSel(null);
+    setEditing(null);
+  };
+  /** Freezes a column at the left (or releases it). */
+  const setFrozen = (name: string, on: boolean) => {
+    changeLayout((l) => {
+      const set = new Set(l.frozen);
+      if (on) set.add(name);
+      else set.delete(name);
+      return { ...l, frozen: [...set] };
     });
     setSel(null);
     setEditing(null);
@@ -653,7 +707,8 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         { label: t("db.grid.resetWidths"), disabled: !Object.keys(layout.widths).length, onClick: () => changeLayout((l) => ({ ...l, widths: {} })) },
       ],
     });
-    if (layout.order.length || layout.hidden.length || Object.keys(layout.widths).length) {
+    items.push({ label: frozenSet.has(name) ? t("db.grid.unfreezeColumn") : t("db.grid.freezeColumn"), onClick: () => setFrozen(name, !frozenSet.has(name)) });
+    if (layout.order.length || layout.hidden.length || Object.keys(layout.widths).length || layout.frozen.length) {
       items.push({ label: t("db.grid.resetLayout"), onClick: () => changeLayout(() => EMPTY_LAYOUT) });
     }
     if (columnInfo && onShowNotes) items.push({ type: "separator" }, { label: t("db.grid.showComments"), checked: showNotes, onClick: () => onShowNotes(!showNotes) });
@@ -686,8 +741,8 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     else setCard(null);
   };
   const [dragView, setDragView] = useState<{ from: number; to: number } | null>(null);
-  const geom = useRef({ offsets, gutter, shownCols, order });
-  geom.current = { offsets, gutter, shownCols, order };
+  const geom = useRef({ offsets, gutter, shownCols, order, frozenCount });
+  geom.current = { offsets, gutter, shownCols, order, frozenCount };
   useEffect(() => {
     const move = (e: MouseEvent) => {
       const r = resizing.current;
@@ -702,10 +757,19 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       if (!d.active && Math.abs(e.clientX - d.x) < 5) return;
       d.active = true;
       const rect = el.getBoundingClientRect();
-      // Scrolls along near the edges.
-      if (e.clientX < rect.left + geom.current.gutter + 24) el.scrollLeft -= 20;
-      else if (e.clientX > rect.right - 24) el.scrollLeft += 20;
-      d.to = dropIndex(geom.current.offsets, e.clientX - rect.left + el.scrollLeft - geom.current.gutter);
+      const g = geom.current;
+      const fromFrozen = d.from < g.frozenCount;
+      // Scrolls along near the edges (frozen columns don't scroll).
+      if (!fromFrozen) {
+        if (e.clientX < rect.left + g.gutter + 24) el.scrollLeft -= 20;
+        else if (e.clientX > rect.right - 24) el.scrollLeft += 20;
+      }
+      // Frozen cells sit still on the left; the others moved by scrollLeft.
+      const colX = e.clientX - rect.left - g.gutter + (fromFrozen ? 0 : el.scrollLeft);
+      let to = dropIndex(g.offsets, colX);
+      // Frozen columns move only among themselves, scrolling ones stay after them.
+      to = fromFrozen ? Math.max(0, Math.min(g.frozenCount, to)) : Math.max(g.frozenCount, Math.min(g.shownCols.length, to));
+      d.to = to;
       setDragView({ from: d.from, to: d.to });
     };
     const up = () => {
@@ -717,13 +781,15 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
       dragging.current = null;
       if (d?.active) {
         setDragView(null);
-        const { shownCols: cols, order: ord } = geom.current;
-        if (d.to !== d.from && d.to !== d.from + 1 && cols[d.from]) {
-          const from = ord.indexOf(cols[d.from].c.name);
-          const to = d.to < cols.length ? ord.indexOf(cols[d.to].c.name) : ord.indexOf(cols[cols.length - 1].c.name) + 1;
-          changeLayout((l) => ({ ...l, order: moveItem(ord, from, to) }));
-          setSel(null);
-          setEditing(null);
+        const g = geom.current;
+        if (d.to !== d.from && d.to !== d.from + 1 && g.shownCols[d.from]) {
+          const visible = g.shownCols.map((x) => x.c.name);
+          const next = reorderShown(g.order, visible, d.from, d.to);
+          if (next !== g.order) {
+            changeLayout((l) => ({ ...l, order: next }));
+            setSel(null);
+            setEditing(null);
+          }
         }
       }
       down.current = null;
@@ -737,77 +803,167 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutKey]);
 
+  const rowClass = (r: number, st: GridRowState | undefined) => `db-row ${st?.deleted ? "deleted" : ""} ${st?.inserted ? "inserted" : ""} ${r % 2 ? "odd" : ""}`;
+
+  const rownum = (r: number, st: GridRowState | undefined) => (
+    <div
+      className="db-rownum"
+      style={{ width: gutter }}
+      onMouseDown={() => shownCols.length && setSel({ anchor: { row: r, col: 0 }, focus: { row: r, col: shownCols.length - 1 } })}
+      onContextMenu={(e) => openRowMenu(e, r)}
+    >
+      {onOpenRow && (
+        <button
+          type="button"
+          className="db-row-open"
+          title={t("db.grid.openRow")}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenRow(r);
+          }}
+        >
+          <PanelRightOpen size={11} />
+        </button>
+      )}
+      <span className="db-rownum-n">{st?.inserted ? "+" : rowBase + r + 1}</span>
+    </div>
+  );
+
+  /** A body cell at display column `c`; `dx` shifts it where the container doesn't start at the gutter. */
+  const renderCell = (r: number, c: number, cells: Cell[], st: GridRowState | undefined, srcRow: number, dx = 0) => {
+    const { c: col, i } = shownCols[c];
+    const v = cells[i];
+    const selected = inSelection(sel, r, c);
+    const focus = sel?.focus.row === r && sel.focus.col === c;
+    const isEditing = editing?.pos.row === r && editing.pos.col === c;
+    const hit = hits.size > 0 && hits.has(`${srcRow}:${c}`);
+    const cls = [
+      "db-cell",
+      v === null ? "is-null" : `k-${cellKind(col.kind, v)}`,
+      col.kind === "number" ? "is-num" : "",
+      selected ? "selected" : "",
+      focus ? "focus" : "",
+      st?.changed?.has(col.name) ? "changed" : "",
+      hit ? (currentMatch && currentMatch.row === srcRow && currentMatch.col === c ? "search-current" : "search-hit") : "",
+    ].join(" ");
+    return (
+      <div
+        key={c}
+        className={cls}
+        style={{ left: dx + offsets[c], width: offsets[c + 1] - offsets[c] }}
+        onMouseDown={(e) => onCellDown(e, { row: r, col: c })}
+        onMouseEnter={() => onCellEnter({ row: r, col: c })}
+        onDoubleClick={() => {
+          if (!onCellDoubleClick?.(r, colAt(c))) startEdit({ row: r, col: c });
+        }}
+        onContextMenu={(e) => menu(e, { row: r, col: c })}
+      >
+        {isEditing ? <CellEditor text={editing.text} onDone={finishEdit} /> : v === null ? nullText : cellText(v)}
+      </div>
+    );
+  };
+
+  const renderHeaderCell = ({ c }: { c: DbColumn }, ci: number) => {
+    const s = sort.findIndex(([name]) => name === c.name);
+    const note = notesOn ? noteLine(columnInfo?.get(c.name)?.comment ?? "") : "";
+    return (
+      <div
+        key={c.name}
+        className={`db-hcell ${dragView?.from === ci ? "dragging" : ""}`}
+        style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci], height: head }}
+        title={columnInfo ? undefined : `${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
+        onMouseEnter={columnInfo ? (e) => showCard(c.name, e.currentTarget) : undefined}
+        onMouseLeave={columnInfo ? () => hideCard() : undefined}
+        onMouseDown={(e) => {
+          hideCard(0);
+          if (e.button !== 0) return;
+          e.preventDefault();
+          scroll.current?.focus({ preventScroll: true });
+          dragging.current = { from: ci, x: e.clientX, active: false, to: ci };
+        }}
+        onDoubleClick={() => onHeaderDoubleClick?.(c.name)}
+        onContextMenu={(e) => openHeaderMenu(e, c.name)}
+      >
+        <span className="db-hline">
+          {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
+          <span className="db-hname">{c.name}</span>
+          {c.dbType && <span className={`db-htype k-${c.kind}`}>{c.dbType}</span>}
+          {s >= 0 && (sort[s][1] ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+        </span>
+        {note && <span className="db-hnote">{note}</span>}
+        <span
+          className="db-hresize"
+          title={t("db.grid.resizeTip")}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            // Double-click fits the content; a column already that wide collapses.
+            const i = colIndex.get(c.name);
+            if (i === undefined) return;
+            const fit = fitWidth(i);
+            setWidths([[c.name, Math.abs(widthOf(c.name) - fit) <= 1 ? MIN_COL_SHRINK : fit]]);
+          }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            hideCard(0);
+            resizing.current = { name: c.name, x: e.clientX, w: offsets[ci + 1] - offsets[ci] };
+          }}
+        />
+      </div>
+    );
+  };
+
+  const frozenCols = shownCols.slice(0, frozenCount);
+  const scrollCols = shownCols.slice(frozenCount);
+  const rowIndexes = renderIndexes(range.rows, rowCount, editing?.pos.row);
+  const renderedScroll = renderIndexes(range.cols, scrollCols.length, editing && editing.pos.col >= frozenCount ? editing.pos.col - frozenCount : undefined);
+
   const rows: React.ReactNode[] = [];
-  const renderedCols = renderIndexes(range.cols, shownCols.length, editing?.pos.col);
-  for (const r of renderIndexes(range.rows, rowCount, editing?.pos.row)) {
+  const frozenRows: React.ReactNode[] = [];
+  for (const r of rowIndexes) {
     const cells = rowAt(r);
     const st = rowState?.(r);
-    const tr: React.ReactNode[] = [];
     const srcRow = source.base + r;
-    for (const c of renderedCols) {
-      const { c: col, i } = shownCols[c];
-      const v = cells[i];
-      const selected = inSelection(sel, r, c);
-      const focus = sel?.focus.row === r && sel.focus.col === c;
-      const isEditing = editing?.pos.row === r && editing.pos.col === c;
-      const hit = hits.size > 0 && hits.has(`${srcRow}:${c}`);
-      const cls = [
-        "db-cell",
-        v === null ? "is-null" : `k-${cellKind(col.kind, v)}`,
-        col.kind === "number" ? "is-num" : "",
-        selected ? "selected" : "",
-        focus ? "focus" : "",
-        st?.changed?.has(col.name) ? "changed" : "",
-        hit ? (currentMatch && currentMatch.row === srcRow && currentMatch.col === c ? "search-current" : "search-hit") : "",
-      ].join(" ");
-      tr.push(
-        <div
-          key={c}
-          className={cls}
-          style={{ left: offsets[c], width: offsets[c + 1] - offsets[c] }}
-          onMouseDown={(e) => onCellDown(e, { row: r, col: c })}
-          onMouseEnter={() => onCellEnter({ row: r, col: c })}
-          onDoubleClick={() => {
-            if (!onCellDoubleClick?.(r, colAt(c))) startEdit({ row: r, col: c });
-          }}
-          onContextMenu={(e) => menu(e, { row: r, col: c })}
-        >
-          {isEditing ? (
-            <CellEditor text={editing.text} onDone={finishEdit} />
-          ) : v === null ? (
-            nullText
-          ) : (
-            cellText(v)
-          )}
+    rows.push(
+      <div key={r} className={rowClass(r, st)} style={{ top: head + r * ROW_HEIGHT, width: total + gutter }}>
+        {rownum(r, st)}
+        <div className="db-row-cells" style={{ left: gutter }}>
+          {renderedScroll.map((k) => renderCell(r, frozenCount + k, cells, st, srcRow))}
+        </div>
+      </div>
+    );
+    if (frozenCount > 0) {
+      // Frozen columns sit over the scrolling ones (sticky at the left), one row per visible row.
+      frozenRows.push(
+        <div key={r} className={rowClass(r, st)} style={{ top: r * ROW_HEIGHT, width: frozenWidth }}>
+          {frozenCols.map((_, c) => renderCell(r, c, cells, st, srcRow))}
         </div>
       );
     }
-    rows.push(
+  }
+
+  /** The row kept below the header: the pinned columns stick to the left inside it too. */
+  let pinnedNode: React.ReactNode = null;
+  if (pinned !== null) {
+    const r = pinned;
+    const cells = rowAt(r);
+    const st = rowState?.(r);
+    const srcRow = source.base + r;
+    const pinnedActive = editing?.pos.row === r && editing.pos.col >= frozenCount ? editing.pos.col - frozenCount : undefined;
+    pinnedNode = (
       <div
-        key={r}
-        className={`db-row ${st?.deleted ? "deleted" : ""} ${st?.inserted ? "inserted" : ""} ${r % 2 ? "odd" : ""}`}
-        style={{ top: head + r * ROW_HEIGHT, width: total + gutter }}
+        className={`db-pinned-row ${st?.deleted ? "deleted" : ""} ${st?.inserted ? "inserted" : ""} ${r % 2 ? "odd" : ""}`}
+        style={{ top: head, height: ROW_HEIGHT, width: total + gutter }}
       >
-        <div className="db-rownum" style={{ width: gutter }} onMouseDown={() => shownCols.length && setSel({ anchor: { row: r, col: 0 }, focus: { row: r, col: shownCols.length - 1 } })}>
-          {onOpenRow && (
-            <button
-              type="button"
-              className="db-row-open"
-              title={t("db.grid.openRow")}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenRow(r);
-              }}
-            >
-              <PanelRightOpen size={11} />
-            </button>
-          )}
-          <span className="db-rownum-n">{st?.inserted ? "+" : rowBase + r + 1}</span>
-        </div>
-        <div className="db-row-cells" style={{ left: gutter }}>
-          {tr}
-        </div>
+        {rownum(r, st)}
+        {frozenCount > 0 && (
+          <div className="db-pinned-cols" style={{ left: gutter, width: frozenWidth, height: ROW_HEIGHT }}>
+            {frozenCols.map((_, c) => renderCell(r, c, cells, st, srcRow))}
+          </div>
+        )}
+        {renderIndexes(range.cols, scrollCols.length, pinnedActive).map((k) => renderCell(r, frozenCount + k, cells, st, srcRow, gutter))}
       </div>
     );
   }
@@ -817,7 +973,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const hiddenCount = choosable.filter((n) => userHidden.has(n)).length;
 
   return (
-    <div ref={box} className="db-grid-box" style={{ "--db-head-h": `${head}px` } as React.CSSProperties}>
+    <div ref={box} className="db-grid-box" style={{ "--db-head-h": `${head}px`, "--db-pin-h": `${pinned !== null ? ROW_HEIGHT : 0}px` } as React.CSSProperties}>
       <div ref={scroll} className={`db-grid ${dragView ? "is-dragging" : ""}`} tabIndex={0} onKeyDown={onKeyDown} onPaste={(e) => {
         if (!onEditBatch || editing || !sel || e.target !== e.currentTarget) return;
         e.preventDefault();
@@ -852,61 +1008,27 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
                 </button>
               )}
             </div>
+            {frozenCount > 0 && (
+              <div className="db-frozen-head" style={{ left: gutter, width: frozenWidth, height: head }}>
+                {frozenCols.map((x, c) => renderHeaderCell(x, c))}
+                {dragView && dragView.to <= frozenCount && (
+                  <div className="db-drop-mark" style={{ left: (offsets[dragView.to] ?? frozenWidth) - 1, height: head }} />
+                )}
+              </div>
+            )}
             <div className="db-row-cells" style={{ left: gutter }}>
-              {shownCols.slice(range.cols[0], range.cols[1]).map(({ c }, k) => {
-                const ci = range.cols[0] + k;
-                const s = sort.findIndex(([name]) => name === c.name);
-                const note = notesOn ? noteLine(columnInfo?.get(c.name)?.comment ?? "") : "";
-                return (
-                  <div
-                    key={c.name}
-                    className={`db-hcell ${dragView?.from === ci ? "dragging" : ""}`}
-                    style={{ left: offsets[ci], width: offsets[ci + 1] - offsets[ci], height: head }}
-                    title={columnInfo ? undefined : `${c.name}${c.dbType ? ` · ${c.dbType}` : ""}`}
-                    onMouseEnter={columnInfo ? (e) => showCard(c.name, e.currentTarget) : undefined}
-                    onMouseLeave={columnInfo ? () => hideCard() : undefined}
-                    onMouseDown={(e) => {
-                      hideCard(0);
-                      if (e.button !== 0) return;
-                      e.preventDefault();
-                      scroll.current?.focus({ preventScroll: true });
-                      dragging.current = { from: ci, x: e.clientX, active: false, to: ci };
-                    }}
-                    onDoubleClick={() => onHeaderDoubleClick?.(c.name)}
-                    onContextMenu={(e) => openHeaderMenu(e, c.name)}
-                  >
-                    <span className="db-hline">
-                      {keyColumns.includes(c.name) && <KeyRound size={11} className="db-key-icon" />}
-                      <span className="db-hname">{c.name}</span>
-                      {c.dbType && <span className={`db-htype k-${c.kind}`}>{c.dbType}</span>}
-                      {s >= 0 && (sort[s][1] ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
-                    </span>
-                    {note && <span className="db-hnote">{note}</span>}
-                    <span
-                      className="db-hresize"
-                      title={t("db.grid.resizeTip")}
-                      onClick={(e) => e.stopPropagation()}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        // Double-click fits the content; a column already that wide collapses.
-                        const i = colIndex.get(c.name);
-                        if (i === undefined) return;
-                        const fit = fitWidth(i);
-                        setWidths([[c.name, Math.abs(widthOf(c.name) - fit) <= 1 ? MIN_COL_SHRINK : fit]]);
-                      }}
-                      onMouseDown={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        hideCard(0);
-                        resizing.current = { name: c.name, x: e.clientX, w: offsets[ci + 1] - offsets[ci] };
-                      }}
-                    />
-                  </div>
-                );
-              })}
-              {dragView && <div className="db-drop-mark" style={{ left: (offsets[dragView.to] ?? total) - 1, height: Math.min(head + rowCount * ROW_HEIGHT, vp.height) }} />}
+              {scrollCols.slice(range.cols[0], range.cols[1]).map((x, k) => renderHeaderCell(x, frozenCount + range.cols[0] + k))}
+              {dragView && (frozenCount === 0 || dragView.to > frozenCount) && (
+                <div className="db-drop-mark" style={{ left: (offsets[dragView.to] ?? total) - 1, height: Math.min(head + rowCount * ROW_HEIGHT, vp.height) }} />
+              )}
             </div>
           </div>
+          {frozenCount > 0 && (
+            <div className="db-frozen-body" style={{ left: gutter, width: frozenWidth }}>
+              {frozenRows}
+            </div>
+          )}
+          {pinnedNode}
           {rows}
         </div>
         {rowCount === 0 && <div className="db-grid-empty">{emptyText ?? t("db.grid.empty")}</div>}

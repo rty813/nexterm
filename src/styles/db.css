@@ -411,6 +411,7 @@
   top: 0;
   height: 24px;
   z-index: 3;
+  display: flex;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-strong);
 }
@@ -422,7 +423,8 @@
 .db-row.odd {
   background: color-mix(in srgb, var(--bg-hover) 45%, transparent);
 }
-.db-row.deleted .db-cell {
+.db-row.deleted .db-cell,
+.db-pinned-row.deleted .db-cell {
   text-decoration: line-through;
   color: var(--danger, #e06c75);
   opacity: 0.7;
@@ -1832,7 +1834,8 @@
   color: var(--accent);
   cursor: pointer;
 }
-.db-row:hover .db-row-open {
+.db-row:hover .db-row-open,
+.db-pinned-row:hover .db-row-open {
   display: flex;
 }
 .db-row-open:hover {
@@ -2323,6 +2326,52 @@
 .db-corner {
   justify-content: center;
   padding-right: 0;
+  flex-shrink: 0;
+}
+
+/* ---------- frozen columns and rows ----------
+   Frozen columns lead the shown columns and stick to the left of the scrollport; the rows in
+   `.db-frozen-body` cover the scrolling columns (opaque, like the row numbers). A frozen row is
+   `.db-pinned-row`: sticky under the header, with its own sticky column for the frozen cells. */
+.db-frozen-head {
+  position: sticky;
+  flex-shrink: 0;
+  z-index: 4;
+  background: var(--bg-surface);
+  box-shadow: 1px 0 0 var(--border-strong);
+}
+.db-frozen-body {
+  position: sticky;
+  height: 0;
+  z-index: 2;
+  box-shadow: 1px 0 0 var(--border-strong);
+}
+.db-frozen-body .db-row,
+.db-pinned-row {
+  background-color: var(--bg-canvas);
+}
+/* The stripe is a tint of --bg-hover (a translucent rgba): layer it over the opaque canvas
+   instead of mixing it into the colour — color-mix keeps only part of the alpha, which would
+   let the columns scrolling underneath show through the frozen cells. */
+.db-frozen-body .db-row.odd,
+.db-pinned-row.odd {
+  background-color: var(--bg-canvas);
+  background-image: linear-gradient(color-mix(in srgb, var(--bg-hover) 45%, transparent), color-mix(in srgb, var(--bg-hover) 45%, transparent));
+}
+.db-frozen-body .db-row.inserted,
+.db-pinned-row.inserted {
+  background-color: color-mix(in srgb, var(--success, #3fa66b) 12%, var(--bg-canvas));
+}
+.db-pinned-row {
+  position: sticky;
+  display: flex;
+  z-index: 4;
+}
+.db-pinned-cols {
+  position: sticky;
+  flex-shrink: 0;
+  z-index: 2;
+  background-color: inherit;
 }
 .db-corner-btn {
   display: inline-flex;
@@ -2352,7 +2401,7 @@
   box-shadow: inset 0 0 0 1px var(--warning, #d19a66);
 }
 .db-grid-search.terminal-search-bar {
-  top: calc(var(--db-head-h, 24px) + 6px);
+  top: calc(var(--db-head-h, 24px) + var(--db-pin-h, 0px) + 6px);
   right: 18px;
 }
 .db-col-chooser {
