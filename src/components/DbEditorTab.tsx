@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlignLeft, Download, FileInput, FolderOpen, History, Pin, Play, PlayCircle, Save, Square, Trash2, X } from "lucide-react";
+import { AlignLeft, Download, FileInput, FolderOpen, History, Pin, Play, PlayCircle, Save, SaveAll, Square, Trash2, X } from "lucide-react";
 import { db } from "../services/db";
+import { fileName, savePath } from "../utils/dbFile";
 import { backend } from "../services/backend";
 import type { DbInfo, QueryEvent, ResultSet, StmtInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
@@ -72,6 +73,8 @@ export const DbEditorTab: React.FC<Props> = ({
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
   const [sql, setSql] = useState(initialSql);
+  /** The file opened or last saved to; plain Save writes back to it without asking. */
+  const [filePath, setFilePath] = useState<string | null>(null);
   const [database, setDatabase] = useState(initialDatabase || info.database);
   const [schema] = useState(initialSchema);
   /** Statements of the latest run (the "messages" tab). */
@@ -106,8 +109,8 @@ export const DbEditorTab: React.FC<Props> = ({
     onSqlChange(sql);
   }, [sql, onSqlChange]);
   useEffect(() => {
-    onTitle(database);
-  }, [database, onTitle]);
+    onTitle(filePath ? `${database} · ${fileName(filePath)}` : database);
+  }, [database, filePath, onTitle]);
 
   // Completion: tables and columns of the database (and schema) in use.
   useEffect(() => {
@@ -265,14 +268,33 @@ export const DbEditorTab: React.FC<Props> = ({
     if (!path) return;
     try {
       setSql(await db.readText(path));
+      setFilePath(path);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  const writeTo = async (path: string) => {
+    try {
+      await backend.writeTextFile(path, sql);
+      onToast(t("db.file.saved", { path }));
     } catch (e) {
       onToast(String(e));
     }
   };
 
   const saveFile = async () => {
-    const path = await backend.pickSavePath(t("db.file.save"), "query.sql", [{ name: "SQL", extensions: ["sql"] }]);
-    if (path) await backend.writeTextFile(path, sql).then(() => onToast(t("db.file.saved", { path })), (e) => onToast(String(e)));
+    const path = await savePath(filePath, () => backend.pickSavePath(t("db.file.save"), "query.sql", [{ name: "SQL", extensions: ["sql"] }]));
+    if (!path) return;
+    setFilePath(path);
+    await writeTo(path);
+  };
+
+  const saveAsFile = async () => {
+    const path = await backend.pickSavePath(t("db.file.saveAs"), filePath ?? "query.sql", [{ name: "SQL", extensions: ["sql"] }]);
+    if (!path) return;
+    setFilePath(path);
+    await writeTo(path);
   };
 
   const runFile = async () => {
@@ -325,6 +347,7 @@ export const DbEditorTab: React.FC<Props> = ({
       { type: "separator" },
       { label: t("db.file.open"), shortcut: "Ctrl+O", onClick: () => void openFile() },
       { label: t("db.file.save"), shortcut: "Ctrl+S", onClick: () => void saveFile() },
+      { label: t("db.file.saveAs"), shortcut: "Ctrl+Shift+S", onClick: () => void saveAsFile() },
     );
     openMenu(e, items);
   };
@@ -410,8 +433,11 @@ export const DbEditorTab: React.FC<Props> = ({
         <button type="button" className="btn-ghost btn-xs" onClick={() => void openFile()} title={t("db.file.open")}>
           <FolderOpen size={13} />
         </button>
-        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveFile()} title={t("db.file.save")}>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveFile()} title={filePath ? t("db.file.saveTip", { path: filePath }) : t("db.file.save")}>
           <Save size={13} />
+        </button>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => void saveAsFile()} title={t("db.file.saveAs")}>
+          <SaveAll size={13} />
         </button>
         <button type="button" className="btn-ghost btn-xs" onClick={() => void runFile()} disabled={Boolean(running)} title={t("db.file.run")}>
           <FileInput size={13} />
@@ -446,6 +472,7 @@ export const DbEditorTab: React.FC<Props> = ({
               onFormat={() => void format()}
               onOpenFile={() => void openFile()}
               onSaveFile={() => void saveFile()}
+              onSaveAsFile={() => void saveAsFile()}
               onContextMenu={editorMenu}
               handle={handle}
               mark={mark}
