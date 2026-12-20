@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "asynchronous-codec"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a860072022177f903e59730004fb5dc13db9275b79bb2aef7ba8ce831956c233"
 dependencies = [
@@ -4795,7 +4795,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexterm"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aes 0.9.4",
  "alacritty_terminal",
@@ -4881,7 +4881,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-api"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4937,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-clipboard"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "ironrdp-cliprdr",
@@ -4951,7 +4951,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-core"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-desktop-host"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5015,7 +5015,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "clap",
  "dirs 5.0.1",
@@ -5029,7 +5029,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node-desktop"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "nexterm-core",
@@ -5042,7 +5042,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node-gui"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "dirs 5.0.1",
  "futures-util",
@@ -5062,7 +5062,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-video"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "ironrdp-core",
@@ -6516,7 +6516,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radium"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 
@@ -7478,7 +7478,7 @@ dependencies = [
 
 [[package]]
 name = "serde-value"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
 dependencies = [
@@ -8232,7 +8232,7 @@ dependencies = [
 
 [[package]]
 name = "system-configuration"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a13f3d0daba03132c0aa9767f98351b3488edc2c100cda2d2ec2b04f3d8d3c8b"
 dependencies = [
