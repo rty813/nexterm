@@ -469,11 +469,12 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
 
   /** A new request: an unsaved tab in folder `parent` (nothing is written until it is saved). */
   const createDraft = useCallback(
-    (kind: RequestKind, parent: string, opts?: { name?: string; doc?: (base: Json) => Json }) => {
+    (kind: RequestKind, parent: string, opts?: { name?: string; doc?: Json | ((base: Json) => Json); settings?: ApiRequestSettings }) => {
       const name = opts?.name?.trim() || t("api.tree.newRequestName");
       const taken = [...(snapshotRef.current ? allRequests(snapshotRef.current.tree).map((n) => n.path) : []), ...[...drafts.current.values()].map((d) => d.path)];
       let d = makeDraft(newId(), kind, parent, name, taken);
-      if (opts?.doc) d = { ...d, doc: opts.doc(d.base) };
+      if (opts?.doc) d = { ...d, doc: typeof opts.doc === "function" ? opts.doc(d.base) : opts.doc };
+      if (opts?.settings) d = { ...d, settings: opts.settings };
       keepDraft(d);
       openTab({ kind: "request", path: d.path, itemKind: kind, draft: d.id });
     },
@@ -963,7 +964,7 @@ export const ApiPane: React.FC<ApiPaneProps> = ({ leaf, visible, isActive, extra
             showImport: (parent) => setImportAt(parent ?? ""),
             showExport: () => setExporting(true),
             saveRequest,
-            newRequest: (kind, parent) => createDraft(kind, parent),
+            newRequest: (kind, parent, options) => createDraft(kind, parent, options),
             updateDraft,
             registerTab,
             console: consoleStore,

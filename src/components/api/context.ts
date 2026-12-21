@@ -80,7 +80,7 @@ export interface ApiPaneContextValue {
    */
   saveRequest: (req: SaveRequestAsk) => Promise<boolean>;
   /** A new, unsaved request tab of `kind` in folder `parent` (nothing is written until it is saved). */
-  newRequest: (kind: import("../../utils/apiUx").RequestKind, parent: string) => void;
+  newRequest: (kind: import("../../utils/apiUx").RequestKind, parent: string, options?: { name?: string; doc?: import("../../utils/apiJson").Json | ((base: import("../../utils/apiJson").Json) => import("../../utils/apiJson").Json); settings?: ApiRequestSettings }) => void;
   /**
    * Changes an unsaved request's draft (its own proxy / certificate check: `withDraftProxy`,
    * `withDraftTls`); kept on this computer with the draft, its editor gets the new draft at once.
@@ -95,6 +95,7 @@ export interface ApiPaneContextValue {
 /** What a tab does on the pane's shortcuts (Ctrl+Enter, Ctrl+S, Ctrl+Shift+S) and when it is closed with edits. */
 export interface TabActions {
   send?: () => void;
+  duplicateRequest?: () => void;
   /** Saves; resolves to whether it was saved. */
   save?: () => Promise<boolean>;
   saveAs?: () => void;

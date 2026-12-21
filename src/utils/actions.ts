@@ -128,6 +128,7 @@ export function requestTabShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "m
   const key = e.code?.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
   if (key === "w") return e.shiftKey ? "closeRequests" : "close";
   if (key === "t") return e.shiftKey ? "reopenRequest" : "newRequest";
+  if (key === "d" && !e.shiftKey) return "duplicateRequest";
   return null;
 }
 

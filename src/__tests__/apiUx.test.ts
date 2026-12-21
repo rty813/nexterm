@@ -200,6 +200,16 @@ describe("pane shortcuts", () => {
     expect(shortcutOf({ ...create, altKey: true })).toBeNull();
     expect(shortcutOf(key("t"))).toBeNull();
   });
+
+  it("duplicates the selected request with Ctrl+D", () => {
+    const duplicate = key("d", { ctrlKey: true });
+    expect(requestTabShortcut(duplicate)).toBe("duplicateRequest");
+    expect(shortcutOf(duplicate)).toBe("duplicateRequest");
+    expect(shortcutOf(key("D", { metaKey: true }))).toBe("duplicateRequest");
+    expect(shortcutOf(key("d", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(shortcutOf(key("d"))).toBeNull();
+    expect(shortcutOf(key("d", { ctrlKey: true, altKey: true }))).toBeNull();
+  });
 });
 
 describe("request tab closing and reopening", () => {
