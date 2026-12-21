@@ -53,6 +53,10 @@ export const db = {
     need();
     return invoke("db_tree", { instanceId, path });
   },
+  dropObject(instanceId: string, request: { kind: "table" | "database"; table?: TableRef; database?: string }): Promise<void> {
+    need();
+    return invoke("db_drop_object", { instanceId, request });
+  },
   /** Size and counts of a tree node (`path` to it, its `kind`), for the information panel. */
   objectInfo(instanceId: string, path: string[], kind: string): Promise<{ key: string; value: unknown }[]> {
     need();

@@ -33,7 +33,7 @@ impl TerminalSink for NullSink {
 }
 
 /// A session from a connection URL (the same parsing rules as the frontend's `dbSession.ts`).
-fn session_from(url: &str) -> SessionConfig {
+pub(super) fn session_from(url: &str) -> SessionConfig {
     let (scheme, rest) = url.split_once("://").expect("url");
     let engine = match scheme {
         "postgres" => "postgres",

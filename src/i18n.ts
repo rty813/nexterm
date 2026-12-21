@@ -4,6 +4,7 @@ import { deepMerge, extraResources } from "./i18n.extra";
 import { uiResources } from "./i18n.ui";
 import { adbResources } from "./i18n.adb";
 import { dbResources } from "./i18n.db";
+import { dbToolResources } from "./i18n.dbTools";
 import { credentialResources } from "./i18n.credentials";
 import { onekeyResources } from "./i18n.onekey";
 import { nodeResources } from "./i18n.nodes";
@@ -1426,6 +1427,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, credentialResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, onekeyResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, dbResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, dbToolResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, filesResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);

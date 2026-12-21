@@ -18,6 +18,10 @@ interface Props {
   onSelectGroup?: (database: string, schema: string) => void;
   /** More actions for a table (export, import). */
   tableMenu?: (t: TableRef) => MenuItem[];
+  groupMenu?: (database: string, schema: string) => MenuItem[];
+  /** Destructive object actions. The caller performs confirmation and refreshes the pane. */
+  onDropTable?: (t: TableRef) => void;
+  onDropDatabase?: (database: string) => void;
   onError: (msg: string) => void;
   /** Bumped to reload everything. */
   refreshKey?: number;
@@ -35,7 +39,7 @@ interface NodeState {
 const key = (path: string[]) => path.join("\u0000");
 
 /** Databases → (schemas →) tables / views / collections, loaded as they are opened. */
-export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery, onSelectGroup, tableMenu, onError, refreshKey = 0, reloadKey = 0 }) => {
+export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery, onSelectGroup, tableMenu, groupMenu, onDropTable, onDropDatabase, onError, refreshKey = 0, reloadKey = 0 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [nodes, setNodes] = useState<Record<string, NodeState>>({});
@@ -120,12 +124,18 @@ export const DbObjectTree: React.FC<Props> = ({ paneId, info, onOpen, onNewQuery
       items.push({ label: t("db.tree.copyName"), onClick: () => void navigator.clipboard?.writeText(node.name) });
       const more = tableMenu?.(ref) ?? [];
       if (more.length) items.push({ type: "separator" }, ...more);
+      if (node.kind === "table" || node.kind === "collection") {
+        if (onDropTable) items.push({ type: "separator" }, { label: t("db.tree.dropTable"), onClick: () => onDropTable(ref) });
+      }
     } else {
       const full = [...path, node.name];
       if (info.engine !== "redis") {
         items.push({ label: t("db.tree.newQuery"), onClick: () => onNewQuery(full[0], info.schemas ? full[1] ?? "" : "") });
       }
       items.push({ label: t("db.tree.refresh"), onClick: () => void load(full) });
+      const tools = groupMenu?.(full[0], info.schemas ? full[1] ?? "" : "") ?? [];
+      if (tools.length) items.push({ type: "separator" }, ...tools, { type: "separator" });
+      if (node.kind === "database" && onDropDatabase) items.push({ label: t("db.tree.dropDatabase"), onClick: () => onDropDatabase(full[0]) });
       items.push({ label: t("db.tree.copyName"), onClick: () => void navigator.clipboard?.writeText(node.name) });
     }
     openMenu(e, items);

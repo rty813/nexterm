@@ -81,7 +81,7 @@ fn to_sql(p: Param) -> rusqlite::types::Value {
 }
 
 impl Conn {
-    async fn with<T: Send + 'static>(&self, f: impl FnOnce(&Connection) -> Result<T> + Send + 'static) -> Result<T> {
+    pub(super) async fn with<T: Send + 'static>(&self, f: impl FnOnce(&Connection) -> Result<T> + Send + 'static) -> Result<T> {
         let db = Arc::clone(&self.db);
         tokio::task::spawn_blocking(move || {
             let conn = db.lock().unwrap_or_else(|e| e.into_inner());

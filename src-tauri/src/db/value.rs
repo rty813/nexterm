@@ -88,7 +88,7 @@ pub fn float_text(s: &str) -> Value {
 }
 
 /// A statement parameter.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum Param {
     Null,
     Bool(bool),

@@ -22,6 +22,7 @@ pub mod resp;
 pub mod sql;
 pub mod sqlite;
 pub mod sqltext;
+pub mod tools;
 pub mod transfer;
 pub mod transport;
 pub mod value;
@@ -83,6 +84,9 @@ struct Running {
 }
 
 pub struct PaneDb {
+    /// A comparison/transfer preview is valid only for the exact connected panes.
+    generation: uuid::Uuid,
+    disconnected: CancellationToken,
     pub ctx: Arc<Ctx>,
     pub info: DbInfo,
     slots: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Slot>>>>,
@@ -177,6 +181,11 @@ impl PaneDb {
     /// Stop what `exec_id` runs: ask the server where the engine can, and stop waiting.
     pub fn cancel(self: &Arc<Self>, exec_id: &str) {
         let Some(r) = lock(&self.running).remove(exec_id) else { return };
+        if r.cancel.is_none() {
+            // Cooperative jobs have no pending server cancellation to wait for.
+            r.token.cancel();
+            return;
+        }
         let me = Arc::clone(self);
         // Called from a synchronous command too: not `tokio::spawn`.
         tauri::async_runtime::spawn(async move {
@@ -283,6 +292,9 @@ impl DbManager {
         lock(&self.statuses).remove(instance_id);
         lock(&self.attempts).remove(instance_id);
         let pane = lock(&self.panes).remove(instance_id);
+        if let Some(p) = &pane {
+            p.disconnected.cancel();
+        }
         drop_in_runtime(pane);
     }
 
@@ -299,7 +311,9 @@ impl DbManager {
                 bail!("已被新的连接取代");
             }
             attempts.insert(instance_id.to_string(), attempt);
-            lock(&self.panes).remove(instance_id);
+            if let Some(previous) = lock(&self.panes).remove(instance_id) {
+                previous.disconnected.cancel();
+            }
             let db = session.db.clone().unwrap_or_default();
             let target = if db.engine == "sqlite" {
                 db.file.clone()
@@ -407,6 +421,8 @@ async fn open_pane(instance_id: &str, session: &SessionConfig, sink: Arc<dyn Ter
         ..Default::default()
     };
     let mut pane = PaneDb {
+        generation: uuid::Uuid::new_v4(),
+        disconnected: CancellationToken::new(),
         ctx: Arc::clone(&ctx),
         info: DbInfo::default(),
         slots: Mutex::default(),

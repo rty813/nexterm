@@ -185,6 +185,9 @@ impl Exporter {
                 *first = false;
             }
             Sink::Sql { out } => {
+                if cells.iter().any(|v| v.get("cut").and_then(Value::as_bool) == Some(true)) {
+                    bail!("tools:truncated");
+                }
                 let name = if self.opts.table_name.trim().is_empty() { "exported".to_string() } else { self.opts.table_name.trim().to_string() };
                 let cols = self.columns.iter().map(|c| dialect::ident(self.engine, &c.name)).collect::<Vec<_>>().join(", ");
                 let vals = cells
@@ -435,6 +438,19 @@ mod tests {
         assert_eq!(json, json!([{"id": 1, "name": "a,\"b\""}, {"id": 2, "name": null}]));
         assert_eq!(export(Format::Sql), "INSERT INTO t (`id`, `name`) VALUES (1, 'a,\"b\"');\nINSERT INTO t (`id`, `name`) VALUES (2, NULL);\n");
         assert_eq!(cell_text(&json!({"$bin": "0a", "len": 1}), ""), "0x0a");
+    }
+
+    #[test]
+    fn sql_export_refuses_truncated_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sql");
+        std::fs::write(&path,"existing").unwrap();
+        let opts = ExportOptions { format: Format::Sql, bom: false, header: true, null_text: String::new(), table_name: "t".into(), max_rows: 0 };
+        let mut e = Exporter::new(&path,opts,Engine::Sqlite).unwrap();
+        e.columns(&cols()).unwrap();
+        assert!(e.row(&cols(), &[json!(1),json!(2),json!({"$bin":"ff","cut":true})]).is_err());
+        e.abandon();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(),"existing");
     }
 
     #[test]
