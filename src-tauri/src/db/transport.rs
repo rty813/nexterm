@@ -79,7 +79,24 @@ impl Dialer {
     }
 
     pub fn is_direct(&self) -> bool {
-        self.jump.is_none() && self.proxy.is_none() && self.via.is_none()
+        self.jump.is_none() && self.proxy.is_none() && self.via.is_none() && crate::node_manager::session_node(&self.session).is_none()
+    }
+
+    /// A host such as 127.0.0.1 is relative to the selected route. Compare
+    /// only the route's addresses, never credentials or temporary local ports.
+    pub(super) fn same_route(&self, other: &Self) -> bool {
+        if self.via.is_some() || other.via.is_some() {
+            return self.session.via_session() == other.session.via_session();
+        }
+        fn jump(d: &Dialer) -> Option<(&str, u16)> {
+            d.session.jump_host.as_ref().filter(|_| d.jump.is_some()).map(|j| (j.host.as_str(), j.port))
+        }
+        fn proxy(d: &Dialer) -> Option<(&str, &str, u16)> {
+            d.proxy.as_ref().map(|p| (p.kind.as_str(), p.host.as_str(), p.port))
+        }
+        crate::node_manager::session_node(&self.session) == crate::node_manager::session_node(&other.session)
+            && jump(self) == jump(other)
+            && proxy(self) == proxy(other)
     }
 
     /// The route through a saved session, for the pane to show.

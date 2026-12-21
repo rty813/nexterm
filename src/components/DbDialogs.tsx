@@ -167,7 +167,7 @@ export const DbExportDialog: React.FC<{
       onDone(t("db.export.done", { count: n, path }));
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(String(e) === "tools:truncated" ? t("dbTools.error.truncated") : String(e));
       setBusy(false);
     }
   };

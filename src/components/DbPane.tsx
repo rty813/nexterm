@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, KeyRound, Loader2, Plus, Route, RotateCw, Table2, Terminal, X } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, GitCompareArrows, KeyRound, Loader2, Plus, Route, RotateCw, Table2, Terminal, X } from "lucide-react";
 import { db } from "../services/db";
 import { setDbPaneDirty } from "../services/dbPanes";
+import { registerToolPane } from "../services/dbTools";
+import type { Tool, ToolStart } from "../types/dbTools";
+import { supportsDbTools } from "../utils/dbTools";
 import type { DbInfo, TableRef } from "../types/db";
 import type { TerminalLeafNode } from "../types/domain";
 import { dbConfigOf, dbEngineLabel, dbTargetSummary } from "../utils/dbSession";
@@ -35,13 +38,16 @@ interface DbPaneProps {
   onReconnectPane: (paneId: string, creds?: ReconnectCredentials) => void;
 }
 
-type TabKind = "editor" | "table" | "mongo" | "shell" | "objects";
+const DbToolsTab = React.lazy(() => import("./dbTools/DbToolsTab"));
+
+type TabKind = "editor" | "table" | "mongo" | "shell" | "objects" | "tools";
 
 interface DbTab {
   id: string;
   kind: TabKind;
   title: string;
   table?: TableRef;
+  tools?: ToolStart;
   view?: "data" | "structure";
   database: string;
   schema: string;
@@ -88,7 +94,13 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
   const [treeWidth, setTreeWidth] = useState(260);
   const [schemaVersion, setSchemaVersion] = useState(0);
+  const [tableChanges, setTableChanges] = useState<Record<string, number>>({});
   const schemaChanged = useCallback(() => setSchemaVersion((v) => v + 1), []);
+  const dataChanged = useCallback((database: string, schema: string, name: string) => {
+    const id = JSON.stringify([database, schema, name]);
+    setTableChanges(changes => ({ ...changes, [id]: (changes[id] ?? 0) + 1 }));
+    schemaChanged();
+  }, [schemaChanged]);
   // The AI (MCP db_query) created or changed something.
   useEffect(() => {
     const un = db.onSchemaChanged((id) => id === paneId && schemaChanged());
@@ -202,10 +214,80 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     [info, openTab]
   );
 
+  const summary = useMemo(() => dbTargetSummary(session), [session]);
+  const pendingDbWork = useRef(false);
+  pendingDbWork.current = tabs.some(tab => tab.kind !== "tools" && dirty[tab.id]);
+  useEffect(() => {
+    if (!info || !supportsDbTools(info) || leaf.status !== "connected") return;
+    return registerToolPane({
+      id: paneId, label: session.label, summary, info,
+      query: (database, schema, sql) => {
+        newQuery(database, schema, sql);
+        onActivate(paneId);
+      },
+      refresh: dataChanged,
+      hasEdits: () => pendingDbWork.current,
+    });
+  }, [info, leaf.status, newQuery, onActivate, paneId, dataChanged, session.label, summary]);
+
+  const toolMenu = (database: string, schema: string, table?: string): MenuItem[] => {
+    if (!info || !supportsDbTools(info)) return [];
+    return (["schema", "data", "transfer", "dictionary"] as Tool[]).map((tool) => ({
+      label: t(`dbTools.${tool}`) + "…",
+      onClick: () => openTab({
+        kind: "tools", title: t(`dbTools.${tool}`), database, schema, sql: "",
+        tools: { tool, database, schema, table },
+      }),
+    }));
+  };
+
+  const dropTable = useCallback(async (table: TableRef) => {
+    if (!info || info.readOnly) return;
+    const label = table.schema ? `${table.schema}.${table.name}` : table.name;
+    if (!(await confirmAsk(t("db.confirm.dropTable", { name: label })))) return;
+    try {
+      if (info.engine === "mongodb") {
+        await db.mongoWrite(paneId, table.database, table.name, { op: "dropCollection" });
+      } else {
+        await db.dropObject(paneId, { kind: "table", table });
+      }
+      setTabs((list) => {
+        const next = list.filter((tab) => !tab.table || tab.table.database !== table.database || tab.table.schema !== table.schema || tab.table.name !== table.name);
+        if (!next.some((tab) => tab.id === active)) setActive(next[0]?.id ?? "");
+        return next;
+      });
+      schemaChanged();
+      extras.onToast(t("db.tree.droppedTable", { name: label }));
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  }, [active, extras, info, paneId, schemaChanged, t]);
+
+  const dropDatabase = useCallback(async (database: string) => {
+    if (!info || info.readOnly) return;
+    if (!(await confirmAsk(t("db.confirm.dropDatabase", { name: database })))) return;
+    try {
+      if (info.engine === "mongodb") {
+        await db.mongoCommand(paneId, database, JSON.stringify({ dropDatabase: 1 }));
+      } else {
+        await db.dropObject(paneId, { kind: "database", database });
+      }
+      setTabs((list) => {
+        const next = list.filter((tab) => tab.database !== database);
+        if (!next.some((tab) => tab.id === active)) setActive(next[0]?.id ?? "");
+        return next;
+      });
+      schemaChanged();
+      extras.onToast(t("db.tree.droppedDatabase", { name: database }));
+    } catch (e) {
+      extras.onToast(String(e));
+    }
+  }, [active, extras, info, paneId, schemaChanged, t]);
+
   const closeTab = async (id: string) => {
     const tab = tabs.find((x) => x.id === id);
     if (!tab) return;
-    if (dirty[id] && !(await confirmAsk(t(tab.kind === "editor" ? "db.confirm.closeTx" : "db.confirm.closeEdits")))) return;
+    if (dirty[id] && !(await confirmAsk(t(tab.kind === "tools" ? "dbTools.closeBusy" : tab.kind === "editor" ? "db.confirm.closeTx" : "db.confirm.closeEdits")))) return;
     if (tab.kind === "editor") db.tabClose(paneId, id);
     setTabs((list) => {
       const i = list.findIndex((x) => x.id === id);
@@ -269,6 +351,8 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
           ),
       });
     }
+    const tools = table.kind !== "view" ? toolMenu(table.database, table.schema, table.name) : [];
+    if (tools.length) items.push({ type: "separator" }, ...tools);
     return items;
   };
 
@@ -328,9 +412,13 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   const failed = leaf.status === "disconnected" || leaf.status === "error";
   const connecting = leaf.status === "connecting" || (!info && !failed);
   const firstEditor = tabs.find((x) => x.kind === "editor" || x.kind === "shell")?.id;
+  const tabStrip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (visible) tabStrip.current?.querySelector(".db-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, visible]);
   const tabIcon = (k: TabKind) =>
-    k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : k === "objects" ? <Database size={12} /> : <Table2 size={12} />;
-  const title = useMemo(() => dbTargetSummary(session), [session]);
+    k === "tools" ? <GitCompareArrows size={12}/> : k === "editor" ? <FileCode2 size={12} /> : k === "mongo" ? <Boxes size={12} /> : k === "shell" ? <Terminal size={12} /> : k === "objects" ? <Database size={12} /> : <Table2 size={12} />;
+  const title = summary;
   const aiControl = extras.aiControls[paneId];
 
   const submitAuth = (e: React.FormEvent) => {
@@ -375,11 +463,11 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                   </span>
                 )}
               </div>
-              <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} onSelectGroup={openObjects} tableMenu={tableMenu} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
+              <DbObjectTree paneId={paneId} info={info} onOpen={openObject} onNewQuery={newQuery} onSelectGroup={openObjects} tableMenu={tableMenu} groupMenu={toolMenu} onDropTable={info.readOnly ? undefined : dropTable} onDropDatabase={!info.readOnly && info.engine !== "sqlite" ? dropDatabase : undefined} onError={extras.onToast} refreshKey={leaf.reconnectCount} reloadKey={schemaVersion} />
             </div>
             <div className="db-vsplit" onMouseDown={() => (dragging.current = true)} />
             <div className="db-main">
-              <div className="db-tabs">
+              <div className="db-tabs" ref={tabStrip}>
                 {tabs.map((tab) => (
                   <div
                     key={tab.id}
@@ -389,7 +477,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                     title={tab.table ? `${tab.table.database}${tab.table.schema ? `.${tab.table.schema}` : ""}.${tab.table.name}` : tab.title}
                   >
                     {tabIcon(tab.kind)}
-                    <span className="db-tab-title">{tab.kind === "editor" || tab.kind === "shell" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
+                    <span className="db-tab-title">{tab.tools ? t(`dbTools.${tab.tools.tool}`) : tab.kind === "editor" || tab.kind === "shell" ? `${t("db.query")}${tab.title ? ` · ${tab.title}` : ""}` : tab.title}</span>
                     {dirty[tab.id] && <span className="db-tab-dirty">●</span>}
                     <button type="button" className="db-tab-close" onClick={(e) => (e.stopPropagation(), void closeTab(tab.id))}>
                       <X size={11} />
@@ -410,6 +498,20 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                 {tabs.map((tab) => {
                   const shown = tab.id === active;
                   switch (tab.kind) {
+                    case "tools":
+                      return (
+                        <React.Suspense key={tab.id} fallback={<div className="db-tab-loading">{t("db.loading")}</div>}>
+                          <DbToolsTab
+                            key={leaf.reconnectCount}
+                            ownerId={paneId}
+                            info={info}
+                            start={tab.tools!}
+                            visible={shown}
+                            onDirty={dirtyFor(tab.id)}
+                            onToast={extras.onToast}
+                          />
+                        </React.Suspense>
+                      );
                     case "editor":
                       return (
                         <DbEditorTab
@@ -440,6 +542,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           info={info}
                           table={tab.table!}
                           initialView={tab.view ?? "data"}
+                          changeVersion={tableChanges[JSON.stringify([tab.database, tab.schema, tab.table!.name])] ?? 0}
                           visible={shown}
                           onToast={extras.onToast}
                           onDirty={dirtyFor(tab.id)}

@@ -97,7 +97,7 @@ fn kind_of(name: &str) -> ColKind {
     }
 }
 
-fn cell(data: &ColumnData<'static>) -> Value {
+pub(super) fn cell(data: &ColumnData<'static>) -> Value {
     match data {
         ColumnData::U8(v) => v.map(|x| Value::from(x)).unwrap_or(Value::Null),
         ColumnData::I16(v) => v.map(|x| Value::from(x)).unwrap_or(Value::Null),
