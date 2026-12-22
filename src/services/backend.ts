@@ -26,6 +26,8 @@ import type {
   AutofillField,
   CredentialInput,
   CredentialSummary,
+  ProxyProfileInput,
+  ProxyProfileSummary,
   NodeConnected,
   NodeStatus,
   NodeSummary,
@@ -685,6 +687,24 @@ export const backend = {
   async onNodeStatus(handler: (s: NodeStatus) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<NodeStatus>("node-status", (e) => handler(e.payload));
+  },
+
+  async listProxyProfiles(): Promise<ProxyProfileSummary[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ProxyProfileSummary[]>("list_proxy_profiles");
+  },
+
+  async saveProxyProfile(profile: ProxyProfileInput): Promise<string> {
+    return invoke<string>("save_proxy_profile", { profile });
+  },
+
+  async deleteProxyProfile(id: string): Promise<void> {
+    await invoke("delete_proxy_profile", { id });
+  },
+
+  async onProxyProfilesChanged(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen("proxy-profiles-changed", handler);
   },
 
   async listCredentials(): Promise<CredentialSummary[]> {

@@ -15,6 +15,8 @@ import { TriggerEditor } from "./TriggerEditor";
 import { RemoteSettingsEditor } from "./SettingsRemote";
 import { NodeSettingsEditor } from "./SettingsNodes";
 import { SyncSettingsEditor } from "./SettingsSync";
+import { ProxyProfileManager } from "./SessionProxy";
+import { useProxyProfiles } from "../services/proxyProfiles";
 import { useCloseGuard } from "./useCloseGuard";
 import { confirmAsk } from "../utils/confirm";
 import { FontFamilyField } from "./FontFamilyField";
@@ -145,7 +147,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [initialJson] = useState(() => JSON.stringify(draft));
   const dirty = JSON.stringify(draft) !== initialJson;
-  const { requestClose, prompt } = useCloseGuard(dirty, onClose);
+  const [proxiesOpen, setProxiesOpen] = useState(false);
+  const profiles = useProxyProfiles(proxiesOpen);
+  const { requestClose, prompt } = useCloseGuard(dirty, onClose, !proxiesOpen);
   const openDesktop = async (node: string) => {
     if (dirty && !await confirmAsk(t("nodes.desktop.discard"))) return;
     onClose();
@@ -153,6 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
+    <>
     <div className="modal-backdrop" onMouseDown={requestClose}>
       <div className="modal-panel modal-lg settings-panel" role="dialog" aria-modal="true" aria-labelledby={`${settingsId}-title`} onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
@@ -616,6 +621,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </label>
           <UpdateCheckRow onInstall={onInstallUpdate} />
 
+          <h4 className="section-heading">{t("proxyProfiles.title")}</h4>
+          <div>
+            <button type="button" className="btn-secondary" onClick={() => setProxiesOpen(true)}>{t("proxyProfiles.manage")}</button>
+          </div>
           <h4 className="section-heading">{t("httpProxy.section")}</h4>
           <HttpProxyEditor
             value={draft.httpProxy ?? { mode: "system" }}
@@ -653,6 +662,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       </div>
     </div>
+    {proxiesOpen && <ProxyProfileManager profiles={profiles} onClose={() => setProxiesOpen(false)} />}
+    </>
   );
 };
 

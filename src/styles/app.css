@@ -4883,6 +4883,28 @@ html.ctxmenu-host #root {
   flex-direction: column;
   gap: 12px;
 }
+.proxy-picker .text-input,
+.proxy-manager .field,
+.proxy-manager .text-input {
+  min-width: 0;
+}
+.proxy-picker button {
+  flex-shrink: 0;
+}
+.proxy-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 10px;
+}
+.proxy-profile-row > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.proxy-profile-row .adv-hint {
+  margin-top: 3px;
+}
 @media (max-width: 720px) {
   .proto-picker {
     grid-template-columns: repeat(4, 1fr);

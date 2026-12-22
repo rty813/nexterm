@@ -236,18 +236,21 @@ pub fn routed_session(session: &SessionConfig, route: &Route) -> SessionConfig {
         Route::Session => {}
         Route::Direct | Route::Pane { .. } => {
             s.proxy = None;
+            s.proxy_profile_id = None;
             s.jump_host = None;
             s.node = None;
             s.via = None;
         }
         Route::Via { session_id } => {
             s.proxy = None;
+            s.proxy_profile_id = None;
             s.jump_host = None;
             s.node = None;
             s.via = Some(session_id.clone());
         }
         Route::Node { id } => {
             s.proxy = None;
+            s.proxy_profile_id = None;
             s.jump_host = None;
             s.via = None;
             s.node = Some(id.clone());

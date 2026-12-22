@@ -27,6 +27,10 @@ Verify the host key before signing in for the first time. The `russh` client acc
 
 Configure `ProxyJump` for one or more SSH hops or supply a `ProxyCommand`. SSH, desktop, database and file sessions support SOCKS5, SOCKS4(a) and HTTP CONNECT proxies, as well as [remote nodes](/en/guide/remote-node).
 
+For a regular RDP or VNC session, open **More settings** and choose a proxy type. Select **Save as profile** to name those settings and reuse them in other sessions. To update the address, port or authentication once for every linked session, go to **Settings → General → Session proxy profiles**. Changes apply on the next connection. An unavailable proxy or a missing profile stops the connection with an error.
+
+With an SSH jump host, the proxy is used to reach the jump host. With **Via session**, the selected SSH session provides the route. A shared Node desktop uses its own connection path. Proxy profiles travel with **Sessions** in configuration exports and sync, and the receiving version of Nexterm must support them.
+
 <DocImage src="/media/diagrams/connection-paths.en.png" alt="Direct, proxy, jump host and remote node connection paths" width="2285" height="1045" />
 
 ## Serial and hex view {#serial}

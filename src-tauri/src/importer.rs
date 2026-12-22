@@ -263,6 +263,7 @@ fn parse_windterm_sessions_with_login(
             auto_log: obj.contains_key("session.userLogFilePath")
                 || obj.get("session.userLogType").and_then(|v| v.as_u64()).unwrap_or(0) > 0,
             proxy: parse_windterm_proxy(obj),
+            proxy_profile_id: None,
             tunnels: get_str("ssh.tunnels").map(|t| parse_windterm_tunnels(&t)).unwrap_or_default(),
             x11: obj
                 .get("ssh.x11")

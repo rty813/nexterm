@@ -4,7 +4,7 @@
 //! A bundle is one JSON file holding the selected data files:
 //!
 //! ```text
-//! { "format": "nexterm-config", "version": 1 | 2, "hash", "exportedAt", "device",
+//! { "format": "nexterm-config", "version": 1 | 2 | 3, "hash", "exportedAt", "device",
 //!   "data": { "sessions": [...], "settings": {...}, ... } }
 //! ```
 //!
@@ -37,13 +37,13 @@ use crate::local_secrets::{self, Kind};
 pub const FORMAT: &str = "nexterm-config";
 /// The newest bundle version this build reads. Bundles are written as the oldest version
 /// that can hold them ([`bundle_version`]).
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 const PBKDF2_ITERATIONS: u32 = 210_000;
 
 /// Category -> data files (without `.json`) it covers.
 pub const CATEGORIES: &[(&str, &[&str])] = &[
-    // Sessions refer to logins of the credential manager (`credentials.rs`) by id: both travel together.
-    ("sessions", &["sessions", "credentials"]),
+    // Saved logins and proxies travel with the sessions that reference them.
+    ("sessions", &["sessions", "credentials", "proxy_profiles"]),
     ("quickCommands", &["quick_commands"]),
     ("themes", &["custom_themes"]),
     // The terminal background image travels with the settings that name it.
@@ -340,11 +340,15 @@ pub fn seal(data: &Map<String, Value>, password: &str) -> Result<Vec<u8>, String
     serde_json::to_vec_pretty(&Value::Object(out)).map_err(|e| e.to_string())
 }
 
-/// Version 1 unless a session has a protocol that builds up to 0.1.16 do not know: those
-/// would reject the whole sessions list as damaged, so the bundle is marked version 2, which
-/// they refuse up front as made by a newer version.
+/// Version 2 protects older builds from unknown protocols. Version 3 keeps clients
+/// without proxy profiles from importing a reference and silently connecting directly.
 fn bundle_version(data: &Map<String, Value>) -> u64 {
     let sessions = data.get("sessions").and_then(Value::as_array).into_iter().flatten();
+    if sessions.clone().any(|s| !s["proxyProfileId"].is_null())
+        || data.get("proxy_profiles").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
+    {
+        return 3;
+    }
     let newer = sessions.into_iter().any(|s| {
         s.get("protocol").and_then(Value::as_str).is_some_and(|p| !crate::storage::LEGACY_PROTOCOLS.contains(&p))
     });
@@ -352,7 +356,7 @@ fn bundle_version(data: &Map<String, Value>) -> u64 {
 }
 
 fn require_export_password(data: &Map<String, Value>, password: &str) -> Result<(), String> {
-    if password.is_empty() && ["sessions", "credentials", CREDENTIALS_FILE, crate::api::sync::SECRETS_ENTRY].iter().any(|key|
+    if password.is_empty() && ["sessions", "credentials", "proxy_profiles", CREDENTIALS_FILE, crate::api::sync::SECRETS_ENTRY].iter().any(|key|
         data.get(*key).is_some_and(|v| v.as_array().map_or_else(|| v.as_object().is_none_or(|o| !o.is_empty()), |items| !items.is_empty()))) {
         return Err("exportPasswordRequired".into());
     }
@@ -506,6 +510,7 @@ fn validate(file: &str, value: &Value) -> Result<(), String> {
     match file {
         "sessions" => crate::storage::check_sessions(value).map_err(|e| format!("{}: {}", file, e)),
         "credentials" => serde_json::from_value::<Vec<crate::credentials::Credential>>(value.clone()).map(|_| ()).map_err(bad),
+        "proxy_profiles" => crate::proxy_profiles::validate(value),
         "quick_commands" => serde_json::from_value::<Vec<QuickCommand>>(value.clone()).map(|_| ()).map_err(bad),
         "custom_themes" => serde_json::from_value::<Vec<ImportedTheme>>(value.clone()).map(|_| ()).map_err(bad),
         "settings" => serde_json::from_value::<AppSettings>(value.clone()).map(|_| ()).map_err(bad),
@@ -595,7 +600,7 @@ pub fn apply(base: &Path, data: &Map<String, Value>, categories: &[String], mode
                 Err(e) if local_secrets::recoverable(&e) => {
                     unreadable.push(path.clone());
                     match kind {
-                        Kind::Sessions | Kind::Credentials | Kind::Nodes | Kind::ApiSecrets => None,
+                        Kind::Sessions | Kind::Credentials | Kind::ProxyProfiles | Kind::Nodes | Kind::ApiSecrets => None,
                         Kind::Settings => kind.read_salvaged(&path).map_err(|e| e.to_string())?,
                     }
                 }

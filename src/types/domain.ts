@@ -341,6 +341,8 @@ export interface SessionConfig {
   /** Start a session log as soon as it connects. */
   autoLog?: boolean;
   proxy?: ProxyConfig | null;
+  /** Resolved by the backend at connection time. Mutually exclusive with an inline proxy. */
+  proxyProfileId?: string | null;
   tunnels?: TunnelConfig[];
   x11?: X11Config | null;
   /** Remote charset ("" = UTF-8). */
@@ -418,6 +420,23 @@ export interface ProxyConfig {
   password?: string | null;
   /** ProxyCommand with %h / %p / %r placeholders. */
   command?: string | null;
+}
+
+export interface ProxyProfileSummary {
+  id: string;
+  name: string;
+  kind: "socks4" | "socks5" | "http";
+  host: string;
+  port: number;
+  username?: string | null;
+  hasPassword: boolean;
+  usedBy: number;
+}
+
+export interface ProxyProfileInput {
+  id?: string;
+  name: string;
+  proxy: ProxyConfig;
 }
 
 export interface TunnelConfig {

@@ -12,7 +12,7 @@ const zh = {
   cancel: "取消任务", cancelling: "正在取消…", cancelHint: "取消和超时会请求终止进程并关闭任务通道。远程服务器对信号的处理决定进程何时停止。",
   retry: "重试失败、超时与取消的目标", results: "逐机结果", progress: "已完成 {{done}} / {{total}}", elapsed: "耗时（毫秒）", exitCode: "退出码", stdout: "标准输出", stderr: "标准错误", errorLabel: "错误", error: {
     targets: "请选择 1–256 个 SSH 目标。", command: "请填写命令（最多 64 KiB，不含 NUL）。", limits: "请检查并发数与超时范围。", duplicate: "目标重复，请重新选择。",
-    targetChanged: "目标配置已变化，请重新选择并确认。", credentials: "无法读取目标登录凭据，请检查保存的凭据。", connection: "目标连接设置不可用，请检查会话设置。",
+    targetChanged: "目标配置已变化，请重新选择并确认。", credentials: "无法读取目标的登录凭据或代理配置，请检查会话设置。", connection: "目标连接设置不可用，请检查会话设置。",
     disconnected: "所选 SSH 会话已断开，请重新连接或选择已保存配置。", unverified: "所选连接关闭了主机指纹校验。请选择已保存配置建立受校验的任务连接。", trust: "无法定位 known_hosts，已停止连接。",
     storage: "无法读取或保存批量任务模板。", template: "模板需要名称和命令，最多保存 100 个。", busy: "当前窗口已有任务正在运行。", missing: "任务结果已释放或窗口不匹配。",
     failed: "远程执行失败，请查看退出码与标准错误。", connectionFailed: "SSH 连接失败，请检查网络、主机指纹确认和登录凭据。", execFailed: "无法打开 SSH 执行通道，请检查连接及服务器 exec 支持。", timedOut: "已超过每机超时。", cancelled: "任务已取消。", export: "导出文件写入失败。", unknown: "批量操作失败，请重试。",
@@ -35,7 +35,7 @@ const en: typeof zh = {
   cancel: "Cancel task", cancelling: "Cancelling…", cancelHint: "Cancellation and timeout request process termination and close the task channel. The remote server's signal handling determines when the process stops.",
   retry: "Retry failed, timed out & cancelled targets", results: "Per-host results", progress: "{{done}} / {{total}} completed", elapsed: "Elapsed (ms)", exitCode: "Exit code", stdout: "Standard output", stderr: "Standard error", errorLabel: "Error", error: {
     targets: "Select 1–256 SSH targets.", command: "Enter a command of at most 64 KiB without NUL.", limits: "Check concurrency and timeout limits.", duplicate: "Duplicate targets. Select again.",
-    targetChanged: "Target configuration changed. Select and confirm again.", credentials: "Unable to read the target's login credentials. Check saved credentials.", connection: "Target connection settings are unavailable. Check the session settings.",
+    targetChanged: "Target configuration changed. Select and confirm again.", credentials: "Unable to read the target's login credentials or proxy profile. Check the session settings.", connection: "Target connection settings are unavailable. Check the session settings.",
     disconnected: "The selected SSH session disconnected. Reconnect or select a saved profile.", unverified: "Host-key verification was disabled on this connection. Select a saved profile to create a verified task connection.", trust: "Unable to locate known_hosts. Connection stopped.",
     storage: "Unable to read or save batch templates.", template: "Templates require a name and command. At most 100 templates can be saved.", busy: "A task is already running in this window.", missing: "Task results were released or belong to another window.",
     failed: "Remote execution failed. Check exit code and stderr.", connectionFailed: "SSH connection failed. Check the network, host-key confirmation and login credentials.", execFailed: "Unable to open an SSH exec channel. Check the connection and server exec support.", timedOut: "The per-host timeout was exceeded.", cancelled: "The task was cancelled.", export: "Unable to write the export file.", unknown: "Batch operation failed. Please retry.",

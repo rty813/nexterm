@@ -8,7 +8,7 @@ import { ProtocolBadge } from "./ProtocolBadge";
 import { GroupInput } from "./GroupInput";
 import { IconPickerButton } from "./IconPicker";
 import { AdbSessionFields } from "./AdbSessionFields";
-import { DbProxyFields, DbSessionFields } from "./DbSessionFields";
+import { DbSessionFields } from "./DbSessionFields";
 import { FilesCharsetField, FilesSessionFields } from "./FilesSessionFields";
 import { ApiSessionFields } from "./ApiSessionFields";
 import { DEFAULT_FILES, FILES_DEFAULT_PORTS, filesBackendLabel, filesDefaultPort, filesTargetSummary, isSshFiles } from "../utils/filesSession";
@@ -18,6 +18,9 @@ import { FilesBackendIcon } from "./ProtocolBadge";
 import { DB_ENGINE_LABELS, DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
 import { PasswordInput } from "./PasswordInput";
+import { ProxyProfileManager, SessionProxy } from "./SessionProxy";
+import { initialProxy, proxyIssue, takesProxy } from "../utils/sessionProxy";
+import { useProxyProfiles } from "../services/proxyProfiles";
 import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
@@ -184,10 +187,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const sessionId = isApi && isNew ? newId : initial?.id ?? newId;
   /** SFTP / SCP: an SSH login (private keys, SSH credentials). */
   const sshLike = protocol === "ssh" || (isFiles && isSshFiles(filesCfg));
-  // Databases and file sessions: SOCKS / HTTP proxy (no ProxyCommand), set in their own fields.
-  const [dbProxy, setDbProxy] = useState<ProxyConfig>(
-    (initial?.protocol === "database" || initial?.protocol === "files") && initial.proxy ? initial.proxy : { kind: "none", host: "", port: 1080 }
-  );
   const [serialPorts, setSerialPorts] = useState<string[]>([]);
   const [node, setNode] = useState<string | null>(isNodeDesktop(initial) ? null : initial?.node ?? null);
   const [desktopNode, setDesktopNode] = useState(initial?.node ?? null);
@@ -202,6 +201,9 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     else void backend.listSerialPorts().then(setSerialPorts);
   }, [protocol, node]);
 
+  const [proxyManager, setProxyManager] = useState<{ seed?: ProxyConfig } | null>(null);
+  const canProxy = !nodeTarget && takesProxy(protocol, viaOn, dbCfg.engine);
+  const profiles = useProxyProfiles(canProxy);
   const [jumpEnabled, setJumpEnabled] = useState(
     Boolean(initial?.jumpHost?.enabled)
   );
@@ -313,7 +315,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     if (!id) return;
     setNode(null);
     setJumpEnabled(false);
-    setDbProxy((p) => ({ ...p, kind: "none" }));
+    setAdvanced((a) => ({ ...a, ...initialProxy() }));
   };
 
   const fallbackLabel = (): string =>
@@ -398,7 +400,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       autoLog,
       antiIdleSecs: Number(antiIdleSecs) > 0 ? Number(antiIdleSecs) : undefined,
       antiIdleString: Number(antiIdleSecs) > 0 && antiIdleString ? antiIdleString : undefined,
-      ...advancedToSession(advanced, protocol),
+      ...advancedToSession(advanced, protocol, viaOn, dbCfg.engine),
       desktop: isDesktop ? {
         ...desktop, ...desktopPreset(desktop.quality),
         ...windowModeSettings(initialWindowMode(desktopKind, desktop)),
@@ -416,7 +418,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
         ? {
             privateKeyPath: sshLike && !login.credentialId && login.authType === "privatekey" ? privateKeyPath.trim() || undefined : undefined,
             passphrase: sshLike && !login.credentialId && login.authType === "privatekey" ? passphrase || undefined : undefined,
-            proxy: !viaOn && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
             skipHostKeyCheck: false,
@@ -435,7 +436,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
             privateKeyPath: undefined,
             passphrase: undefined,
             credentialId: undefined,
-            proxy: null,
             tunnels: [],
             x11: null,
             env: undefined,
@@ -449,7 +449,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       ...(isDb
         ? {
             host: dbCfg.engine === "sqlite" ? "" : host.trim(),
-            proxy: !viaOn && dbCfg.engine !== "sqlite" && dbProxy.kind !== "none" && dbProxy.kind !== "command" && dbProxy.host.trim() ? { ...dbProxy, command: null } : null,
             tunnels: [],
             x11: null,
           }
@@ -465,12 +464,17 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [error, setError] = useState("");
   const { requestClose, prompt } = useCloseGuard(currentJson !== initialJson.current || rememberPassword, () => {
     if (!saving) onClose();
-  }, !credentialsOpen);
+  }, !credentialsOpen && !proxyManager);
 
   const submit = async (mode?: string) => {
     if (saving) return;
     const result = buildResult();
     setError("");
+    const issue = proxyIssue(result, profiles.list);
+    if (issue === "invalidProxy") {
+      setMoreOpen(true);
+      return setError(t(`proxyProfiles.${issue}`));
+    }
     if (nodeTarget && !desktopNode) return setError(t("nodes.desktop.pick"));
     try {
       if (isApi) {
@@ -504,10 +508,15 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   // Options most sessions never touch stay folded, unless this session uses them.
   const [moreOpen, setMoreOpen] = useState(
     () =>
-      Boolean(initial?.jumpHost?.enabled || initial?.startupCommand || initial?.sftpCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
+      Boolean(initial?.proxy || initial?.proxyProfileId != null || initial?.jumpHost?.enabled || initial?.startupCommand || initial?.sftpCommand || initial?.env?.length || initial?.autoLog || initial?.antiIdleSecs) ||
       (initial?.term ?? "xterm-256color") !== "xterm-256color"
   );
 
+  const proxyFields = canProxy ? (
+    <SessionProxy value={advanced} profiles={profiles} ssh={protocol === "ssh"} jump={jumpEnabled}
+      onChange={(draft) => setAdvanced({ ...advanced, ...draft })}
+      onManage={(seed) => setProxyManager({ seed })} />
+  ) : null;
   const isRemote = REMOTE.includes(protocol);
   const isLocal = LOCAL.includes(protocol);
 
@@ -1152,7 +1161,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 )}
 
                 {viaOn && <p className="adv-hint">{t("via.othersOff")}</p>}
-                {((isDb && dbCfg.engine !== "sqlite") || isFiles) && !viaOn && <DbProxyFields proxy={dbProxy} onChange={setDbProxy} />}
+                {(isDesktop || isDb || isFiles) && proxyFields}
                 {isFiles && (filesCfg.backend === "ftp" || filesCfg.backend === "ftps") && (
                   <div className="form-grid-2">
                     <FilesCharsetField value={advanced.charset} onChange={(charset) => setAdvanced({ ...advanced, charset })} />
@@ -1326,7 +1335,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                 </div>
                 {antiIdleSecs > 0 && <p className="adv-hint field-hint-inline">{t("sessionModal.antiIdleTip")}</p>}
 
-                <SessionAdvanced protocol={protocol} value={advanced} onChange={setAdvanced} session={{ id: initial?.id ?? newId, group }} />
+                <SessionAdvanced protocol={protocol} proxyFields={proxyFields} value={advanced} onChange={setAdvanced} session={{ id: initial?.id ?? newId, group }} />
 
                 <label className="checkbox-row">
                   <input type="checkbox" checked={autoLog} onChange={(e) => setAutoLog(e.target.checked)} />
@@ -1358,6 +1367,14 @@ export const SessionModal: React.FC<SessionModalProps> = ({
       </div>
     </div>
     {/* A sibling, not a child: its form and backdrop must not act on this one. */}
+    {proxyManager && (
+      <ProxyProfileManager profiles={profiles} seed={proxyManager.seed} onClose={() => setProxyManager(null)}
+        onUse={(proxyProfileId) => {
+          setAdvanced((a) => ({ ...a, proxyProfileId }));
+          setProxyManager(null);
+          setError("");
+        }} />
+    )}
     {credentialsOpen && <CredentialManager sessions={sessions} onClose={() => setCredentialsOpen(false)} />}
     </>
   );

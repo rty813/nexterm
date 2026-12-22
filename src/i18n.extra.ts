@@ -943,7 +943,7 @@ const CFG_SYNC_ZH = {
     credentials: "插件凭据",
   },
   catHint: {
-    sessions: "会话列表和凭据管理器，包括保存的密码和端口转发",
+    sessions: "会话列表、凭据和代理配置，包括保存的密码和端口转发",
     quickCommands: "快速命令栏",
     themes: "自定义和导入的配色方案",
     settings: "外观、终端背景图片、快捷键、工具栏等（不含本机路径和同步配置）",
@@ -1019,7 +1019,7 @@ const CFG_SYNC_ZH = {
   },
   err: {
     passwordRequired: "文件已加密，请输入密码",
-    exportPasswordRequired: "文件包含已保存会话或插件凭据，请设置加密密码后重试。",
+    exportPasswordRequired: "文件包含会话、代理配置或凭据，请设置加密密码后重试。",
     localDataUnreadable: "当前 Windows 账户无法解密本机的会话或同步配置（可能来自其他电脑或账户）。请重启 Nexterm，它会把原文件改名保留，然后从带密码的导出文件恢复。",
     localDataInvalid: "本机的会话或设置文件已损坏。请重启 Nexterm，它会把原文件改名保留，然后从带密码的导出文件恢复。",
     badPassword: "密码错误，或文件已损坏",
@@ -1092,7 +1092,7 @@ const CFG_SYNC_EN: typeof CFG_SYNC_ZH = {
     credentials: "Plugin credentials",
   },
   catHint: {
-    sessions: "Session list and credential manager, including saved passwords and port forwards",
+    sessions: "Sessions, credentials and proxy profiles, including saved passwords and port forwards",
     quickCommands: "Quick command bar",
     themes: "Custom and imported color schemes",
     settings: "Appearance, terminal background image, shortcuts, toolbar ... (not local paths or the sync target)",
@@ -1168,7 +1168,7 @@ const CFG_SYNC_EN: typeof CFG_SYNC_ZH = {
   },
   err: {
     passwordRequired: "The file is encrypted: enter its password",
-    exportPasswordRequired: "Set an encryption password to export or upload saved sessions or plugin credentials.",
+    exportPasswordRequired: "Set an encryption password to export or upload sessions, proxy profiles or credentials.",
     localDataUnreadable: "This Windows account cannot decrypt the local sessions or sync settings (they may come from another PC or account). Restart Nexterm to keep the original file under a new name, then restore from a password-protected export.",
     localDataInvalid: "The local sessions or settings file is damaged. Restart Nexterm to keep the original file under a new name, then restore from a password-protected export.",
     badPassword: "Wrong password, or the file is damaged",

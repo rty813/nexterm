@@ -130,6 +130,9 @@ pub struct SessionConfig {
     pub auto_log: bool,
     #[serde(default)]
     pub proxy: Option<ProxyConfig>,
+    /// A shared SOCKS / HTTP proxy. Resolved on each connection, never copied into the saved session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_profile_id: Option<String>,
     /// SSH port forwarding rules.
     #[serde(default)]
     pub tunnels: Vec<TunnelConfig>,

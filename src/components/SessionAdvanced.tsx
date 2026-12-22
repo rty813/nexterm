@@ -17,10 +17,9 @@ import {
 } from "../types/domain";
 import { TAB_COLORS } from "./TerminalPane";
 import { SessionOnekeyChoice } from "./OnekeyPickers";
-import { PasswordInput } from "./PasswordInput";
+import { initialProxy, proxyToSession, type ProxyDraft } from "../utils/sessionProxy";
 
-export interface AdvancedState {
-  proxy: ProxyConfig;
+export interface AdvancedState extends ProxyDraft {
   tunnels: TunnelConfig[];
   x11: X11Config;
   charset: string;
@@ -34,6 +33,7 @@ export interface AdvancedState {
 
 export function initialAdvanced(s?: Partial<{
   proxy: ProxyConfig | null;
+  proxyProfileId: string | null;
   tunnels: TunnelConfig[];
   x11: X11Config | null;
   charset: string;
@@ -44,7 +44,7 @@ export function initialAdvanced(s?: Partial<{
   onekeys: string[] | null;
 }> | null): AdvancedState {
   return {
-    proxy: s?.proxy ?? { kind: "none", host: "", port: 1080 },
+    ...initialProxy(s),
     tunnels: s?.tunnels ?? [],
     x11: s?.x11 ?? { enabled: false, display: "localhost:0.0" },
     charset: s?.charset ?? "",
@@ -57,18 +57,9 @@ export function initialAdvanced(s?: Partial<{
 }
 
 /** Fields to merge into the saved SessionConfig. */
-export function advancedToSession(a: AdvancedState, protocol: ProtocolType) {
-  const network = protocol === "ssh" || protocol === "telnet" || protocol === "tcp";
+export function advancedToSession(a: AdvancedState, protocol: ProtocolType, via?: string, dbEngine?: string) {
   return {
-    proxy: !network || a.proxy.kind === "none"
-      ? null
-      : a.proxy.kind === "command"
-      ? protocol === "ssh" && a.proxy.command?.trim()
-        ? { ...a.proxy, command: a.proxy.command.trim() }
-        : null
-      : a.proxy.host.trim()
-      ? { ...a.proxy, command: null }
-      : null,
+    ...proxyToSession(a, protocol, via, dbEngine),
     tunnels: protocol === "ssh" ? a.tunnels.filter((t) => t.listenPort > 0) : [],
     x11: protocol === "ssh" && a.x11.enabled ? a.x11 : null,
     charset: a.charset,
@@ -85,10 +76,11 @@ type Section = "connection" | "tunnels" | "terminal";
 export const SessionAdvanced: React.FC<{
   protocol: ProtocolType;
   value: AdvancedState;
+  proxyFields?: React.ReactNode;
   onChange: (next: AdvancedState) => void;
   /** The session being edited (which OneKeys are offered in it). */
   session?: { id: string; group: string };
-}> = ({ protocol, value: v, onChange, session }) => {
+}> = ({ protocol, value: v, onChange, session, proxyFields }) => {
   const { t } = useTranslation();
   const [section, setSection] = useState<Section>("connection");
   const [charsets, setCharsets] = useState<string[]>([]);
@@ -97,7 +89,6 @@ export const SessionAdvanced: React.FC<{
   }, []);
 
   const isSsh = protocol === "ssh";
-  const network = isSsh || protocol === "telnet" || protocol === "tcp";
   const set = (patch: Partial<AdvancedState>) => onChange({ ...v, ...patch });
   const setOpt = (patch: Partial<TerminalOptions>) => set({ termOptions: { ...v.termOptions, ...patch } });
   const setTunnel = (i: number, patch: Partial<TunnelConfig>) =>
@@ -154,99 +145,7 @@ export const SessionAdvanced: React.FC<{
             </label>
           </div>
 
-          {network && (
-            <>
-              <div className="form-grid-3">
-                <label className="field">
-                  <span>{t("adv.proxy")}</span>
-                  <select
-                    className="text-input"
-                    value={v.proxy.kind}
-                    onChange={(e) => set({ proxy: { ...v.proxy, kind: e.target.value as ProxyConfig["kind"] } })}
-                  >
-                    <option value="none">{t("adv.proxyNone")}</option>
-                    <option value="socks5">SOCKS5</option>
-                    <option value="socks4">SOCKS4</option>
-                    <option value="http">HTTP</option>
-                    {(isSsh || v.proxy.kind === "command") && <option value="command">{t("adv.proxyCommand")}</option>}
-                  </select>
-                </label>
-                {v.proxy.kind === "command" ? (
-                  <label className="field" style={{ gridColumn: "span 2" }}>
-                    <span>{t("adv.proxyCommandLabel")}</span>
-                    <input
-                      type="text"
-                      className="text-input mono"
-                      value={v.proxy.command ?? ""}
-                      placeholder="ssh -W %h:%p bastion"
-                      onChange={(e) => set({ proxy: { ...v.proxy, command: e.target.value } })}
-                    />
-                  </label>
-                ) : (
-                <>
-                <label className="field">
-                  <span>{t("adv.proxyHost")}</span>
-                  <input
-                    type="text"
-                    className="text-input"
-                    disabled={v.proxy.kind === "none"}
-                    value={v.proxy.host}
-                    placeholder="127.0.0.1"
-                    onChange={(e) => set({ proxy: { ...v.proxy, host: e.target.value } })}
-                  />
-                </label>
-                <label className="field">
-                  <span>{t("sessionModal.port")}</span>
-                  <input
-                    type="number"
-                    className="text-input"
-                    disabled={v.proxy.kind === "none"}
-                    value={v.proxy.port}
-                    min={1}
-                    max={65535}
-                    onChange={(e) => set({ proxy: { ...v.proxy, port: Number(e.target.value) } })}
-                  />
-                </label>
-                </>
-                )}
-              </div>
-              {v.proxy.kind === "command" && <p className="adv-hint">{t("adv.proxyCommandTip")}</p>}
-              {v.proxy.kind === "socks4" && (
-                <div className="form-grid-2">
-                  <label className="field">
-                    <span>{t("adv.proxyUserId")}</span>
-                    <input
-                      type="text"
-                      className="text-input"
-                      value={v.proxy.username ?? ""}
-                      onChange={(e) => set({ proxy: { ...v.proxy, username: e.target.value || null } })}
-                    />
-                  </label>
-                </div>
-              )}
-              {isSsh && v.proxy.kind !== "none" && <p className="adv-hint">{t("adv.proxyJumpHint")}</p>}
-              {v.proxy.kind !== "none" && v.proxy.kind !== "socks4" && v.proxy.kind !== "command" && (
-                <div className="form-grid-2">
-                  <label className="field">
-                    <span>{t("adv.proxyUser")}</span>
-                    <input
-                      type="text"
-                      className="text-input"
-                      value={v.proxy.username ?? ""}
-                      onChange={(e) => set({ proxy: { ...v.proxy, username: e.target.value || null } })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t("adv.proxyPwd")}</span>
-                    <PasswordInput
-                      value={v.proxy.password ?? ""}
-                      onChange={(password) => set({ proxy: { ...v.proxy, password: password || null } })}
-                    />
-                  </label>
-                </div>
-              )}
-            </>
-          )}
+          {proxyFields}
 
           {isSsh && (
             <>

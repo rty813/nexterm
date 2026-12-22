@@ -2,8 +2,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, Link } from "lucide-react";
 import { backend } from "../services/backend";
-import type { DbConfig, DbTlsMode, ProxyConfig } from "../types/domain";
-import { PasswordInput } from "./PasswordInput";
+import type { DbConfig, DbTlsMode } from "../types/domain";
 import { DB_ENGINE_LABELS, DB_VARIANTS, dbDefaultPort, parseDbUrl, type ParsedDbUrl } from "../utils/dbSession";
 
 interface Props {
@@ -20,48 +19,6 @@ interface Props {
 }
 
 const TLS_MODES: DbTlsMode[] = ["", "disable", "prefer", "require", "verify-ca", "verify-full"];
-
-/** SOCKS / HTTP proxy for a database session (ProxyCommand is not offered). */
-export const DbProxyFields: React.FC<{ proxy: ProxyConfig; onChange: (p: ProxyConfig) => void }> = ({ proxy, onChange }) => {
-  const { t } = useTranslation();
-  const set = (patch: Partial<ProxyConfig>) => onChange({ ...proxy, ...patch });
-  const off = proxy.kind === "none";
-  return (
-    <>
-      <div className="form-grid-3">
-        <label className="field">
-          <span>{t("adv.proxy")}</span>
-          <select className="text-input" value={proxy.kind === "command" ? "none" : proxy.kind} onChange={(e) => set({ kind: e.target.value as ProxyConfig["kind"] })}>
-            <option value="none">{t("adv.proxyNone")}</option>
-            <option value="socks5">SOCKS5</option>
-            <option value="socks4">SOCKS4</option>
-            <option value="http">HTTP</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>{t("adv.proxyHost")}</span>
-          <input className="text-input" disabled={off} value={proxy.host} placeholder="127.0.0.1" onChange={(e) => set({ host: e.target.value })} />
-        </label>
-        <label className="field">
-          <span>{t("sessionModal.port")}</span>
-          <input type="number" className="text-input" disabled={off} value={proxy.port} min={1} max={65535} onChange={(e) => set({ port: Number(e.target.value) })} />
-        </label>
-      </div>
-      {!off && proxy.kind !== "socks4" && (
-        <div className="form-grid-2">
-          <label className="field">
-            <span>{t("sessionModal.username")}</span>
-            <input className="text-input" value={proxy.username ?? ""} onChange={(e) => set({ username: e.target.value })} />
-          </label>
-          <label className="field">
-            <span>{t("sessionModal.pwdLabel")}</span>
-            <PasswordInput value={proxy.password ?? ""} onChange={(password) => set({ password })} />
-          </label>
-        </div>
-      )}
-    </>
-  );
-};
 
 /** The connection part of the session form for database sessions. */
 export const DbSessionFields: React.FC<Props> = ({ cfg, onCfg, host, port, onHost, onPort, login, onUrl }) => {

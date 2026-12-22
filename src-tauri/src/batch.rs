@@ -159,13 +159,7 @@ fn prepare(ctx: &AppContext, targets: Vec<Target>, confirm: bool) -> Result<Vec<
                 .find(|s| s.id == id && s.protocol == ProtocolType::Ssh)
                 .cloned()
                 .ok_or("batch.error.targetChanged")?;
-            if crate::credentials::needed(&session) {
-                let credentials = storage
-                    .load_credentials()
-                    .map_err(|_| "batch.error.credentials")?;
-                crate::credentials::apply(&mut session, &credentials)
-                    .map_err(|_| "batch.error.credentials")?;
-            }
+            storage.resolve_session(&mut session).map_err(|_| "batch.error.credentials")?;
             crate::node_manager::check_supported(&session).map_err(|_| "batch.error.connection")?;
             // Batch work always asks for unknown/changed keys, including profiles with verification disabled.
             session.skip_host_key_check = false;

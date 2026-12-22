@@ -11,6 +11,7 @@ pub mod charset;
 pub mod commands;
 mod cwd_commands;
 pub mod credentials;
+mod proxy_profiles;
 pub mod db;
 pub mod desktop;
 pub mod files;
@@ -145,7 +146,7 @@ impl AppContext {
         self.connections.ssh_link(instance_id)
     }
 
-    /// Fill in the saved logins the session refers to, right before connecting, after checking
+    /// Resolve the session's saved logins and proxy right before connecting, after checking
     /// the protocol can go through the session's node (if any). A failure is
     /// also shown in the pane.
     fn apply_credentials(
@@ -160,14 +161,13 @@ impl AppContext {
             sink.emit_state(instance_id, "error", Some(e.clone()));
             return Err(e);
         }
-        if !credentials::needed(session) {
+        if !credentials::needed(session) && session.proxy_profile_id.is_none() && session.proxy.is_none() {
             return Ok(());
         }
-        let list = match self.storage.lock() {
-            Ok(storage) => storage.load_credentials().map_err(|e| e.to_string()),
+        let result = match self.storage.lock() {
+            Ok(storage) => storage.resolve_session(session),
             Err(e) => Err(e.to_string()),
         };
-        let result = list.and_then(|list| credentials::apply(session, &list));
         if let Err(e) = &result {
             sink.emit_state(instance_id, "error", Some(e.clone()));
         }
@@ -184,10 +184,7 @@ impl via::Env for ViaSessions {
         let storage = ctx.storage.lock().map_err(|e| e.to_string())?;
         let sessions = storage.load_sessions().map_err(|e| format!("{e:#}"))?;
         let mut session = via::pick(&sessions, id)?;
-        if credentials::needed(&session) {
-            let list = storage.load_credentials().map_err(|e| format!("{e:#}"))?;
-            credentials::apply(&mut session, &list)?;
-        }
+        storage.resolve_session(&mut session)?;
         Ok(session)
     }
 
@@ -2623,6 +2620,9 @@ pub fn run() {
             git_bash::find_git_bash,
             set_window_background,
             credentials::list_credentials,
+            proxy_profiles::list_proxy_profiles,
+            proxy_profiles::save_proxy_profile,
+            proxy_profiles::delete_proxy_profile,
             credentials::save_credential,
             credentials::delete_credential,
             credentials::autofill_credential,

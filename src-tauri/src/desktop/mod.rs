@@ -713,14 +713,20 @@ pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream,
                 .with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
             return Ok((ctx.metrics().stream(stream), Some(TunnelGuard::via(link))));
         }
+        let proxy = s.proxy.as_ref().filter(|p| crate::net::is_enabled(p));
+        anyhow::ensure!(s.proxy_profile_id.is_none() || proxy.is_some(), "会话引用的代理配置不可用。连接已取消。");
+        let with_proxy_context = |e: anyhow::Error| {
+            match proxy {
+                Some(p) => e.context(format!("无法通过代理 {}:{} 建立连接", p.host, p.port)),
+                None => e,
+            }
+        };
         let jump = s.jump_host.as_ref().filter(|j| j.enabled && !j.host.trim().is_empty());
         if let Some(jump) = jump {
             let tunnel: BoxFuture<'_, _> = Box::pin(crate::ssh_conn::jump_tunnel(&ctx.instance_id, s, jump, &ctx.sink));
-            let (stream, guard) = tunnel.await?;
+            let (stream, guard) = tunnel.await.map_err(with_proxy_context)?;
             return Ok((ctx.metrics().stream(stream), Some(guard)));
         }
-        // ProxyCommand is an SSH-only proxy; RDP / VNC need a TCP path.
-        let proxy = s.proxy.as_ref().filter(|p| p.kind != "command");
         let connect: BoxFuture<'_, _> = match crate::node_manager::session_node(s) {
             // Through a remote node: its machine dials the desktop.
             Some(node) => {
@@ -729,9 +735,14 @@ pub(crate) fn open_stream(ctx: &SessionCtx) -> BoxFuture<'_, Result<(SyncStream,
                     crate::node_manager::route(&node)?.open_tcp(&node, s.host.trim(), s.port, proxy, Duration::from_secs(20)).await
                 })
             }
-            None => Box::pin(crate::net::connect_stream(s.host.trim(), s.port, &s.username, proxy, Duration::from_secs(20))),
+            None => Box::pin(async {
+                let tcp = crate::net::connect_tcp(s.host.trim(), s.port, proxy, Duration::from_secs(20)).await?;
+                Ok(Box::new(tcp) as BoxedStream)
+            }),
         };
-        let stream = connect.await.with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))?;
+        let stream = connect.await
+            .with_context(|| format!("无法连接到 {}:{}", s.host.trim(), s.port))
+            .map_err(with_proxy_context)?;
         Ok((ctx.metrics().stream(stream), None))
     })
 }
