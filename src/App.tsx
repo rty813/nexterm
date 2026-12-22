@@ -90,7 +90,7 @@ import type { RunningCommand } from "./utils/runningCommand";
 import { useAgentHooks } from "./hooks/useAgentHooks";
 import { compactMenu, ContextMenuProvider, type MenuItem } from "./components/ContextMenu";
 import { useGitBashFound } from "./hooks/useGitBash";
-import { HostKeyDialog, ZmodemDialog } from "./components/TransferDialogs";
+import { HostKeyDialog, XmodemDestinationDialog, ZmodemDialog } from "./components/TransferDialogs";
 import { withCloseAction } from "./utils/closeAction";
 import { ConfirmDialog, PasteDialog, type ConfirmAnswer, type ConfirmRequest } from "./components/ConfirmDialog";
 import { StorageLocationPrompt } from "./components/StorageLocation";
@@ -116,7 +116,7 @@ import { nodeFileAccess, nodeShell, withDropLock, sameDropSession, retainPending
 import { SftpPanel, collectDrop, enqueueDrop, type DropItem, type StageProgress, type SftpTarget } from "./components/SftpPanel";
 import { FilePreview, type PreviewRequest } from "./components/FilePreview";
 import { paneCwd } from "./utils/paneCwd";
-import { downloadDir as downloadDirPath } from "@tauri-apps/api/path";
+import { downloadDir as downloadDirPath, isAbsolute, join as joinPath } from "@tauri-apps/api/path";
 import { HighlightDialog, newHighlightRule } from "./components/HighlightEditor";
 import { sessionTargetSummary } from "./utils/sessionSummary";
 import { usePersistentUiState } from "./hooks/usePersistentUiState";
@@ -320,6 +320,7 @@ export const App: React.FC = () => {
   const settingsPane = settingsPaneId ? findLeaf(ws.root, settingsPaneId) : undefined;
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [xmodemDestination, setXmodemDestination] = useState<{ instanceId: string; path: string } | null>(null);
 
   // Refs for latest sync input routing without recreating terminal event handlers
   const wsRef = useRef(ws);
@@ -2671,6 +2672,19 @@ export const App: React.FC = () => {
 
   const { agentHookStatus, agentHooks, claudeContext } = useAgentHooks(setToast);
 
+  const startModemReceive = async (instanceId: string, protocol: "xmodem" | "ymodem", target: string | null) => {
+    try {
+      const settings = settingsRef.current;
+      if (protocol === "xmodem" && target && !(await isAbsolute(target))) {
+        target = await joinPath(settings.zmodemDownloadDir || await downloadDirPath(), target);
+      }
+      await backend.modemStart({ instanceId, protocol, send: false, target, conflict: sftpOf(settings).conflict });
+      setToast(t(protocol === "xmodem" ? "modem.waitSx" : "modem.waitSb"));
+    } catch (e) {
+      setToast(String(e));
+    }
+  };
+
   /** Terminal file transfers from the pane menu. */
   const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem" | "trzsz", send: boolean) => {
     const m = modemOf(settingsRef.current);
@@ -2700,13 +2714,12 @@ export const App: React.FC = () => {
       }
       // Receive: the user runs `sx file` / `sb files` on the remote.
       const dir = settingsRef.current.zmodemDownloadDir || null;
-      let target: string | null = dir;
       if (protocol === "xmodem") {
-        target = await backend.pickSavePath(t("modem.saveAs"), dir ? `${dir}\\received.bin` : "received.bin");
-        if (!target) return;
+        const path = await joinPath(dir || await downloadDirPath(), "received.bin");
+        setXmodemDestination({ instanceId: leaf.paneId, path });
+        return;
       }
-      await backend.modemStart({ instanceId: leaf.paneId, protocol, send: false, target });
-      setToast(t(protocol === "xmodem" ? "modem.waitSx" : "modem.waitSb"));
+      await startModemReceive(leaf.paneId, protocol, dir);
     } catch (e) {
       setToast(String(e));
     }
@@ -4131,11 +4144,26 @@ export const App: React.FC = () => {
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}
       />
+      {xmodemDestination && (
+        <XmodemDestinationDialog
+          key={xmodemDestination.instanceId}
+          defaultPath={xmodemDestination.path}
+          onCancel={() => setXmodemDestination(null)}
+          onStart={(path) => {
+            setXmodemDestination(null);
+            void startModemReceive(xmodemDestination.instanceId, "xmodem", path);
+          }}
+        />
+      )}
       <ZmodemDialog
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}
         downloadDir={settings.zmodemDownloadDir ?? ""}
+        conflictPolicy={sftpOf(settings).conflict}
+        autoAccept={settings.zmodemAutoAccept === true}
         onDownloadDirChange={(dir) => saveSettings({ ...settings, zmodemDownloadDir: dir })}
+        onAutoAcceptChange={(enabled) => saveSettings({ ...settings, zmodemAutoAccept: enabled })}
+        onConflictPolicyChange={(policy) => saveSettings({ ...settings, sftp: { ...sftpOf(settings), conflict: policy } })}
       />
       {zoomedGroupId && !desktopFullscreen && (
         <button type="button" className="zoom-indicator" onClick={() => setZoomedGroupId(null)}>

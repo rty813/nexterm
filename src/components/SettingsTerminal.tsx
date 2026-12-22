@@ -374,16 +374,56 @@ export const LogTransferSettings: React.FC<Props> = ({ draft, onChange }) => {
       </label>
       <p className="adv-hint">{t("lg.lineHint")}</p>
 
+      <h4 className="section-heading">{t("sftp.sharedTransferSettings")}</h4>
+      <div className="form-grid-2">
+        <label className="field">
+          <span>{t("sftp.conflictTitle")}</span>
+          <select className="text-input" value={sftp.conflict} onChange={(e) => setSftp({ conflict: e.target.value as typeof sftp.conflict })}>
+            {(["ask", "overwrite", "newer", "rename", "skip"] as const).map((v) => (
+              <option key={v} value={v}>{t(`sftp.conflict.${v}`)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="adv-hint">{t("modem.conflictHint")}</p>
+
       <h4 className="section-heading">{t("modem.section")}</h4>
-      <label className="field">
-        <span>{t("settingsModal.zmodemDir")}</span>
+      <div className="field">
+        <span><label htmlFor="zmodem-download-dir">{t("settingsModal.zmodemDir")}</label></span>
+        <div className="input-with-btn">
+          <input
+            id="zmodem-download-dir"
+            type="text"
+            className="text-input"
+            placeholder={t("zmodem.defaultDir")}
+            value={draft.zmodemDownloadDir ?? ""}
+            onChange={(e) => set({ zmodemDownloadDir: e.target.value })}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            title={t("zmodem.changeDefaultDir")}
+            aria-label={t("zmodem.changeDefaultDir")}
+            onClick={async () => {
+              const dir = await backend.pickDirectory(t("zmodem.changeDefaultDir"), draft.zmodemDownloadDir?.trim());
+              if (dir) set({ zmodemDownloadDir: dir });
+            }}
+          >
+            <FolderOpen size={14} />
+          </button>
+          <button type="button" className="btn-ghost btn-sm" disabled={!draft.zmodemDownloadDir} onClick={() => set({ zmodemDownloadDir: "" })}>
+            {t("zmodem.clearDir")}
+          </button>
+        </div>
+      </div>
+      <p className="adv-hint">{t("settingsModal.zmodemDirHint")}</p>
+      <label className="checkbox-row">
         <input
-          type="text"
-          className="text-input"
-          placeholder={t("zmodem.defaultDir")}
-          value={draft.zmodemDownloadDir ?? ""}
-          onChange={(e) => set({ zmodemDownloadDir: e.target.value })}
+          type="checkbox"
+          checked={draft.zmodemAutoAccept === true}
+          onChange={(e) => set({ zmodemAutoAccept: e.target.checked })}
         />
+        <span>{t("settingsModal.zmodemAutoAccept")}</span>
       </label>
       <div className="form-grid-3">
         <label className="field">
@@ -428,16 +468,6 @@ export const LogTransferSettings: React.FC<Props> = ({ draft, onChange }) => {
         <label className="field">
           <span>{t("sftp.concurrency")}</span>
           <NumberInput min={1} max={16} integer value={sftp.concurrency} onChange={(concurrency) => setSftp({ concurrency })} />
-        </label>
-        <label className="field">
-          <span>{t("sftp.conflictTitle")}</span>
-          <select className="text-input" value={sftp.conflict} onChange={(e) => setSftp({ conflict: e.target.value as typeof sftp.conflict })}>
-            {(["ask", "overwrite", "newer", "rename", "skip"] as const).map((v) => (
-              <option key={v} value={v}>
-                {t(`sftp.conflict.${v}`)}
-              </option>
-            ))}
-          </select>
         </label>
         <label className="field">
           <span>{t("sftp.protocol")}</span>

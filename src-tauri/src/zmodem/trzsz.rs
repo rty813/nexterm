@@ -3,6 +3,7 @@
 use super::{
     valid_receive_name, AskConflict, Direction, Progress, ReceiveTarget, Transfer, ZError, ZResult,
 };
+use crate::transfer::Policy;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use md5::{Digest, Md5};
@@ -357,7 +358,7 @@ impl Session<'_> {
         Ok(sent)
     }
 
-    fn download(&mut self, dir: &Path, ask: &mut AskConflict<'_>) -> ZResult<Vec<PathBuf>> {
+    fn download(&mut self, dir: &Path, conflict: Policy, ask: &mut AskConflict<'_>) -> ZResult<Vec<PathBuf>> {
         fs::create_dir_all(dir)?;
         let count = self.integer("NUM")?;
         if count > 1_000_000 {
@@ -401,7 +402,7 @@ impl Session<'_> {
                 continue;
             }
             let file_name = parts.last().unwrap().clone();
-            let target = ReceiveTarget::choose(&parent, file_name.clone(), ask)?;
+            let target = ReceiveTarget::choose(&parent, file_name.clone(), None, conflict, ask)?;
             // v1 has no per-file skip. Drain and verify it without creating a file.
             let mut temp = target
                 .as_ref()
@@ -511,6 +512,7 @@ pub fn run(
     request: Request,
     files: &[PathBuf],
     dir: &Path,
+    conflict: Policy,
     ask: &mut AskConflict<'_>,
 ) -> ZResult<Vec<PathBuf>> {
     let mut session = Session {
@@ -526,7 +528,7 @@ pub fn run(
             return Err(error("对方未接受 Base64 模式"));
         }
         match request.direction {
-            Direction::Receive => session.download(dir, ask),
+            Direction::Receive => session.download(dir, conflict, ask),
             Direction::Send => session.upload(files),
         }
     })();
@@ -623,7 +625,7 @@ mod tests {
             }
             let (mut io, out) = transfer(wire);
             let req = Request::parse(b"S:1.1.8").unwrap();
-            let result = run(&mut io, req, &[], dir.path(), &mut |path, _, _| {
+            let result = run(&mut io, req, &[], dir.path(), Policy::Newer, &mut |path, _, _| {
                 Ok(if path == old {
                     ConflictAnswer::Skip
                 } else {
@@ -658,7 +660,7 @@ mod tests {
         let (mut io, _out) = transfer(wire);
         let req = Request::parse(b"S:1.1.8").unwrap();
         assert!(matches!(
-            run(&mut io, req, &[], dir.path(), &mut |_, _, _| panic!()),
+            run(&mut io, req, &[], dir.path(), Policy::Ask, &mut |_, _, _| panic!()),
             Err(ZError::Protocol(_))
         ));
         let encoded = frame("DATA", b"oversize", "\n");
@@ -698,7 +700,7 @@ mod tests {
         let (mut io, out) = transfer(wire);
         let req = Request::parse(b"R:1.1.8").unwrap();
         assert_eq!(
-            run(&mut io, req, &files, dir.path(), &mut |_, _, _| panic!()).unwrap(),
+            run(&mut io, req, &files, dir.path(), Policy::Ask, &mut |_, _, _| panic!()).unwrap(),
             files
         );
         let chunks: Vec<_> = out

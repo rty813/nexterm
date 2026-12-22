@@ -24,6 +24,7 @@ use crate::ssh_conn::{spawn_ssh_session, SshLink};
 use crate::tcp_conn::spawn_tcp_session;
 use crate::telnet_conn::spawn_telnet_session;
 use crate::xymodem::{MError, ModemTransfer, Protocol};
+use crate::transfer::Policy;
 use crate::zmodem::{self, trzsz, Detector, Direction, Transfer};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -908,7 +909,9 @@ impl ConnectionManager {
     }
 
     /// Start the detected terminal transfer. Files for rz / trz, directory for sz / tsz.
-    pub fn zmodem_start(&self, instance_id: &str, files: Vec<PathBuf>, dir: Option<PathBuf>) -> Result<()> {
+    pub fn zmodem_start(
+        &self, instance_id: &str, files: Vec<PathBuf>, dir: Option<PathBuf>, conflict: Policy,
+    ) -> Result<()> {
         let (sink, control, label) = {
             let map = lock(&self.sessions);
             let entry = map
@@ -943,9 +946,9 @@ impl ConnectionManager {
             };
             let name = if trzsz.is_some() { "trzsz" } else { "ZModem" };
             let result = match (trzsz, direction) {
-                (Some(request), _) => trzsz::run(&mut transfer, request, &files, &dir, &mut ask),
-                (None, Direction::Receive) => transfer.receive(&dir, ask),
-                (None, Direction::Send) => transfer.send_files(&files, ask),
+                (Some(request), _) => trzsz::run(&mut transfer, request, &files, &dir, conflict, &mut ask),
+                (None, Direction::Receive) => transfer.receive(&dir, conflict, ask),
+                (None, Direction::Send) => transfer.send_files(&files, conflict, ask),
             };
             if result.is_err() && trzsz.is_none() {
                 transfer.abort();
@@ -1008,6 +1011,7 @@ impl ConnectionManager {
         target: Option<PathBuf>,
         command: Option<String>,
         packet_size: usize,
+        conflict: Policy,
     ) -> Result<()> {
         let (sink, control, label) = {
             let map = lock(&self.sessions);
@@ -1060,8 +1064,10 @@ impl ConnectionManager {
                 }),
                 packet_size,
             );
-            let result = transfer.run(protocol, send, &files, &target);
-            if matches!(result, Err(MError::Cancelled) | Err(MError::Timeout)) {
+            let result = transfer.run(protocol, send, &files, &target, conflict, &mut |path, suggested, can_overwrite| {
+                sink.ask_zmodem_conflict(&id, path, suggested, can_overwrite, &cancel)
+            });
+            if result.is_err() && !matches!(result, Err(MError::Closed | MError::RemoteCancelled)) {
                 transfer.abort();
             }
             let leftover = transfer.leftover();

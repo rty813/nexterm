@@ -639,8 +639,10 @@ export interface AppSettings {
   quickBar?: QuickBarSettings;
   /** Toolbar defaults applied (see DEFAULT_TOOLBAR_HIDDEN); missing on older settings. */
   toolbarLayout?: number;
-  /** Folder for files received over ZModem ("" = Downloads). */
+  /** Terminal download folder used when receiving sz files. */
   zmodemDownloadDir?: string;
+  /** Automatically accept sz receives into zmodemDownloadDir (or Downloads when empty). */
+  zmodemAutoAccept?: boolean;
   /** Show the line timestamp margin in new terminals. */
   showTimestamps?: boolean;
   /** Timestamps with milliseconds. */

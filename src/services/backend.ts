@@ -17,6 +17,7 @@ import type {
   AiOpenResult,
   AiControlMode,
   AppSettings,
+  SftpSettings,
   AppStateSnapshot,
   DiscoveryCandidate,
   ImportResult,
@@ -1125,9 +1126,9 @@ export const backend = {
     return invoke("inject_shell_integration", { instanceId });
   },
 
-  async zmodemStart(instanceId: string, files: string[], dir?: string | null): Promise<void> {
+  async zmodemStart(instanceId: string, files: string[], dir: string | null, conflict: SftpSettings["conflict"]): Promise<void> {
     if (!isTauriRuntime()) return;
-    await invoke("zmodem_start", { instanceId, files, dir: dir ?? null });
+    await invoke("zmodem_start", { instanceId, files, dir, conflict });
   },
 
   /**
@@ -1858,6 +1859,7 @@ export const backend = {
     target?: string | null;
     command?: string | null;
     packetSize?: number;
+    conflict?: SftpSettings["conflict"];
   }): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     await invoke("modem_start", {
@@ -1868,6 +1870,7 @@ export const backend = {
       target: opts.target ?? null,
       command: opts.command ?? null,
       packetSize: opts.packetSize ?? null,
+      conflict: opts.conflict ?? null,
     });
   },
 

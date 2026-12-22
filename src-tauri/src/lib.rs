@@ -709,6 +709,7 @@ fn modem_start(
     target: Option<String>,
     command: Option<String>,
     packet_size: Option<usize>,
+    conflict: Option<String>,
 ) -> Result<(), String> {
     let proto = match protocol.to_ascii_lowercase().as_str() {
         "xmodem" => crate::xymodem::Protocol::Xmodem,
@@ -725,6 +726,7 @@ fn modem_start(
             target.filter(|t| !t.trim().is_empty()).map(PathBuf::from),
             command,
             packet_size.unwrap_or(default_packet),
+            crate::transfer::Policy::parse(conflict.as_deref().unwrap_or_default()),
         )
         .map_err(|e| format!("{:#}", e))
 }
@@ -1127,12 +1129,14 @@ fn zmodem_start(
     instance_id: String,
     files: Vec<String>,
     dir: Option<String>,
+    conflict: Option<String>,
 ) -> Result<(), String> {
     ctx.connections
         .zmodem_start(
             &instance_id,
             files.into_iter().map(PathBuf::from).collect(),
             dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from),
+            crate::transfer::Policy::parse(conflict.as_deref().unwrap_or_default()),
         )
         .map_err(|e| format!("{:#}", e))
 }

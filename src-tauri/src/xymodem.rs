@@ -13,7 +13,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::zmodem::{crc16, file_name_of, file_size_of, unique_path, Progress};
+use crate::transfer::Policy;
+use crate::zmodem::{crc16, file_mtime_of, file_name_of, file_size_of, AskConflict, Progress, ReceiveTarget, ZError};
 
 const SOH: u8 = 0x01;
 const STX: u8 = 0x02;
@@ -62,6 +63,19 @@ impl std::fmt::Display for MError {
 impl From<std::io::Error> for MError {
     fn from(e: std::io::Error) -> Self {
         MError::Io(e)
+    }
+}
+
+impl From<ZError> for MError {
+    fn from(error: ZError) -> Self {
+        match error {
+            ZError::Timeout => Self::Timeout,
+            ZError::Cancelled => Self::Cancelled,
+            ZError::Closed => Self::Closed,
+            ZError::Remote(_) => Self::RemoteCancelled,
+            ZError::Protocol(message) => Self::Protocol(message),
+            ZError::Io(error) => Self::Io(error),
+        }
     }
 }
 
@@ -378,19 +392,28 @@ impl ModemTransfer {
         }
     }
 
-    /// Receive the data blocks of one file into `out`, starting with `first` (header byte).
+    /// Receive one file into a temporary file, or discard its data when skipping.
     /// `size`: exact length from a YMODEM header (trailing padding is cut), None for XMODEM.
+    #[allow(clippy::too_many_arguments)]
     fn receive_data(
         &mut self,
         mut header: u8,
         crc: bool,
-        out: &mut File,
+        target: Option<ReceiveTarget>,
         size: Option<u64>,
-        name: &str,
-        index: usize,
-        count: usize,
+        mut progress: Progress,
         ymodem: bool,
-    ) -> MResult<u64> {
+        ask: &mut AskConflict<'_>,
+    ) -> MResult<Option<PathBuf>> {
+        let mut temp = target
+            .as_ref()
+            .map(|target| tempfile::NamedTempFile::new_in(target.path.parent().unwrap()))
+            .transpose()?;
+        let mut discard = std::io::sink();
+        let out: &mut dyn Write = match &mut temp {
+            Some(file) => file.as_file_mut(),
+            None => &mut discard,
+        };
         let mut expected: u8 = 1;
         let mut written: u64 = 0;
         // XMODEM has no length: hold the last block back to strip its SUB padding.
@@ -417,22 +440,23 @@ impl ModemTransfer {
                         }
                         expected = expected.wrapping_add(1);
                         self.send(&[ACK]);
-                        let shown = written + pending.as_ref().map(|p| p.len() as u64).unwrap_or(0);
-                        self.report(
-                            Progress { file_name: name.to_string(), file_index: index, file_count: count, transferred: shown, total: size.unwrap_or(0) },
-                            false,
-                        );
+                        progress.transferred = written + pending.as_ref().map(|p| p.len() as u64).unwrap_or(0);
+                        self.report(progress.clone(), false);
                     }
                     // Our ACK got lost: the sender repeated the previous block.
-                    Some((num, _)) if num == expected.wrapping_sub(1) => self.send(&[ACK]),
+                    Some((num, _)) if num == expected.wrapping_sub(1) => {
+                        self.send(&[ACK]);
+                        // The sender can repeat the YMODEM header while a conflict is open.
+                        if ymodem && num == 0 && written == 0 && pending.is_none() {
+                            self.send(&[CRC]);
+                        }
+                    }
                     Some((num, _)) => {
-                        self.abort();
                         return Err(MError::Protocol(format!("数据块序号错误：期望 {}，收到 {}", expected, num)));
                     }
                     None => {
                         errors += 1;
                         if errors > MAX_RETRIES {
-                            self.abort();
                             return Err(MError::Protocol("数据块校验连续失败".into()));
                         }
                         self.purge();
@@ -445,7 +469,6 @@ impl ModemTransfer {
                         eot_seen = true;
                         self.send(&[NAK]);
                     } else {
-                        self.send(&[ACK]);
                         break;
                     }
                 }
@@ -461,34 +484,43 @@ impl ModemTransfer {
             out.write_all(&last)?;
             written += last.len() as u64;
         }
+        if let Some(expected) = size {
+            if written != expected {
+                return Err(MError::Protocol(format!("文件长度不符：预期 {} 字节，收到 {} 字节", expected, written)));
+            }
+        }
         out.flush()?;
-        self.report(
-            Progress { file_name: name.to_string(), file_index: index, file_count: count, transferred: written, total: size.unwrap_or(written) },
-            true,
-        );
-        Ok(written)
+        let saved = match (target, temp) {
+            (Some(target), Some(file)) => target.save(file, ask)?,
+            _ => None,
+        };
+        self.send(&[ACK]);
+        progress.transferred = written;
+        progress.total = size.unwrap_or(written);
+        self.report(progress, true);
+        Ok(saved)
     }
 
     /// XMODEM: receive one file to `path` (`sx file` on the remote).
-    pub fn receive_xmodem(&mut self, path: &Path) -> MResult<Vec<PathBuf>> {
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    fn receive_xmodem(&mut self, path: &Path, conflict: Policy, ask: &mut AskConflict<'_>) -> MResult<Vec<PathBuf>> {
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| MError::Protocol("无效的接收文件名".into()))?;
+        let dir = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let target = ReceiveTarget::choose(dir, name.to_owned(), None, conflict, ask)?;
+        let progress = Progress {
+            file_name: target.as_ref().map_or_else(|| name.to_owned(), |target| target.path.file_name().unwrap().to_string_lossy().into_owned()),
+            file_index: 1, file_count: 1, transferred: 0, total: 0,
+        };
+        self.report(progress.clone(), true);
         let (header, crc) = self.request_start()?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut out = File::create(path)?;
-        let res = self.receive_data(header, crc, &mut out, None, &name, 1, 1, false);
-        if res.is_err() {
-            drop(out);
-            let _ = std::fs::remove_file(path);
-        }
-        res.map(|_| vec![path.to_path_buf()])
+        Ok(self.receive_data(header, crc, target, None, progress, false, ask)?.into_iter().collect())
     }
 
     /// YMODEM batch: receive files into `dir` (`sb files...` on the remote).
-    pub fn receive_ymodem(&mut self, dir: &Path) -> MResult<Vec<PathBuf>> {
+    fn receive_ymodem(&mut self, dir: &Path, conflict: Policy, ask: &mut AskConflict<'_>) -> MResult<Vec<PathBuf>> {
         std::fs::create_dir_all(dir)?;
         let mut saved = Vec::new();
+        let mut index = 0;
         loop {
             let (header, crc) = self.request_start()?;
             if header == EOT {
@@ -501,7 +533,6 @@ impl ModemTransfer {
                 continue;
             };
             if num != 0 {
-                self.abort();
                 return Err(MError::Protocol("缺少 YMODEM 文件头（对方可能在用 XMODEM 发送）".into()));
             }
             // Empty file name ends the batch.
@@ -511,9 +542,15 @@ impl ModemTransfer {
             }
             let name = file_name_of(&info);
             let size = file_size_of(&info);
-            let path = unique_path(dir, &name);
-            let mut out = File::create(&path)?;
+            // Acknowledge the header so the sender waits for the data request during a prompt.
             self.send(&[ACK]);
+            let target = ReceiveTarget::choose(dir, name.clone(), file_mtime_of(&info), conflict, ask)?;
+            index += 1;
+            let progress = Progress {
+                file_name: target.as_ref().map_or(name, |target| target.path.file_name().unwrap().to_string_lossy().into_owned()),
+                file_index: index, file_count: 0, transferred: 0, total: size,
+            };
+            self.report(progress.clone(), true);
             self.send(&[CRC]);
             let first = loop {
                 match self.next(BLOCK_TIMEOUT)? {
@@ -524,27 +561,23 @@ impl ModemTransfer {
             };
             // A size of 0 in the header can also mean "unknown": then keep what arrives.
             let limit = if size > 0 { Some(size) } else { None };
-            let res = self.receive_data(first, true, &mut out, limit, &name, saved.len() + 1, 0, true);
-            drop(out);
-            match res {
-                Ok(_) => saved.push(path),
-                Err(e) => {
-                    let _ = std::fs::remove_file(&path);
-                    return Err(e);
-                }
+            if let Some(path) = self.receive_data(first, true, target, limit, progress, true, ask)? {
+                saved.push(path);
             }
         }
     }
 
-    pub fn run(&mut self, protocol: Protocol, send: bool, files: &[PathBuf], target: &Path) -> MResult<Vec<PathBuf>> {
+    pub fn run(
+        &mut self, protocol: Protocol, send: bool, files: &[PathBuf], target: &Path, conflict: Policy, ask: &mut AskConflict<'_>,
+    ) -> MResult<Vec<PathBuf>> {
         match (protocol, send) {
             (Protocol::Xmodem, true) => {
                 let file = files.first().ok_or_else(|| MError::Protocol("没有要发送的文件".into()))?;
                 self.send_xmodem(file).map(|_| vec![file.clone()])
             }
             (Protocol::Ymodem, true) => self.send_ymodem(files).map(|_| files.to_vec()),
-            (Protocol::Xmodem, false) => self.receive_xmodem(target),
-            (Protocol::Ymodem, false) => self.receive_ymodem(target),
+            (Protocol::Xmodem, false) => self.receive_xmodem(target, conflict, ask),
+            (Protocol::Ymodem, false) => self.receive_ymodem(target, conflict, ask),
         }
     }
 }
@@ -602,12 +635,48 @@ mod tests {
             let (mut s, mut r) = pair(packet);
             let dst = tmp.join(format!("out-{}.bin", packet));
             let dst2 = dst.clone();
-            let recv = std::thread::spawn(move || r.receive_xmodem(&dst2).map_err(|e| e.to_string()));
+            let recv = std::thread::spawn(move || r.receive_xmodem(&dst2, Policy::Ask, &mut |_, _, _| panic!("unexpected conflict")).map_err(|e| e.to_string()));
             s.send_xmodem(&tmp.join("a.bin")).expect("send");
             recv.join().unwrap().expect("receive");
             assert_eq!(std::fs::read(&dst).unwrap(), data);
         }
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn xmodem_failed_overwrite_keeps_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("existing.bin");
+        std::fs::write(&dest, b"existing").unwrap();
+        let mut wire = ModemTransfer::packet(1, b"incoming", 128, true, SUB);
+        wire.extend([CAN, CAN]);
+        let (_tx, rx) = mpsc::channel();
+        let mut receiver = ModemTransfer::new(rx, wire, Box::new(|_| {}), Arc::default(), Box::new(|_| {}), 128);
+        let result = receiver.receive_xmodem(&dest, Policy::Overwrite, &mut |_, _, _| panic!("unexpected conflict"));
+        assert!(matches!(result, Err(MError::RemoteCancelled)));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"existing");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn ymodem_skip_drains_file_and_continues_the_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("first.bin");
+        std::fs::write(&dest, b"existing").unwrap();
+        let mut wire = Vec::new();
+        for name in ["first.bin", "second.bin"] {
+            let info = format!("{name}\x008");
+            wire.extend(ModemTransfer::packet(0, info.as_bytes(), 128, true, 0));
+            wire.extend(ModemTransfer::packet(1, b"incoming", 128, true, SUB));
+            wire.extend([EOT, EOT]);
+        }
+        wire.extend(ModemTransfer::packet(0, &[], 128, true, 0));
+        let (_tx, rx) = mpsc::channel();
+        let mut receiver = ModemTransfer::new(rx, wire, Box::new(|_| {}), Arc::default(), Box::new(|_| {}), 128);
+        let saved = receiver.receive_ymodem(dir.path(), Policy::Skip, &mut |_, _, _| panic!("unexpected conflict")).unwrap();
+        assert_eq!(saved, [dir.path().join("second.bin")]);
+        assert_eq!(std::fs::read(&saved[0]).unwrap(), b"incoming");
+        assert_eq!(std::fs::read(dest).unwrap(), b"existing");
     }
 
     #[test]
@@ -623,7 +692,7 @@ mod tests {
         std::fs::write(src.join("b.txt"), b"hello").unwrap();
         let (mut s, mut r) = pair(1024);
         let dst2 = dst.clone();
-        let recv = std::thread::spawn(move || r.receive_ymodem(&dst2).map_err(|e| e.to_string()));
+        let recv = std::thread::spawn(move || r.receive_ymodem(&dst2, Policy::Ask, &mut |_, _, _| panic!("unexpected conflict")).map_err(|e| e.to_string()));
         s.send_ymodem(&[src.join("a.bin"), src.join("b.txt")]).expect("send");
         let saved = recv.join().unwrap().expect("receive");
         assert_eq!(saved.len(), 2);
