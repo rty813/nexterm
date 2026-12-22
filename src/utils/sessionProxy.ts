@@ -5,6 +5,10 @@ export interface ProxyDraft {
   proxyProfileId?: string;
 }
 
+export function proxyEndpoint(profile: ProxyProfileSummary): string {
+  return `${profile.kind.toUpperCase()} · ${profile.host}:${profile.port}`;
+}
+
 export function initialProxy(session?: Pick<SessionConfig, "proxy" | "proxyProfileId"> | null): ProxyDraft {
   return {
     proxy: session?.proxy

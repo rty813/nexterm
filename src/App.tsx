@@ -77,6 +77,7 @@ import { Bot as HubIcon } from "lucide-react";
 import { applyPaneSessionEdits, findSavedLogin, loginPatch, paneFormSession, hasSavedLogin, hasSavedPassword, rememberPaneLogin, savePaneProfile } from "./utils/paneSession";
 import { SessionManager } from "./components/SessionManager";
 import { CredentialManager } from "./components/CredentialManager";
+import { ProxyManager } from "./components/ProxyManager";
 import { ImportModal } from "./components/ImportModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { LockOverlay } from "./components/LockOverlay";
@@ -1854,6 +1855,9 @@ export const App: React.FC = () => {
       case "view.credentials":
         setCredentialsOpen(true);
         return true;
+      case "view.proxyManager":
+        setProxyManagerOpen(true);
+        return true;
       case "view.portForward":
         toggleTool("forward");
         return true;
@@ -3044,6 +3048,7 @@ export const App: React.FC = () => {
   };
 
   const [managerOpen, setManagerOpen] = useState(false);
+  const [proxyManagerOpen, setProxyManagerOpen] = useState(false);
   /** true: the manager as is; an object: started from a pane's prompt on a new OneKey. */
   const [credentialsOpen, setCredentialsOpen] = useState<boolean | { paneId: string; name: string }>(false);
   /** A OneKey added from a pane's prompt: a session limited to some OneKeys gets it too. */
@@ -3464,6 +3469,7 @@ export const App: React.FC = () => {
         onDeleteSession={(s) => void handleDeleteSession(s)}
         onOpenManager={openSessionManager}
         onOpenCredentials={() => setCredentialsOpen(true)}
+        onOpenProxyManager={() => setProxyManagerOpen(true)}
         onNewSessionInGroup={(group) => setSessionModalState({ open: true, editing: null, group })}
         onRelocateGroup={relocateGroup}
         onMoveGroup={setMovingGroup}
@@ -3895,6 +3901,8 @@ export const App: React.FC = () => {
           extraGroups={createdFolders}
         />
       )}
+
+      {proxyManagerOpen && <ProxyManager onClose={() => setProxyManagerOpen(false)} />}
 
       {importModalOpen && (
         <ImportModal

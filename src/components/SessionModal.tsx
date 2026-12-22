@@ -18,7 +18,8 @@ import { FilesBackendIcon } from "./ProtocolBadge";
 import { DB_ENGINE_LABELS, DEFAULT_DB, dbDefaultPort, dbFallbackLabel } from "../utils/dbSession";
 import { useCloseGuard } from "./useCloseGuard";
 import { PasswordInput } from "./PasswordInput";
-import { ProxyProfileManager, SessionProxy } from "./SessionProxy";
+import { SessionProxy } from "./SessionProxy";
+import { ProxyManager } from "./ProxyManager";
 import { initialProxy, proxyIssue, takesProxy } from "../utils/sessionProxy";
 import { useProxyProfiles } from "../services/proxyProfiles";
 import { CredentialManager } from "./CredentialManager";
@@ -1368,7 +1369,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
     </div>
     {/* A sibling, not a child: its form and backdrop must not act on this one. */}
     {proxyManager && (
-      <ProxyProfileManager profiles={profiles} seed={proxyManager.seed} onClose={() => setProxyManager(null)}
+      <ProxyManager profiles={profiles} seed={proxyManager.seed} onClose={() => setProxyManager(null)}
         onUse={(proxyProfileId) => {
           setAdvanced((a) => ({ ...a, proxyProfileId }));
           setProxyManager(null);

@@ -4892,20 +4892,6 @@ html.ctxmenu-host #root {
 .proxy-picker button {
   flex-shrink: 0;
 }
-.proxy-profile-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 10px;
-}
-.proxy-profile-row > div {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.proxy-profile-row .adv-hint {
-  margin-top: 3px;
-}
 @media (max-width: 720px) {
   .proto-picker {
     grid-template-columns: repeat(4, 1fr);
@@ -5253,6 +5239,28 @@ html.ctxmenu-host #root {
 .qm-footer .btn-ghost:not(.btn-sm) {
   min-width: 72px;
 }
+.proxy-manager .qm-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.proxy-manager .qm-item:hover {
+  background: var(--bg-hover);
+}
+.proxy-manager .qm-item.selected {
+  background: var(--bg-selected);
+}
+.proxy-manager-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 @media (max-width: 720px) {
   .qm-list-pane {
     width: 200px;
@@ -5260,6 +5268,19 @@ html.ctxmenu-host #root {
   .qm-group-actions .btn-xs {
     font-size: 0;
     gap: 0;
+  }
+}
+@media (max-width: 620px) {
+  .proxy-manager .qm-body {
+    flex-direction: column;
+  }
+  .proxy-manager .qm-list-pane {
+    width: 100%;
+    max-height: 145px;
+  }
+  .proxy-manager .qm-footer {
+    flex-wrap: wrap;
+    gap: 8px;
   }
 }
 

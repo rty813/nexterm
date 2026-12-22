@@ -18,7 +18,7 @@ Use the two buttons in the upper left to toggle either sidebar. By default, `Ctr
 - **Resize panels.** Drag a divider to adjust the width or height. Double-click a horizontal divider to give adjacent groups equal height.
 - **Restore icons or reset the layout.** Right-click an activity bar icon to hide it. Use **…** at the bottom of the activity bar to restore hidden icons or reset the layout.
 
-Use **…** in a panel header to arrange groups and change their positions. In the sessions panel, this menu also opens the session and credential managers.
+Use **…** in a panel header to arrange groups and change their positions. In the sessions panel, this menu also opens the session, credential, and proxy managers.
 
 File transfers, recordings and sender jobs keep running when you switch or hide panels. Dots on activity bar icons indicate active jobs or alerts. Open the corresponding panel to stop a job.
 

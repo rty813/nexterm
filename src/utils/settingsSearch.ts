@@ -59,7 +59,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "settingsModal.closeAction",
     "update.section",
     "update.checkAtStartup",
-    "proxyProfiles.title",
     "httpProxy.section",
     "httpProxy.mode",
     "httpProxy.url",
