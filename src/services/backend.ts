@@ -1157,6 +1157,10 @@ export const backend = {
     await invoke("zmodem_unstage", { token }).catch(() => undefined);
   },
 
+  async serverStatsStop(instanceId: string, overview: boolean): Promise<void> {
+    if (isTauriRuntime()) await invoke("server_stats_stop", { instanceId, overview });
+  },
+
   /** Raw /proc + df sample of the SSH host behind a pane (parsed by utils/serverStats.ts). */
   async serverStatsSample(instanceId: string): Promise<string> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");

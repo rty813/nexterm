@@ -122,8 +122,8 @@ pub fn gpu_script() -> String {
 }
 
 /// Raw NVIDIA GPU snapshot on an SSH host.
-pub async fn gpu(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&gpu_script()).await
+pub async fn gpu(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &gpu_script()).await
 }
 
 /// Logged-in users (`who`) and the latest logins (`last`).
@@ -213,8 +213,8 @@ exit 0
 "#;
 
 /// Raw sample of the SSH connection behind a pane.
-pub async fn sample(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&script()).await
+pub async fn sample(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::overview(link, pane, &script()).await
 }
 
 /// Android: the same /proc sections (toybox sh runs the script; /proc/stat is hidden from
@@ -224,8 +224,8 @@ pub async fn sample_adb(device: &crate::adb::AdbDevice) -> anyhow::Result<String
 }
 
 /// Raw process list on an SSH host.
-pub async fn processes(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&processes_script()).await
+pub async fn processes(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &processes_script()).await
 }
 
 /// Raw process list on an ADB device.
@@ -234,8 +234,8 @@ pub async fn processes_adb(device: &crate::adb::AdbDevice) -> anyhow::Result<Str
 }
 
 /// Raw Docker container / stats / image snapshot on an SSH host.
-pub async fn docker(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&docker_script()).await
+pub async fn docker(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &docker_script()).await
 }
 
 pub fn adb_script() -> String {
@@ -268,18 +268,18 @@ pub fn logins_script() -> String {
 }
 
 /// Raw listening-port table on an SSH host.
-pub async fn ports(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&ports_script()).await
+pub async fn ports(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &ports_script()).await
 }
 
 /// Raw systemd unit list on an SSH host.
-pub async fn services(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&services_script()).await
+pub async fn services(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &services_script()).await
 }
 
 /// Raw `who` / `last` output on an SSH host.
-pub async fn logins(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&logins_script()).await
+pub async fn logins(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &logins_script()).await
 }
 
 /// systemd unit names only: letters, digits and `@ . _ - :` (a template instance like `getty@tty1.service`).
@@ -445,8 +445,8 @@ pub fn compose_script() -> String {
 }
 
 /// Raw Compose project overview on an SSH host.
-pub async fn compose(link: &crate::ssh_conn::SshLink) -> anyhow::Result<String> {
-    link.exec_output(&compose_script()).await
+pub async fn compose(link: &crate::ssh_conn::SshLink, pane: &str) -> anyhow::Result<String> {
+    crate::ssh_monitor::snapshot(link, pane, &compose_script()).await
 }
 
 /// Compose project names: the same rule Compose itself uses (lowercase letters, digits, `-` and `_`).

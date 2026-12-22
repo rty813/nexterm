@@ -58,6 +58,7 @@ pub mod sftp;
 mod sftp_sync;
 pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
+mod ssh_monitor;
 pub mod storage;
 mod local_secrets;
 pub mod storage_location;
@@ -1468,15 +1469,23 @@ async fn sftp_edit_start(
         .map_err(|e| format!("{:#}", e))
 }
 
-/// Raw resource sample (/proc + df) of the SSH host behind a pane, on an exec channel of
-/// its existing connection. Parsed by the frontend (utils/serverStats.ts).
+/// Release only the calling pane's reader. ADB has no persistent channel.
+#[tauri::command]
+async fn server_stats_stop(ctx: State<'_, AppContext>, instance_id: String, overview: bool) -> Result<(), String> {
+    if let Ok(link) = ctx.connections.ssh_link(&instance_id) {
+        link.monitor.stop(&instance_id, overview).await;
+    }
+    Ok(())
+}
+
+/// Raw resource sample (/proc + df) on the connection's persistent monitor channel.
 #[tauri::command]
 async fn server_stats_sample(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
     if let Ok(device) = ctx.connections.adb_device(&instance_id) {
         return crate::server_stats::sample_adb(&device).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::sample(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::sample(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Raw process listing of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts).
@@ -1486,7 +1495,7 @@ async fn server_stats_processes(ctx: State<'_, AppContext>, instance_id: String)
         return crate::server_stats::processes_adb(&device).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::processes(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::processes(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Raw Docker container / stats / image snapshot of the SSH host behind a pane.
@@ -1496,7 +1505,7 @@ async fn server_stats_docker(ctx: State<'_, AppContext>, instance_id: String) ->
         return Ok("@@docker_status not_installed\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::docker(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::docker(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Listening ports (with owning process) of the SSH host behind a pane.
@@ -1506,7 +1515,7 @@ async fn server_stats_ports(ctx: State<'_, AppContext>, instance_id: String) -> 
         return Ok("@@ports_mode none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::ports(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::ports(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// systemd service units of the SSH host behind a pane.
@@ -1516,7 +1525,7 @@ async fn server_stats_services(ctx: State<'_, AppContext>, instance_id: String) 
         return Ok("@@systemd none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::services(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::services(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// One systemd action (start / stop / restart / reload / enable / disable / status) on a service.
@@ -1543,7 +1552,7 @@ async fn server_stats_hardware(ctx: State<'_, AppContext>, instance_id: String) 
         return device.exec_output(&script).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    link.exec_output(&script).await.map_err(|e| format!("{:#}", e))
+    crate::ssh_monitor::snapshot(&link, &instance_id, &script).await.map_err(|e| format!("{:#}", e))
 }
 
 /// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
@@ -1553,7 +1562,7 @@ async fn server_stats_gpu(ctx: State<'_, AppContext>, instance_id: String) -> Re
         return Ok("@@gpu_status none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::gpu(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::gpu(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Logged-in users and recent logins of the SSH host behind a pane.
@@ -1563,7 +1572,7 @@ async fn server_stats_logins(ctx: State<'_, AppContext>, instance_id: String) ->
         return Ok("@@who\n@@last\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::logins(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::logins(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Docker Compose projects (with their containers) of the SSH host behind a pane.
@@ -1573,7 +1582,7 @@ async fn server_stats_compose(ctx: State<'_, AppContext>, instance_id: String) -
         return Ok("@@compose_status not_installed\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::compose(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::compose(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// One Compose operation (up / down / restart / pull …) on a project of the SSH host behind a pane.
@@ -2788,6 +2797,7 @@ pub fn run() {
             tunnel_start,
             tunnel_stop,
             server_stats_sample,
+            server_stats_stop,
             server_stats_processes,
             server_stats_docker,
             server_stats_process_action,

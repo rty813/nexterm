@@ -127,6 +127,7 @@ import {
   togglePanel, toggleSide, zoomLayout, type Side as DockSide,
 } from "./utils/sidebarLayout";
 import { useMonitorAlerts } from "./hooks/useMonitorAlerts";
+import { setMonitorInterval } from "./services/serverMonitor";
 import { CommandPalette, type PalettePluginSession, type PaletteTab } from "./components/CommandPalette";
 import { ProtocolBadge } from "./components/ProtocolBadge";
 import {
@@ -1068,6 +1069,8 @@ export const App: React.FC = () => {
   const monitorTargets = [...forwardTargets, ...adbTargets];
   const alertTarget =
     monitorTargets.find((x) => x.paneId === activeLeaf?.paneId) ?? monitorTargets[0] ?? null;
+  // Alerts can be the only subscriber before the dock has ever been opened.
+  useEffect(() => setMonitorInterval(ui.monitorIntervalMs), [ui.monitorIntervalMs]);
   const monitorAlertLevel = useMonitorAlerts(
     alertTarget?.paneId ?? null,
     alertTarget?.title ?? "",

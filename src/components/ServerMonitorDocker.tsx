@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMonitorPolling } from "../hooks/useServerMonitor";
+import React, { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { useMonitorSnapshot } from "../hooks/useServerMonitor";
+import { useMonitorAction } from "../hooks/useMonitorActions";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { CirclePause, CirclePlay, Locate, MoreHorizontal, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
@@ -16,7 +17,6 @@ import {
   type DockerContainer,
   type DockerImage,
   type DockerNetwork,
-  type DockerSnapshot,
   type DockerVolume,
 } from "../utils/serverStats";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
@@ -25,9 +25,6 @@ import { ComposeView } from "./ServerMonitorExtras";
 import type { ServiceLinks } from "../services/serviceLinks";
 import { containerEndpoints, firstContainerIp, guessContainer, parseContainerPorts } from "../utils/serviceGuess";
 import { serviceMenuItems } from "./serviceMenu";
-
-type DockerSubTab = "containers" | "images" | "networks" | "volumes" | "compose";
-
 
 function dockerDotClass(state: string): string {
   if (state === "running") return "ok";
@@ -46,77 +43,34 @@ function diskUsageLabel(type: string, t: TFunction): string {
 export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: ServiceLinks }> = ({ paneId, intervalMs, links }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
-  const [snapshot, setSnapshot] = useState<DockerSnapshot | null>(null);
-  const [subTab, setSubTab] = useState<DockerSubTab>("containers");
+  const { busy, note, revision, begin, finish, setNote, subTab, setSubTab } = useMonitorAction("docker");
   const [query, setQuery] = useState("");
   const [onlyRunning, setOnlyRunning] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const seqRef = useRef(0);
-  const inFlightRef = useRef(false);
-  const okRef = useRef(false);
-
-  const refresh = useCallback(
-    async (silent = false) => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      const mine = ++seqRef.current;
-      if (!silent) setLoading(true);
-      try {
-        const raw = await backend.serverStatsDocker(paneId);
-        if (mine !== seqRef.current) return;
-        const parsed = parseDockerSnapshot(raw);
-        okRef.current = parsed.status === "ok";
-        setSnapshot(parsed);
-        setError("");
-      } catch (e) {
-        if (mine === seqRef.current) setError(String(e));
-      } finally {
-        if (mine === seqRef.current) {
-          inFlightRef.current = false;
-          setLoading(false);
-        }
-      }
-    },
-    [paneId]
+  useLayoutEffect(() => setExpandedId(null), [paneId]);
+  // Compose owns the detail channel while its tab is selected.
+  const { value: snapshot, error, loading, refresh } = useMonitorSnapshot(
+    paneId,
+    async () => parseDockerSnapshot(await backend.serverStatsDocker(paneId)),
+    intervalMs,
+    { enabled: subTab !== "compose", canPoll: (data) => data.status === "ok", revision }
   );
-
-  useEffect(() => {
-    seqRef.current++;
-    inFlightRef.current = false;
-    okRef.current = false;
-    setSnapshot(null);
-    setError("");
-    setNote(null);
-    setExpandedId(null);
-    setLoading(false);
-    return () => {
-      seqRef.current++;
-      inFlightRef.current = false;
-    };
-  }, [paneId, refresh]);
-
-  useMonitorPolling(paneId, refresh, intervalMs, okRef);
 
   /** Run one Docker operation and report its output, then re-read the snapshot. */
   const run = useCallback(
     async (kind: string, target: string, force: boolean, label: string) => {
-      setBusy(true);
+      if (!begin()) return;
       try {
         const out = await backend.serverStatsDockerAction(paneId, kind, target, force);
         const text = out.trim();
         setNote({ text: text ? `${label}: ${text}` : `${label} ✓`, error: false });
-        await refresh(true);
       } catch (e) {
         setNote({ text: `${label}: ${String(e)}`, error: true });
       } finally {
-        setBusy(false);
+        finish();
       }
     },
-    [paneId, refresh]
+    [paneId, begin, finish, setNote]
   );
 
   const askThen = useCallback(
@@ -163,24 +117,25 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
     const items: MenuItem[] = [
       ...linkItems(c),
       running
-        ? { label: t("monitor.dockerStop"), onClick: () => void run("container_stop", c.id, false, t("monitor.dockerStop")) }
-        : { label: t("monitor.dockerStart"), onClick: () => void run("container_start", c.id, false, t("monitor.dockerStart")) },
-      { label: t("monitor.dockerRestart"), onClick: () => void run("container_restart", c.id, false, t("monitor.dockerRestart")) },
+        ? { label: t("monitor.dockerStop"), disabled: busy, onClick: () => void run("container_stop", c.id, false, t("monitor.dockerStop")) }
+        : { label: t("monitor.dockerStart"), disabled: busy, onClick: () => void run("container_start", c.id, false, t("monitor.dockerStart")) },
+      { label: t("monitor.dockerRestart"), disabled: busy, onClick: () => void run("container_restart", c.id, false, t("monitor.dockerRestart")) },
       paused
-        ? { label: t("monitor.dockerUnpause"), onClick: () => void run("container_unpause", c.id, false, t("monitor.dockerUnpause")) }
-        : { label: t("monitor.dockerPause"), disabled: !running, onClick: () => void run("container_pause", c.id, false, t("monitor.dockerPause")) },
-      { label: t("monitor.dockerKill"), danger: true, disabled: !running, onClick: () => void run("container_kill", c.id, false, t("monitor.dockerKill")) },
+        ? { label: t("monitor.dockerUnpause"), disabled: busy, onClick: () => void run("container_unpause", c.id, false, t("monitor.dockerUnpause")) }
+        : { label: t("monitor.dockerPause"), disabled: busy || !running, onClick: () => void run("container_pause", c.id, false, t("monitor.dockerPause")) },
+      { label: t("monitor.dockerKill"), danger: true, disabled: busy || !running, onClick: () => void run("container_kill", c.id, false, t("monitor.dockerKill")) },
       { type: "separator" },
       {
         label: t("monitor.dockerRemove"),
         danger: true,
-        disabled: !containerCanRemove(c) || running,
+        disabled: busy || !containerCanRemove(c) || running,
         onClick: () =>
           void askThen(t("monitor.dockerRemoveConfirm", { name: c.name || c.shortId }), "container_rm", c.id, false, t("monitor.dockerRemove")),
       },
       {
         label: t("monitor.dockerRemoveForce"),
         danger: true,
+        disabled: busy,
         onClick: () =>
           void askThen(t("monitor.dockerRemoveForceConfirm", { name: c.name || c.shortId }), "container_rm", c.id, true, t("monitor.dockerRemoveForce")),
       },
@@ -198,11 +153,13 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
       {
         label: t("monitor.dockerRemove"),
         danger: true,
+        disabled: busy,
         onClick: () => void askThen(t("monitor.dockerRemoveImageConfirm", { name: ref }), "image_rm", ref, false, t("monitor.dockerRemove")),
       },
       {
         label: t("monitor.dockerRemoveForce"),
         danger: true,
+        disabled: busy,
         onClick: () => void askThen(t("monitor.dockerRemoveImageConfirm", { name: ref }), "image_rm", ref, true, t("monitor.dockerRemoveForce")),
       },
       { type: "separator" },
@@ -217,7 +174,7 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
       {
         label: builtin ? t("monitor.dockerBuiltinNetwork") : t("monitor.dockerRemove"),
         danger: !builtin,
-        disabled: builtin,
+        disabled: busy || builtin,
         onClick: () => void askThen(t("monitor.dockerRemoveNetworkConfirm", { name: n.name }), "network_rm", n.id, false, t("monitor.dockerRemove")),
       },
       { type: "separator" },
@@ -231,6 +188,7 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
       {
         label: t("monitor.dockerRemove"),
         danger: true,
+        disabled: busy,
         onClick: () => void askThen(t("monitor.dockerRemoveVolumeConfirm", { name: v.name }), "volume_rm", v.name, false, t("monitor.dockerRemove")),
       },
       { type: "separator" },
@@ -253,48 +211,50 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
     const prune = (kind: string, label: string, message: string) =>
       void askThen(message, kind, "", false, label);
     openMenu(e, [
-      { label: t("monitor.dockerPruneContainers"), onClick: () => prune("prune_containers", t("monitor.dockerPruneContainers"), t("monitor.dockerPruneConfirm")) },
-      { label: t("monitor.dockerPruneImages"), onClick: () => prune("prune_images", t("monitor.dockerPruneImages"), t("monitor.dockerPruneConfirm")) },
-      { label: t("monitor.dockerPruneImagesAll"), onClick: () => prune("prune_images_all", t("monitor.dockerPruneImagesAll"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneContainers"), disabled: busy, onClick: () => prune("prune_containers", t("monitor.dockerPruneContainers"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneImages"), disabled: busy, onClick: () => prune("prune_images", t("monitor.dockerPruneImages"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneImagesAll"), disabled: busy, onClick: () => prune("prune_images_all", t("monitor.dockerPruneImagesAll"), t("monitor.dockerPruneConfirm")) },
       { type: "separator" },
-      { label: t("monitor.dockerPruneVolumes"), danger: true, onClick: () => prune("prune_volumes", t("monitor.dockerPruneVolumes"), t("monitor.dockerPruneConfirm")) },
-      { label: t("monitor.dockerPruneNetworks"), onClick: () => prune("prune_networks", t("monitor.dockerPruneNetworks"), t("monitor.dockerPruneConfirm")) },
-      { label: t("monitor.dockerPruneBuildCache"), onClick: () => prune("prune_build_cache", t("monitor.dockerPruneBuildCache"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneVolumes"), danger: true, disabled: busy, onClick: () => prune("prune_volumes", t("monitor.dockerPruneVolumes"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneNetworks"), disabled: busy, onClick: () => prune("prune_networks", t("monitor.dockerPruneNetworks"), t("monitor.dockerPruneConfirm")) },
+      { label: t("monitor.dockerPruneBuildCache"), disabled: busy, onClick: () => prune("prune_build_cache", t("monitor.dockerPruneBuildCache"), t("monitor.dockerPruneConfirm")) },
     ]);
   };
 
   return (
     <div className="mon-subview">
-      <div className="mon-tools">
-        <input
-          className="text-input input-sm"
-          placeholder={t("monitor.dockerFilter")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button type="button" className="icon-btn-xs" title={t("monitor.refresh")} onClick={() => void refresh(false)} disabled={loading || busy}>
-          <RefreshCw size={13} className={loading || busy ? "spin" : ""} />
-        </button>
-        <button type="button" className="icon-btn-xs" title={t("monitor.dockerPrune")} onClick={pruneMenu} disabled={busy || snapshot?.status !== "ok"}>
-          <Trash2 size={13} />
-        </button>
-      </div>
-      {error && <p className="adv-hint">{error}</p>}
+      {subTab !== "compose" && (
+        <div className="mon-tools">
+          <input
+            className="text-input input-sm"
+            placeholder={t("monitor.dockerFilter")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button type="button" className="icon-btn-xs" title={t("monitor.refresh")} onClick={() => void refresh(false)} disabled={loading || busy}>
+            <RefreshCw size={13} className={loading || busy ? "spin" : ""} />
+          </button>
+          <button type="button" className="icon-btn-xs" title={t("monitor.dockerPrune")} onClick={pruneMenu} disabled={busy || snapshot?.status !== "ok"}>
+            <Trash2 size={13} />
+          </button>
+        </div>
+      )}
+      {subTab !== "compose" && error && <p className="adv-hint">{error}</p>}
       {note && (
         <p className={`mon-note ${note.error ? "danger" : ""}`} title={note.text}>
           {note.text}
         </p>
       )}
-      {!snapshot && !error ? (
+      {!snapshot && !error && subTab !== "compose" ? (
         <div className="side-panel-empty">{t("monitor.loading")}</div>
-      ) : snapshot && snapshot.status !== "ok" ? (
+      ) : subTab !== "compose" && snapshot && snapshot.status !== "ok" ? (
         <div className="side-panel-empty">
           {t(`monitor.dockerStatus.${snapshot.status}`)}
           {snapshot.error && <div className="mon-detail-cmd mono">{snapshot.error}</div>}
         </div>
-      ) : snapshot ? (
+      ) : snapshot || subTab === "compose" ? (
         <>
-          <div className="mon-summary-bar">
+          {snapshot && <div className="mon-summary-bar">
             <span className="mono">{snapshot.version ? `Docker ${snapshot.version}` : "Docker"}</span>
             <span className="mon-summary-right">
               {subTab === "containers" && (
@@ -305,19 +265,19 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
               )}
               <span>{t("monitor.dockerRunningCount", { running: runningCount, total: snapshot.containers.length })}</span>
             </span>
-          </div>
+          </div>}
           <div className="seg-tabs mon-subtabs mon-subtabs-5">
             <button type="button" className={subTab === "containers" ? "active" : ""} onClick={() => setSubTab("containers")}>
-              {t("monitor.dockerContainers")} ({snapshot.containers.length})
+              {t("monitor.dockerContainers")}{snapshot && ` (${snapshot.containers.length})`}
             </button>
             <button type="button" className={subTab === "images" ? "active" : ""} onClick={() => setSubTab("images")}>
-              {t("monitor.dockerImages")} ({snapshot.images.length})
+              {t("monitor.dockerImages")}{snapshot && ` (${snapshot.images.length})`}
             </button>
             <button type="button" className={subTab === "networks" ? "active" : ""} onClick={() => setSubTab("networks")}>
-              {t("monitor.dockerNetworks")} ({snapshot.networks.length})
+              {t("monitor.dockerNetworks")}{snapshot && ` (${snapshot.networks.length})`}
             </button>
             <button type="button" className={subTab === "volumes" ? "active" : ""} onClick={() => setSubTab("volumes")}>
-              {t("monitor.dockerVolumes")} ({snapshot.volumes.length})
+              {t("monitor.dockerVolumes")}{snapshot && ` (${snapshot.volumes.length})`}
             </button>
             <button type="button" className={subTab === "compose" ? "active" : ""} onClick={() => setSubTab("compose")}>
               {t("monitor.composeTab")}
@@ -613,7 +573,7 @@ export const DockerView: React.FC<{ paneId: string; intervalMs: number; links?: 
             )}
           </div>
           )}
-          {subTab !== "compose" && snapshot.diskUsage.length > 0 && (
+          {subTab !== "compose" && snapshot && snapshot.diskUsage.length > 0 && (
             <section className="mon-section-card">
               <h4 className="section-heading">{t("monitor.dockerDiskUsage")}</h4>
               <table className="mon-table">

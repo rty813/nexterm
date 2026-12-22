@@ -72,7 +72,7 @@ export const GpuView: React.FC<{ paneId: string; intervalMs: number }> = ({ pane
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [openCards, setOpenCards] = useState<Set<number>>(() => new Set());
-  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsGpu(paneId), paneId, intervalMs, 0);
+  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsGpu(paneId), paneId, intervalMs, { minMs: 0 });
   const gpu = useMemo(() => (text == null ? null : parseGpu(text)), [text]);
   const sum = useMemo(() => summarizeGpus(gpu?.cards ?? []), [gpu]);
   const procs = useMemo(() => filterGpuProcesses(gpu?.processes ?? [], query), [gpu, query]);

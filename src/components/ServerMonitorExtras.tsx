@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMonitorPolling } from "../hooks/useServerMonitor";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMonitorSnapshot } from "../hooks/useServerMonitor";
+import { useMonitorAction } from "../hooks/useMonitorActions";
 import { useTranslation } from "react-i18next";
 import { Copy, Locate, MoreHorizontal, RefreshCw, TriangleAlert, X, XCircle } from "lucide-react";
 import { backend } from "../services/backend";
@@ -101,50 +102,9 @@ export const SignalDialog: React.FC<{
  * Load text from the host now and then, ignoring stale answers; shared by ports / services / logins / GPU.
  * `minMs` keeps slowly changing lists from being polled at the fast refresh rates.
  */
-export function useHostText(load: () => Promise<string>, key: string, intervalMs: number, minMs = 5000) {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const seqRef = useRef(0);
-  const inFlightRef = useRef(false);
-  const loadRef = useRef(load);
-  loadRef.current = load;
-
-  const refresh = useCallback(async (silent = false) => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    const mine = ++seqRef.current;
-    if (!silent) setLoading(true);
-    try {
-      const raw = await loadRef.current();
-      if (mine !== seqRef.current) return;
-      setText(raw);
-      setError("");
-    } catch (e) {
-      if (mine === seqRef.current) setError(String(e));
-    } finally {
-      if (mine === seqRef.current) {
-        inFlightRef.current = false;
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    seqRef.current++;
-    inFlightRef.current = false;
-    setText(null);
-    setError("");
-    setLoading(false);
-    return () => {
-      seqRef.current++;
-      inFlightRef.current = false;
-    };
-  }, [key, refresh]);
-
-  useMonitorPolling(key, refresh, intervalMs > 0 ? Math.max(intervalMs, minMs) : 0);
-
-  return { text, error, loading, refresh };
+export function useHostText(load: () => Promise<string>, key: string, intervalMs: number, { minMs = 5000, revision = 0 } = {}) {
+  const { value: text, ...rest } = useMonitorSnapshot(key, load, intervalMs > 0 ? Math.max(intervalMs, minMs) : 0, { revision });
+  return { text, ...rest };
 }
 
 const Note: React.FC<{ note: { text: string; error: boolean } | null }> = ({ note }) =>
@@ -163,9 +123,8 @@ export const PortsView: React.FC<{ paneId: string; intervalMs: number; links?: S
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
-  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsPorts(paneId), paneId, intervalMs);
+  const { busy, note, revision, begin, finish, setNote } = useMonitorAction("ports");
+  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsPorts(paneId), paneId, intervalMs, { revision });
   const result = useMemo(() => (text == null ? null : parsePorts(text)), [text]);
 
   const shown = useMemo(() => {
@@ -180,15 +139,14 @@ export const PortsView: React.FC<{ paneId: string; intervalMs: number; links?: S
   const killOwner = async (p: ListeningPort) => {
     if (p.pid == null) return;
     if (!(await confirmAsk(t("monitor.portsKillConfirm", { port: p.port, name: p.process || "?", pid: p.pid })))) return;
-    setBusy(true);
+    if (!begin()) return;
     try {
       const out = await backend.serverStatsProcessAction(paneId, p.pid, "signal", "TERM");
       setNote({ text: t("monitor.procActionDone", { action: "SIGTERM", pid: p.pid, out: out.trim() }), error: false });
-      await refresh(true);
     } catch (e) {
       setNote({ text: String(e), error: true });
     } finally {
-      setBusy(false);
+      finish();
     }
   };
 
@@ -205,7 +163,7 @@ export const PortsView: React.FC<{ paneId: string; intervalMs: number; links?: S
       { label: t("monitor.portsCopy"), onClick: () => void backend.writeClipboard(`${p.address}:${p.port}`) },
       { label: t("monitor.copyPid"), disabled: p.pid == null, onClick: () => void backend.writeClipboard(String(p.pid)) },
       { type: "separator" },
-      { label: t("monitor.portsKillOwner"), danger: true, disabled: p.pid == null, onClick: () => void killOwner(p) },
+      { label: t("monitor.portsKillOwner"), danger: true, disabled: busy || p.pid == null, onClick: () => void killOwner(p) },
     ];
     openMenu(e, items);
   };
@@ -293,10 +251,8 @@ export const ServicesView: React.FC<{ paneId: string; intervalMs: number }> = ({
   const openMenu = useContextMenu();
   const [query, setQuery] = useState("");
   const [onlyRunning, setOnlyRunning] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
-  const [statusText, setStatusText] = useState<{ unit: string; text: string } | null>(null);
-  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsServices(paneId), paneId, intervalMs);
+  const { busy, note, revision, begin, finish, setNote, statusText, setStatusText } = useMonitorAction("services");
+  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsServices(paneId), paneId, intervalMs, { revision });
   const result = useMemo(() => (text == null ? null : parseServices(text)), [text]);
 
   const shown = useMemo(() => {
@@ -323,7 +279,7 @@ export const ServicesView: React.FC<{ paneId: string; intervalMs: number }> = ({
   const act = async (u: SystemdUnit, action: SvcAction) => {
     // Anything that interrupts a service or changes boot behaviour is confirmed first.
     if ((action === "stop" || action === "disable" || action === "restart") && !(await confirmAsk(t("monitor.svcConfirm", { unit: u.unit, action: labelOf(action) })))) return;
-    setBusy(true);
+    if (!begin()) return;
     try {
       const out = (await backend.serverStatsServiceAction(paneId, u.unit, action)).trim();
       if (action === "status") {
@@ -331,12 +287,11 @@ export const ServicesView: React.FC<{ paneId: string; intervalMs: number }> = ({
         setNote(null);
       } else {
         setNote({ text: t("monitor.svcDone", { action: labelOf(action), unit: u.unit, out: out || "ok" }), error: false });
-        await refresh(true);
       }
     } catch (e) {
       setNote({ text: `${labelOf(action)} ${u.unit}: ${String(e)}`, error: true });
     } finally {
-      setBusy(false);
+      finish(action !== "status");
     }
   };
 
@@ -344,15 +299,15 @@ export const ServicesView: React.FC<{ paneId: string; intervalMs: number }> = ({
     const running = u.active === "active";
     const items: MenuItem[] = [
       running
-        ? { label: labelOf("stop"), danger: true, onClick: () => void act(u, "stop") }
-        : { label: labelOf("start"), onClick: () => void act(u, "start") },
-      { label: labelOf("restart"), onClick: () => void act(u, "restart") },
-      { label: labelOf("reload"), disabled: !running, onClick: () => void act(u, "reload") },
+        ? { label: labelOf("stop"), danger: true, disabled: busy, onClick: () => void act(u, "stop") }
+        : { label: labelOf("start"), disabled: busy, onClick: () => void act(u, "start") },
+      { label: labelOf("restart"), disabled: busy, onClick: () => void act(u, "restart") },
+      { label: labelOf("reload"), disabled: busy || !running, onClick: () => void act(u, "reload") },
       { type: "separator" },
-      { label: labelOf("enable"), disabled: u.enabled === "enabled" || u.enabled === "static", onClick: () => void act(u, "enable") },
-      { label: labelOf("disable"), disabled: u.enabled !== "enabled", onClick: () => void act(u, "disable") },
+      { label: labelOf("enable"), disabled: busy || u.enabled === "enabled" || u.enabled === "static", onClick: () => void act(u, "enable") },
+      { label: labelOf("disable"), disabled: busy || u.enabled !== "enabled", onClick: () => void act(u, "disable") },
       { type: "separator" },
-      { label: labelOf("status"), onClick: () => void act(u, "status") },
+      { label: labelOf("status"), disabled: busy, onClick: () => void act(u, "status") },
       { label: t("monitor.dockerCopyName"), onClick: () => void backend.writeClipboard(u.unit) },
     ];
     openMenu(e, items);
@@ -528,10 +483,10 @@ export const ComposeView: React.FC<{ paneId: string; intervalMs: number }> = ({ 
   const { t } = useTranslation();
   const openMenu = useContextMenu();
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const { target, busy, note, revision, begin, finish, setNote } = useMonitorAction("compose");
   const [expanded, setExpanded] = useState<string | null>(null);
-  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsCompose(paneId), paneId, intervalMs);
+  useLayoutEffect(() => setExpanded(null), [paneId]);
+  const { text, error, loading, refresh } = useHostText(() => backend.serverStatsCompose(paneId), paneId, intervalMs, { revision });
   const snap = useMemo(() => (text == null ? null : parseCompose(text)), [text]);
 
   const shown = useMemo(() => {
@@ -566,17 +521,16 @@ export const ComposeView: React.FC<{ paneId: string; intervalMs: number }> = ({ 
             ? t("monitor.composeRecreateConfirm", { name: p.name })
             : null;
     if (confirmText && !(await confirmAsk(confirmText))) return;
-    setBusy(p.name);
+    if (!begin(p.name)) return;
     setNote({ text: t("monitor.composeRunning", { action: label(action) }), error: false });
     try {
       const out = (await backend.serverStatsComposeAction(paneId, p.name, p.configFiles, action)).trim();
       const last = out.split(/\r?\n/).filter(Boolean).slice(-3).join(" · ");
       setNote({ text: `${p.name}: ${label(action)}${last ? ` — ${last}` : " ✓"}`, error: false });
-      await refresh(true);
     } catch (e) {
       setNote({ text: `${p.name}: ${label(action)} — ${String(e)}`, error: true });
     } finally {
-      setBusy(null);
+      finish();
     }
   };
 
@@ -590,19 +544,19 @@ export const ComposeView: React.FC<{ paneId: string; intervalMs: number }> = ({ 
   const menu = (e: { clientX: number; clientY: number }, p: ComposeProject) => {
     const running = p.running > 0;
     const items: MenuItem[] = [
-      { label: label("up"), onClick: () => void run(p, "up") },
-      { label: label("start"), disabled: running && p.running === p.total, onClick: () => void run(p, "start") },
-      { label: label("stop"), disabled: !running, onClick: () => void run(p, "stop") },
-      { label: label("restart"), disabled: !running, onClick: () => void run(p, "restart") },
-      { label: label("pause"), disabled: !running, onClick: () => void run(p, "pause") },
-      { label: label("unpause"), onClick: () => void run(p, "unpause") },
+      { label: label("up"), disabled: busy, onClick: () => void run(p, "up") },
+      { label: label("start"), disabled: busy || (running && p.running === p.total), onClick: () => void run(p, "start") },
+      { label: label("stop"), disabled: busy || !running, onClick: () => void run(p, "stop") },
+      { label: label("restart"), disabled: busy || !running, onClick: () => void run(p, "restart") },
+      { label: label("pause"), disabled: busy || !running, onClick: () => void run(p, "pause") },
+      { label: label("unpause"), disabled: busy, onClick: () => void run(p, "unpause") },
       { type: "separator" },
-      { label: label("pull"), onClick: () => void run(p, "pull") },
-      { label: label("build"), onClick: () => void run(p, "build") },
-      { label: label("recreate"), danger: true, onClick: () => void run(p, "recreate") },
+      { label: label("pull"), disabled: busy, onClick: () => void run(p, "pull") },
+      { label: label("build"), disabled: busy, onClick: () => void run(p, "build") },
+      { label: label("recreate"), danger: true, disabled: busy, onClick: () => void run(p, "recreate") },
       { type: "separator" },
-      { label: label("down"), danger: true, onClick: () => void run(p, "down") },
-      { label: label("down_volumes"), danger: true, onClick: () => void run(p, "down_volumes") },
+      { label: label("down"), danger: true, disabled: busy, onClick: () => void run(p, "down") },
+      { label: label("down_volumes"), danger: true, disabled: busy, onClick: () => void run(p, "down_volumes") },
       { type: "separator" },
       { label: t("monitor.composeCd"), disabled: !composeProjectDir(p), onClick: () => cdTo(p) },
       { label: t("monitor.composeCopyName"), onClick: () => void backend.writeClipboard(p.name) },
@@ -616,8 +570,8 @@ export const ComposeView: React.FC<{ paneId: string; intervalMs: number }> = ({ 
     <div className="mon-subview">
       <div className="mon-tools">
         <input className="text-input input-sm" placeholder={t("monitor.composeFilter")} value={query} onChange={(e) => setQuery(e.target.value)} />
-        <button type="button" className="icon-btn-xs" title={t("monitor.refresh")} onClick={() => void refresh(false)} disabled={loading || busy != null}>
-          <RefreshCw size={13} className={loading || busy != null ? "spin" : ""} />
+        <button type="button" className="icon-btn-xs" title={t("monitor.refresh")} onClick={() => void refresh(false)} disabled={loading || busy}>
+          <RefreshCw size={13} className={loading || busy ? "spin" : ""} />
         </button>
       </div>
       {error && <p className="adv-hint">{error}</p>}
@@ -633,8 +587,8 @@ export const ComposeView: React.FC<{ paneId: string; intervalMs: number }> = ({ 
           <div className="mon-card-list">
             {shown.map((p) => {
               const open = expanded === p.name;
-              const working = busy === p.name;
-              const anyBusy = busy != null;
+              const working = target === p.name;
+              const anyBusy = busy;
               const running = p.running > 0;
               return (
                 <div
