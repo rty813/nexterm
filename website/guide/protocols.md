@@ -21,7 +21,7 @@
 
 - **登录后操作**可运行脚本。保活和防空闲可以分别配置，防空闲会避开全屏程序和正在运行的命令。
 - **转发**支持本地（`-L`）、远程（`-R`）和动态（`-D`）转发。启用 X11 转发后，可通过随附的 VcXsrv 在本机显示远端图形窗口。
-- **传文件**可以用[文件浏览器](/guide/file-manager)，也支持 ZMODEM、XMODEM 和 YMODEM。传输时可以查看进度并处理同名冲突。
+- **传文件**可以用[文件浏览器](/guide/file-manager)，也支持 ZMODEM、XMODEM、YMODEM 和 [trzsz](/guide/file-manager#terminal-transfer)。传输时可以查看进度并处理同名冲突。
 
 ## 跳板机、代理和远程节点
 

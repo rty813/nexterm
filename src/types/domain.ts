@@ -971,6 +971,7 @@ export interface SftpBookmark {
 
 export interface ModemSettings {
   zmodemUploadCommand: string;
+  dropProtocol: "auto" | "zmodem" | "trzsz";
   /** `%f` is replaced by the file name. */
   xmodemUploadCommand: string;
   ymodemUploadCommand: string;

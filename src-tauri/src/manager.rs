@@ -24,7 +24,7 @@ use crate::ssh_conn::{spawn_ssh_session, SshLink};
 use crate::tcp_conn::spawn_tcp_session;
 use crate::telnet_conn::spawn_telnet_session;
 use crate::xymodem::{MError, ModemTransfer, Protocol};
-use crate::zmodem::{self, Detector, Direction, Transfer};
+use crate::zmodem::{self, trzsz, Detector, Direction, Transfer};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -146,10 +146,10 @@ impl TerminalSink for TauriSink {
 type SharedLog = Arc<Mutex<Option<SessionLog>>>;
 
 enum ZState {
-    /// Watching terminal output for a ZRQINIT / ZRINIT.
+    /// Watching terminal output for ZRQINIT / ZRINIT or a trzsz marker.
     Idle(Detector),
     /// Transfer detected, waiting for the user to pick files / a folder.
-    Pending { direction: Direction, buffered: Vec<u8> },
+    Pending { direction: Direction, trzsz: Option<trzsz::Request>, buffered: Vec<u8> },
     /// Raw remote bytes feed the running transfer.
     Active { tx: std_mpsc::Sender<Vec<u8>>, cancel: Arc<AtomicBool> },
 }
@@ -160,14 +160,14 @@ impl ZState {
         files: &[PathBuf],
         tx: std_mpsc::Sender<Vec<u8>>,
         cancel: Arc<AtomicBool>,
-    ) -> Result<(Direction, Vec<u8>)> {
-        let Self::Pending { direction, buffered } = self else {
-            anyhow::bail!("没有等待开始的 ZModem 传输");
+    ) -> Result<(Direction, Option<trzsz::Request>, Vec<u8>)> {
+        let Self::Pending { direction, trzsz, buffered } = self else {
+            anyhow::bail!("没有等待开始的文件传输");
         };
         if *direction == Direction::Send && files.is_empty() {
             anyhow::bail!("请选择要发送的文件");
         }
-        let pending = (*direction, std::mem::take(buffered));
+        let pending = (*direction, *trzsz, std::mem::take(buffered));
         *self = Self::Active { tx, cancel };
         Ok(pending)
     }
@@ -412,12 +412,18 @@ impl ScopedSink {
         let mut z = lock(&self.zmodem);
         match &mut *z {
             ZState::Idle(detector) => {
-                let Some((offset, direction)) = detector.feed(data) else {
+                let (offset, direction, trzsz) = if let Some((offset, direction)) = detector.feed(data) {
+                    (offset, direction, None)
+                } else if let Some((offset, request)) = detector.trzsz.feed(data) {
+                    (offset, request.direction, Some(request))
+                } else {
                     drop(z);
                     self.emit_terminal(instance_id, data);
                     return;
                 };
-                *z = ZState::Pending { direction, buffered: data[offset..].to_vec() };
+                // trzsz waits for ACT. Its trigger line is not part of the transfer.
+                let buffered = if trzsz.is_some() { Vec::new() } else { data[offset..].to_vec() };
+                *z = ZState::Pending { direction, trzsz, buffered };
                 drop(z);
                 self.emit_terminal(instance_id, &data[..offset]);
                 self.log_transfer(&data[offset..]);
@@ -426,6 +432,8 @@ impl ScopedSink {
                     serde_json::json!({
                         "instanceId": instance_id,
                         "direction": if direction == Direction::Receive { "receive" } else { "send" },
+                        "protocol": if trzsz.is_some() { "trzsz" } else { "zmodem" },
+                        "directory": trzsz.is_some_and(|r| r.directory),
                     }),
                 );
             }
@@ -899,7 +907,7 @@ impl ConnectionManager {
         Ok(())
     }
 
-    /// Start the ZModem transfer the remote requested. `files` for `rz`, `dir` for `sz`.
+    /// Start the detected terminal transfer. Files for rz / trz, directory for sz / tsz.
     pub fn zmodem_start(&self, instance_id: &str, files: Vec<PathBuf>, dir: Option<PathBuf>) -> Result<()> {
         let (sink, control, label) = {
             let map = lock(&self.sessions);
@@ -910,7 +918,7 @@ impl ConnectionManager {
         };
         let (tx, rx) = std_mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let (direction, buffered) = lock(&sink.zmodem).start_pending(&files, tx, Arc::clone(&cancel))?;
+        let (direction, trzsz, buffered) = lock(&sink.zmodem).start_pending(&files, tx, Arc::clone(&cancel))?;
 
         let id = instance_id.to_string();
         let dir = dir.unwrap_or_else(default_download_dir);
@@ -930,33 +938,43 @@ impl ConnectionManager {
                     progress_sink.inner.emit_event("zmodem-progress", payload);
                 }),
             );
-            let result = match direction {
-                Direction::Receive => transfer.receive(&dir, |path, suggested, can_overwrite| {
-                    sink.ask_zmodem_conflict(&id, path, suggested, can_overwrite, &cancel)
-                }),
-                Direction::Send => transfer.send_files(&files).map(|_| files.clone()),
+            let mut ask = |path: &std::path::Path, suggested: &str, can_overwrite| {
+                sink.ask_zmodem_conflict(&id, path, suggested, can_overwrite, &cancel)
             };
-            if result.is_err() {
+            let name = if trzsz.is_some() { "trzsz" } else { "ZModem" };
+            let result = match (trzsz, direction) {
+                (Some(request), _) => trzsz::run(&mut transfer, request, &files, &dir, &mut ask),
+                (None, Direction::Receive) => transfer.receive(&dir, ask),
+                (None, Direction::Send) => transfer.send_files(&files, ask),
+            };
+            if result.is_err() && trzsz.is_none() {
                 transfer.abort();
             }
-            let leftover = transfer.leftover();
-            *lock(&sink.zmodem) = ZState::Idle(Detector::default());
+            let leftover = {
+                let mut state = lock(&sink.zmodem);
+                let bytes = transfer.leftover();
+                *state = ZState::Idle(Detector::default());
+                bytes
+            };
 
             let (state, message) = match &result {
                 Ok(paths) => (
                     "done",
                     match direction {
-                        Direction::Receive => format!("[ZModem] 已接收 {} 个文件 → {}", paths.len(), dir.display()),
-                        Direction::Send => format!("[ZModem] 已发送 {} 个文件", paths.len()),
+                        Direction::Receive => format!("[{name}] 已接收 {} 个文件 → {}", paths.len(), dir.display()),
+                        Direction::Send if trzsz.is_none() && paths.len() < files.len() => {
+                            format!("[{name}] 已发送 {} 个文件，跳过 {} 个文件", paths.len(), files.len() - paths.len())
+                        }
+                        Direction::Send => format!("[{name}] 已发送 {} 个文件", paths.len()),
                     },
                 ),
-                Err(zmodem::ZError::Cancelled) => ("cancelled", "[ZModem] 传输已取消".to_string()),
-                Err(e) => ("error", format!("[ZModem] 传输失败：{}", e)),
+                Err(zmodem::ZError::Cancelled) => ("cancelled", format!("[{name}] 传输已取消")),
+                Err(e) => ("error", format!("[{name}] 传输失败：{}", e)),
             };
             crate::transfer::record_modem(
                 &id,
                 &label,
-                "zmodem",
+                if trzsz.is_some() { "trzsz" } else { "zmodem" },
                 direction == Direction::Receive,
                 state,
                 &message,
@@ -1110,13 +1128,15 @@ impl ConnectionManager {
         };
         let mut z = lock(&sink.zmodem);
         match &*z {
-            ZState::Pending { .. } => {
+            ZState::Pending { trzsz, .. } => {
+                let name = if trzsz.is_some() { "trzsz" } else { "ZModem" };
+                let bytes = trzsz.map_or_else(zmodem::cancel_sequence, |r| r.action(false));
                 *z = ZState::Idle(Detector::default());
                 drop(z);
-                control.send_write(&zmodem::cancel_sequence());
+                control.send_write(&bytes);
                 sink.inner.emit_event(
                     "zmodem-progress",
-                    serde_json::json!({ "instanceId": instance_id, "state": "cancelled", "message": "[ZModem] 已拒绝传输" }),
+                    serde_json::json!({ "instanceId": instance_id, "state": "cancelled", "message": format!("[{name}] 已拒绝传输") }),
                 );
             }
             ZState::Active { cancel, .. } => cancel.store(true, Ordering::Release),
@@ -1253,11 +1273,11 @@ mod tests {
 
     #[test]
     fn duplicate_zmodem_start_preserves_active_receiver() {
-        let mut state = ZState::Pending { direction: Direction::Receive, buffered: vec![1, 2] };
+        let mut state = ZState::Pending { direction: Direction::Receive, trzsz: None, buffered: vec![1, 2] };
         let (original_tx, original_rx) = std_mpsc::channel();
         let original_cancel = Arc::new(AtomicBool::new(false));
         let pending = state.start_pending(&[], original_tx, Arc::clone(&original_cancel)).unwrap();
-        assert_eq!(pending, (Direction::Receive, vec![1, 2]));
+        assert_eq!(pending, (Direction::Receive, None, vec![1, 2]));
 
         let (duplicate_tx, _) = std_mpsc::channel();
         assert!(state.start_pending(&[], duplicate_tx, Arc::default()).is_err());
@@ -1285,6 +1305,43 @@ mod tests {
                 guard.push(status.to_string());
             }
         }
+    }
+
+    #[test]
+    fn trzsz_request_and_refusal_restore_terminal_output() {
+        struct Events(std_mpsc::Sender<serde_json::Value>, std_mpsc::Sender<Vec<u8>>);
+        impl TerminalSink for Events {
+            fn emit_output(&self, _: &str, data: &[u8]) { let _ = self.1.send(data.to_vec()); }
+            fn emit_state(&self, _: &str, _: &str, _: Option<String>) {}
+            fn emit_event(&self, name: &str, payload: serde_json::Value) {
+                if name == "zmodem-request" { let _ = self.0.send(payload); }
+            }
+        }
+        let (event_tx, events) = std_mpsc::channel();
+        let (out_tx, output) = std_mpsc::channel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = SessionConfig {
+            id: "trz".into(), protocol: ProtocolType::Tcp, host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(), ..Default::default()
+        };
+        let mgr = ConnectionManager::new();
+        mgr.connect("pane-trz".into(), cfg, 100, 24, Arc::new(Events(event_tx, out_tx)), None).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let timeout = Duration::from_secs(5);
+        peer.set_read_timeout(Some(timeout)).unwrap();
+        peer.write_all(b"::TRZSZ:TRANSFER:D:1.1.8:1234567890100:0\r\n").unwrap();
+        let request = events.recv_timeout(timeout).unwrap();
+        assert_eq!(request["protocol"], "trzsz");
+        assert_eq!(request["direction"], "send");
+        assert_eq!(request["directory"], true);
+        mgr.write("pane-trz", b"ignored").unwrap();
+        mgr.zmodem_cancel("pane-trz");
+        let mut response = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&peer), &mut response).unwrap();
+        assert!(response.starts_with("#ACT:"), "{response:?}");
+        peer.write_all(b"$ ").unwrap();
+        assert_eq!(output.recv_timeout(timeout).unwrap(), b"$ ");
+        mgr.disconnect("pane-trz");
     }
 
     /// Binary data type: received bytes become a hex dump, written bytes go out untouched

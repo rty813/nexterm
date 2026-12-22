@@ -21,7 +21,7 @@ Verify the host key before signing in for the first time. The `russh` client acc
 
 - Configure post-login scripts, keep-alives and anti-idle separately. Anti-idle skips full-screen programs and running commands.
 - Use local (`-L`), remote (`-R`) or dynamic (`-D`) forwarding. X11 forwarding uses the bundled VcXsrv to display remote applications locally.
-- Transfer files through the [file browser](/en/guide/file-manager) or use ZMODEM, XMODEM and YMODEM with progress and name conflict handling.
+- Transfer files through the [file browser](/en/guide/file-manager) or use ZMODEM, XMODEM, YMODEM and [trzsz](/en/guide/file-manager#terminal-transfer) with progress and name conflict handling.
 
 ## Jump hosts, proxies and nodes
 

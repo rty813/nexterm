@@ -399,6 +399,14 @@ export const LogTransferSettings: React.FC<Props> = ({ draft, onChange }) => {
           <input className="text-input mono" value={modem.ymodemUploadCommand} onChange={(e) => setModem({ ymodemUploadCommand: e.target.value })} />
         </label>
         <label className="field">
+          <span>{t("modem.dropProtocol")}</span>
+          <select className="text-input" value={modem.dropProtocol} onChange={(e) => setModem({ dropProtocol: e.target.value as typeof modem.dropProtocol })}>
+            <option value="auto">{t("modem.dropAuto")}</option>
+            <option value="zmodem">ZModem ({modem.zmodemUploadCommand})</option>
+            <option value="trzsz">trzsz (trz)</option>
+          </select>
+        </label>
+        <label className="field">
           <span>{t("modem.xPacket")}</span>
           <select className="text-input" value={modem.xmodemPacket} onChange={(e) => setModem({ xmodemPacket: Number(e.target.value) as 128 | 1024 })}>
             <option value={128}>128 B</option>

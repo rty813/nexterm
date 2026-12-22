@@ -150,6 +150,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "settingsModal.zmodemDir",
     "modem.section",
     "modem.zCmd",
+    "modem.dropProtocol",
     "modem.xCmd",
     "modem.xPacket",
     "modem.yCmd",

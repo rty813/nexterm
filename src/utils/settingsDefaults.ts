@@ -12,6 +12,7 @@ import type {
   XServerSettings,
 } from "../types/domain";
 import { cleanBookmarks } from "./sftpBookmarks";
+import { shQuote } from "./tmux";
 
 /** Defaults follow WindTerm's global/wind.config and terminal/configs/session.config. */
 export const DEFAULT_HISTORY: HistorySettings = { enabled: true, days: 30, size: 10000, perSession: true };
@@ -38,6 +39,7 @@ export const DEFAULT_MOUSE: MouseSettings = {
 
 export const DEFAULT_MODEM: ModemSettings = {
   zmodemUploadCommand: "rz",
+  dropProtocol: "auto",
   xmodemUploadCommand: "rx %f",
   ymodemUploadCommand: "rb",
   xmodemPacket: 128,
@@ -78,6 +80,18 @@ export function mouseOf(s: AppSettings): MouseSettings {
     ...(m ?? {}),
     tracking: { ...DEFAULT_MOUSE.tracking, ...(m?.tracking ?? {}) },
   };
+}
+
+export function dropUploadCommand(s: AppSettings): string {
+  const modem = modemOf(s);
+  if (modem.dropProtocol === "trzsz") return "trz";
+  if (modem.dropProtocol === "zmodem") return modem.zmodemUploadCommand;
+
+  // Probe in this pane (including nested SSH, containers and tmux). The child sh
+  // also works from fish. exec replaces only that child, so a failed or cancelled
+  // trz never starts a second transfer.
+  const fallback = modem.zmodemUploadCommand.trim() || "rz";
+  return "sh -c " + shQuote(`if command -v trz >/dev/null 2>&1; then exec trz; fi; ${fallback}`);
 }
 
 export function modemOf(s: AppSettings): ModemSettings {

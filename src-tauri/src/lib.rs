@@ -1150,7 +1150,7 @@ fn safe_component(raw: &str) -> Option<String> {
 }
 
 /// Write one chunk of a file dropped on a terminal (the webview has its contents, not its
-/// path). Headers: x-token (batch), x-name (base64 UTF-8 file name), x-append ("1" after the
+/// path). Headers: x-token (batch), x-index (file), x-name (base64 UTF-8 file name), x-append ("1" after the
 /// first chunk). Body: raw bytes. Returns the file's path, for zmodem_start.
 #[tauri::command]
 fn zmodem_stage_chunk(ctx: State<'_, AppContext>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -1164,7 +1164,10 @@ fn zmodem_stage_chunk(ctx: State<'_, AppContext>, request: tauri::ipc::Request<'
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw bytes".into());
     };
-    let dir = zmodem_drop_dir(&ctx)?.join(token);
+    // Keep identical base names from different source folders separate until the
+    // receiver decides what to do with each offer.
+    let index = header("x-index").parse::<usize>().map_err(|_| "bad file index")?;
+    let dir = zmodem_drop_dir(&ctx)?.join(token).join(index.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     let mut file = std::fs::OpenOptions::new()

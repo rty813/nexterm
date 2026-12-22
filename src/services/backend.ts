@@ -439,6 +439,8 @@ export interface ModemStartedPayload {
 }
 
 export interface ZmodemRequestPayload {
+  protocol: "zmodem" | "trzsz";
+  directory: boolean;
   instanceId: string;
   direction: "receive" | "send";
 }
@@ -465,7 +467,7 @@ export interface ZmodemConflictPayload {
   canOverwrite: boolean;
 }
 
-export type ZmodemConflictAnswer = { action: "rename"; name: string } | { action: "overwrite" | "cancel" };
+export type ZmodemConflictAnswer = { action: "rename"; name: string } | { action: "overwrite" | "skip" | "cancel" };
 
 /** Label of the window this page runs in ("main", "term-...", "ctx-menu"). */
 export function currentWindowLabel(): string {
@@ -1132,7 +1134,7 @@ export const backend = {
    * Copy a file dropped on a terminal to a temporary folder (batch `token`), in chunks, and
    * return its path for zmodemStart. The webview has the file's contents but not its path.
    */
-  async zmodemStageFile(token: string, file: File, onProgress?: (written: number) => void): Promise<string> {
+  async zmodemStageFile(token: string, index: number, file: File, onProgress?: (written: number) => void): Promise<string> {
     if (!isTauriRuntime()) return file.name;
     const CHUNK = 4 * 1024 * 1024;
     const name = utf8Base64(file.name);
@@ -1141,7 +1143,7 @@ export const backend = {
     do {
       const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer());
       path = await invoke<string>("zmodem_stage_chunk", bytes, {
-        headers: { "x-token": token, "x-name": name, "x-append": offset > 0 ? "1" : "0" },
+        headers: { "x-token": token, "x-index": String(index), "x-name": name, "x-append": offset > 0 ? "1" : "0" },
       });
       offset += bytes.length;
       onProgress?.(offset);

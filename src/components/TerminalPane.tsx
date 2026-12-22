@@ -89,7 +89,7 @@ import { OnekeyPopup, OnekeySentNotice } from "./OnekeyPopup";
 import { useCredentials } from "../services/credentials";
 import { compileOnekeys, onekeysFor } from "../utils/onekey";
 import { credentialsFor } from "../utils/credentials";
-import { modemOf, mouseOf } from "../utils/settingsDefaults";
+import { dropUploadCommand, modemOf, mouseOf } from "../utils/settingsDefaults";
 import { zmodemDrop } from "../utils/zmodemDrop";
 import { historyKeyOf } from "../utils/commandHistory";
 import { AutoCompletePopup } from "./AutoCompletePopup";
@@ -219,8 +219,8 @@ export interface PaneExtras {
   /** Logs paused with "Pause logging". */
   pausedLogs: Record<string, boolean>;
   onPauseLog: (paneId: string, paused: boolean) => void;
-  /** X / Y / ZModem transfers started from the pane menu. */
-  onModemTransfer: (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => void;
+  /** Terminal file transfers started from the pane menu. */
+  onModemTransfer: (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem" | "trzsz", send: boolean) => void;
   onNodeDrop: (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => void;
   /** Open the file browser at the current directory when known. */
   onOpenFileBrowser: (paneId: string) => void;
@@ -1767,6 +1767,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
           disabled: !modemOk,
           children: [
             { label: t("modem.sendZ"), onClick: () => extras.onModemTransfer(leaf, "zmodem", true) },
+            { label: t("modem.sendTrz"), onClick: () => extras.onModemTransfer(leaf, "trzsz", true) },
             { type: "separator" },
             { label: t("modem.sendX"), onClick: () => extras.onModemTransfer(leaf, "xmodem", true) },
             { label: t("modem.receiveX"), onClick: () => extras.onModemTransfer(leaf, "xmodem", false) },
@@ -1832,7 +1833,12 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     return nodeDropDir(nativeShell, textBeforeCursor(term), paneCwd.get(leaf.paneId));
   };
   const dropHint = () => {
-    if (!nativeShell) return t("zmodem.dropHint", { cmd: modemOf(settings).zmodemUploadCommand });
+    if (!nativeShell) {
+      const modem = modemOf(settings);
+      return modem.dropProtocol === "auto"
+        ? t("zmodem.dropAutoHint", { cmd: modem.zmodemUploadCommand.trim() || "rz" })
+        : t("zmodem.dropHint", { cmd: dropUploadCommand(settings) });
+    }
     if (fileBlock) return fileBlock;
     if (fileAccess === "read") return t("sftp.nodeRead");
     const dir = dropDir();
@@ -1891,7 +1897,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       }
       zmodemDrop.queue(leaf.paneId, files, () => extras.onToast(t("zmodem.dropNoRz")));
       // Straight to this terminal: never broadcast to synced panes.
-      void backend.writeTerminal(leaf.paneId, `${modemOf(settingsRef.current).zmodemUploadCommand}\r`);
+      void backend.writeTerminal(leaf.paneId, `${dropUploadCommand(settingsRef.current)}\r`);
       term?.focus();
     },
   };

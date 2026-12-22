@@ -2664,13 +2664,12 @@ export const App: React.FC = () => {
 
   const { agentHookStatus, agentHooks, claudeContext } = useAgentHooks(setToast);
 
-  /** X / Y / ZModem from the pane menu. */
-  const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem", send: boolean) => {
+  /** Terminal file transfers from the pane menu. */
+  const modemTransfer = async (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem" | "trzsz", send: boolean) => {
     const m = modemOf(settingsRef.current);
     try {
-      if (protocol === "zmodem") {
-        // The remote rz starts the transfer; the ZModem dialog then asks for the files.
-        dispatchTerminalInput(leaf.paneId, `${m.zmodemUploadCommand}\r`);
+      if (protocol === "zmodem" || protocol === "trzsz") {
+        dispatchTerminalInput(leaf.paneId, `${protocol === "trzsz" ? "trz" : m.zmodemUploadCommand}\r`);
         return;
       }
       if (send) {

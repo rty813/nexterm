@@ -50,7 +50,7 @@ pub struct TransferInfo {
     pub label: String,
     /// "upload" | "download".
     pub direction: String,
-    /// "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "node" | "node_read" | "zmodem" | "xmodem" | "ymodem" ("" until the engine is chosen).
+    /// "sftp" | "scp" | "adb" | "ftp" | "webdav" | "s3" | "node" | "node_read" | "zmodem" | "trzsz" | "xmodem" | "ymodem" ("" until the engine is chosen).
     pub protocol: String,
     pub name: String,
     /// Local file or folder: the source of an upload, the target of a download. None for
