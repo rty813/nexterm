@@ -39,7 +39,13 @@ Select a byte to see 8–64 bit integers, floats and individual bits in the data
 
 ## Remote desktops (RDP and VNC) {#desktop}
 
-Open a desktop in a tab or a split pane. RDP supports NLA and first-use certificate checks, resizes with its pane, plays audio locally and shares text, files and folders through the clipboard. VNC supports standard servers and macOS Screen Sharing.
+Open a desktop in a tab or a split pane. RDP defaults to TLS with Network Level Authentication (NLA) and prompts you to verify the certificate on first use. It resizes with its pane, plays audio locally and shares text, files and folders through the clipboard. VNC supports standard servers and macOS Screen Sharing.
+
+If a legacy gateway returns `server selected STANDARD_RDP_SECURITY`, edit that RDP host session and choose **Standard RDP Security (legacy)** under **Security mode**. **TLS (NLA off)** still requires TLS. Nexterm never switches to the legacy mode automatically or changes other sessions.
+
+::: warning Use legacy mode only on a trusted network or through a secure tunnel
+This mode uses neither TLS nor NLA and cannot verify the server’s identity. Keystrokes, screen contents and clipboard data may use weak encryption or none at all. Sign in on the remote screen. Nexterm does not send saved login credentials automatically.
+:::
 
 A Windows Node can also share its currently signed-in and unlocked desktop. Type `rdp @lab-pc` in Quick Connect or choose **RDP → Node desktop**. See the [Windows Node desktop guide](/en/guide/node-desktop) for setup, permissions and controls.
 

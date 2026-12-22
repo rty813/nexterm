@@ -1,8 +1,8 @@
 //! RDP pane: IronRDP's connector and session state machines driven over our own stream
 //! (direct, proxy or SSH jump host), modelled on `ironrdp-client`'s event loop.
 //!
-//! - Security: TLS, or TLS + NLA (CredSSP / NTLM) when the session asks for it. The server
-//!   certificate is trusted on first use (`certs.rs`).
+//! - Security: TLS with optional NLA and certificate pinning (`certs.rs`). Only an explicit
+//!   per-host selection uses Standard RDP Security and manual sign-in instead.
 //! - Picture: decoded into IronRDP's RGBA image, changed rectangles copied to `FrameOut`.
 //! - Ordinary RDP follows the pane over Display Control. Shared desktops keep their native layout.
 //! - Clipboard: IronRDP's Windows backend syncs the system clipboard (text, images and,
@@ -31,7 +31,6 @@ use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
 use ironrdp_tokio::{single_sequence_step_read, split_tokio_framed, FramedWrite as _, TokioFramed};
 use smallvec::SmallVec;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::Instant;
 
@@ -44,9 +43,7 @@ use super::{certs, keymap, Control, InputEvent, PaneSize, Priority, SessionCtx, 
 mod graphics;
 mod priority;
 
-trait AsyncReadWrite: AsyncRead + AsyncWrite {}
-impl<T: AsyncRead + AsyncWrite> AsyncReadWrite for T {}
-type Upgraded = TokioFramed<Box<dyn AsyncReadWrite + Unpin + Send + Sync>>;
+type Upgraded = TokioFramed<SyncStream>;
 
 /// Kerberos needs a KDC round trip; without a KDC configured CredSSP stays on NTLM and
 /// never calls this.
@@ -92,10 +89,14 @@ pub(crate) fn hint(text: &str) -> Option<&'static str> {
         "该账户没有远程桌面登录权限（需要在远程桌面用户组中）"
     } else if has(&["0x80090302"]) {
         "远程电脑不接受这种身份验证方式。Microsoft 账户请写成 MicrosoftAccount\\邮箱；仍然不行可以在会话设置里关闭 NLA"
-    } else if has(&["hybrid_required", "hybridrequired", "requires enhanced rdp security with tls or credssp"]) {
+    } else if has(&["hybrid_required", "hybridrequired", "requires enhanced rdp security with credssp"]) {
         "服务器要求网络级别身份验证 (NLA)，请在会话设置里开启"
-    } else if has(&["ssl_not_allowed", "only supports standard rdp security"]) {
-        "服务器只支持旧的 RDP 标准安全，Nexterm 不支持"
+    } else if has(&["requires enhanced rdp security with tls or credssp"]) {
+        "服务器要求 TLS，请在会话设置里选择 TLS 或 TLS + NLA"
+    } else if has(&["ssl_not_allowed", "only supports standard rdp security", "server selected standard_rdp_security"]) {
+        "服务器选择了旧版 Standard RDP Security。请先确认服务器身份和网络安全，再到此会话的安全模式中手动选择该选项"
+    } else if has(&["clientnewlicenserequest"]) && has(&["rsa public key modulus is shorter"]) {
+        "服务器提供的 RDP 授权证书密钥过短，请联系管理员更新服务端或授权证书"
     } else if has(&["credssp"]) {
         "网络级别身份验证 (NLA) 失败。请检查用户名、密码和域；仍然不行可以在会话设置里关闭 NLA，改用远程电脑自己的登录界面"
     } else {
@@ -209,7 +210,7 @@ pub(super) async fn run_with(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control
 /// Microsoft account.
 fn may_be_ms_account(ctx: &SessionCtx, error: &str) -> bool {
     let user = ctx.session.username.trim();
-    ctx.desktop.nla
+    ctx.desktop.nla && !ctx.desktop.uses_standard_rdp_security()
         && error.contains("CredSSP")
         && ctx.desktop.domain.trim().is_empty()
         && !user.contains('\\')
@@ -244,19 +245,24 @@ fn build_connector(
         .chars()
         .take(15)
         .collect();
-    let (username, mut domain) = split_user(&s.username, &d.domain);
-    if ms_account && domain.is_none() {
+    let standard = d.uses_standard_rdp_security();
+    // IronRDP includes the configured credentials in Client Info even without AUTOLOGON.
+    // Standard RDP cannot authenticate the server, so leave sign-in to the remote screen.
+    let (username, mut domain) = if standard { (String::new(), None) } else { split_user(&s.username, &d.domain) };
+    if !standard && ms_account && domain.is_none() {
         domain = Some("MicrosoftAccount".to_string());
     }
+    #[allow(deprecated)] // Config literals still require enable_audio_playback.
     let config = ironrdp_connector::Config {
         credentials: Credentials::UsernamePassword {
             username,
-            password: s.password.clone().unwrap_or_default(),
+            password: if standard { String::new() } else { s.password.clone().unwrap_or_default() },
         },
         domain,
-        // With NLA off the server shows its own logon screen over plain TLS.
-        enable_tls: true,
-        enable_credssp: d.nla,
+        enable_tls: !standard,
+        enable_credssp: !standard && d.nla,
+        enable_standard_rdp_security: standard,
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         keyboard_type: ironrdp_pdu::gcc::KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
         keyboard_layout: 0,
@@ -271,13 +277,14 @@ fn build_connector(
         device_scale_factor: None,
         monitor_extended_layout: None,
         relative_mouse_input: false,
-        enable_standard_rdp_security: false,
         connection_type: profile.network,
         remote_application_mode: false,
         rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
         enable_audio_capture: false,
         support_dyn_vc_gfx_protocol: color_depth == 32,
-        bitmap: Some(ironrdp_connector::BitmapConfig { lossy_compression: profile.lossy_bitmap, color_depth, codecs }),
+        bitmap: Some(ironrdp_connector::BitmapConfig {
+            lossy_compression: profile.lossy_bitmap, color_depth, codecs, drawing_orders: false,
+        }),
         client_build: 0,
         client_name,
         client_dir: "C:\\Windows\\System32\\mstscax.dll".into(),
@@ -285,14 +292,17 @@ fn build_connector(
         hardware_id: None,
         license_cache: None,
         enable_server_pointer: true,
-        autologon: d.nla || !s.password.as_deref().unwrap_or_default().is_empty(),
+        autologon: !standard && (d.nla || !s.password.as_deref().unwrap_or_default().is_empty()),
         enable_audio_playback: local_audio,
+        audio_playback_mode: None,
+        redirect_multiple_audio_devices: false,
         request_data: None,
         pointer_software_rendering: false,
         multitransport_flags: None,
         compression_type: Some(CompressionType::K64),
         performance_flags: profile.effects,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
         alternate_shell: String::new(),
         work_dir: String::new(),
     };
@@ -326,6 +336,9 @@ fn build_connector(
     }
     let client_addr: SocketAddr = ([0, 0, 0, 0], 0).into();
     let mut connector = ironrdp_connector::ClientConnector::new(config, client_addr).with_static_channel(drdynvc);
+    if standard {
+        connector = connector.with_rc4_encryption();
+    }
     // RDPDR must be paired with rdpsnd. Advertise no formats when playback is
     // off. No local devices are shared. The memory volume is opt-in at runtime.
     if d.node_desktop {
@@ -369,8 +382,12 @@ async fn connect(
         .map_err(|_| anyhow!("RDP 协商超时"))?
         .map_err(friendly)?;
     let (initial, leftover) = framed.into_inner();
-    let (tls, cert) = boxed(ironrdp_tls::upgrade(initial, &host)).await.context("TLS 握手失败")?;
-    {
+    // connect_begin rejects a protocol the client didn't request. Only PROTOCOL_RDP
+    // continues on the same stream. IronRDP then handles the RDP security exchange.
+    let (stream, server_public_key) = if connector.config.enable_standard_rdp_security {
+        (initial, Vec::new())
+    } else {
+        let (tls, cert) = boxed(ironrdp_tls::upgrade(initial, &host)).await.context("TLS 握手失败")?;
         use x509_cert::der::Encode as _;
         let der = cert.to_der().context("无法读取服务器证书")?;
         if ctx.session.node_desktop() {
@@ -379,30 +396,54 @@ async fn connect(
             let verify: super::BoxFuture<'_, Result<()>> = Box::pin(certs::verify(ctx, &der));
             verify.await?;
         }
-    }
-    let server_public_key = ironrdp_tls::extract_tls_server_public_key(&cert)
-        .ok_or_else(|| anyhow!("无法读取服务器证书的公钥"))?
-        .to_owned();
+        let key = ironrdp_tls::extract_tls_server_public_key(&cert)
+            .ok_or_else(|| anyhow!("无法读取服务器证书的公钥"))?
+            .to_owned();
+        (SyncStream::new(Box::new(tls)), key)
+    };
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
-    let erased: Box<dyn AsyncReadWrite + Unpin + Send + Sync> = Box::new(super::SyncIo::new(tls));
-    let mut framed = TokioFramed::new_with_leftover(erased, leftover);
-    let mut network = NoNetwork;
-    // Boxed as `dyn Future + Send` (see `super::open_stream`).
-    let finalize: super::BoxFuture<'_, _> = Box::pin(ironrdp_tokio::connect_finalize(
-        upgraded,
-        connector,
-        &mut framed,
-        &mut network,
-        ServerName::new(host),
-        server_public_key,
-        None,
-    ));
-    let result = tokio::time::timeout(Duration::from_secs(60), finalize)
-    .await
-    .map_err(|_| anyhow!("RDP 登录超时"))?
-    .and_then(|outcome| outcome.into_connected())
-    .map_err(friendly)?;
+    let mut framed = TokioFramed::new_with_leftover(stream, leftover);
+    let finalize = finalize_login(upgraded, connector, &mut framed, ServerName::new(host), server_public_key);
+    let result = tokio::time::timeout(Duration::from_secs(60), boxed(finalize))
+        .await
+        .map_err(|_| anyhow!("RDP 登录超时"))?
+        .map_err(friendly)?;
     Ok((result, framed))
+}
+
+// IronRDP 0.14's connect_finalize wraps an async multitransport callback whose future
+// rustc cannot prove Send. Drive its public steps separately for our single TCP stream.
+async fn finalize_login(
+    _: ironrdp_tokio::Upgraded,
+    mut connector: ironrdp_connector::ClientConnector,
+    framed: &mut Upgraded,
+    host: ServerName,
+    server_public_key: Vec<u8>,
+) -> ConnectorResult<ConnectionResult> {
+    use ironrdp_connector::credssp::{CredsspAuth, CredsspSequence};
+    let mut buf = WriteBuf::new();
+    if connector.should_perform_credssp() {
+        let (sequence, request) = CredsspSequence::init_for_connector(
+            &connector, host, server_public_key, CredsspAuth::Ntlm,
+        )?;
+        let sequence = boxed(ironrdp_tokio::perform_credssp_with_context(
+            framed, &mut NoNetwork, &mut buf, sequence, request,
+        )).await?;
+        connector.complete_credssp(sequence)?;
+    }
+    loop {
+        if connector.should_perform_multitransport() {
+            let abort = ironrdp_pdu::rdp::multitransport::MultitransportResponsePdu::E_ABORT;
+            boxed(ironrdp_tokio::complete_multitransport(
+                &mut connector, framed, ironrdp_connector::MultitransportResult::Failure(abort),
+            )).await?;
+        } else {
+            boxed(ironrdp_tokio::single_sequence_step(framed, &mut connector, &mut buf)).await?;
+        }
+        if let Some(outcome) = connector.state.take_outcome() {
+            return outcome.into_connected();
+        }
+    }
 }
 
 /// See `super::open_stream`: boxing pins the `Send` proof to each call.
@@ -1022,6 +1063,57 @@ mod tests {
     }
 
     #[test]
+    fn standard_rdp_is_explicit_and_never_a_tls_fallback() {
+        use ironrdp_connector::Sequence;
+        use ironrdp_pdu::{nego::{ConnectionConfirm, ConnectionRequest, ResponseFlags, SecurityProtocol as Protocol}, x224::X224};
+        let confirm = ironrdp_core::encode_vec(&X224(ConnectionConfirm::Response {
+            flags: ResponseFlags::empty(), protocol: Protocol::empty(),
+        })).unwrap();
+        let nla = Protocol::SSL | Protocol::HYBRID | Protocol::HYBRID_EX;
+        for (profile, expected) in [
+            (r#"{}"#, nla),
+            (r#"{"nla":false}"#, Protocol::SSL),
+            (r#"{"nodeDesktop":true,"nla":false,"standardRdpSecurity":true}"#, Protocol::SSL),
+            (r#"{"standardRdpSecurity":true}"#, Protocol::empty()),
+        ] {
+            let desktop = serde_json::from_str(profile).unwrap();
+            let mut client = connector_for(&desktop);
+            let mut buf = WriteBuf::new();
+            client.step_no_input(&mut buf).unwrap();
+            let request: X224<ConnectionRequest> = ironrdp_core::decode(buf.filled()).unwrap();
+            assert_eq!(request.0.protocol, expected, "{profile}");
+            buf.clear();
+            let result = client.step(&confirm, None, &mut buf);
+            if expected.is_standard_rdp_security() {
+                result.unwrap();
+                client.mark_security_upgrade_as_done();
+                assert!(!client.should_perform_credssp());
+            } else {
+                let error = chain(&result.unwrap_err());
+                assert!(error.contains("server selected STANDARD_RDP_SECURITY"), "{error}");
+                assert!(hint(&error).unwrap().contains("Standard RDP Security"));
+            }
+        }
+    }
+
+    #[test]
+    fn standard_rdp_leaves_saved_credentials_out_of_the_handshake() {
+        let session = SessionConfig {
+            username: "alice".into(), password: Some("saved".into()), ..Default::default()
+        };
+        let desktop = DesktopConfig {
+            standard_rdp_security: true, domain: "corp".into(), ..Default::default()
+        };
+        let client = build_connector(
+            &session, &desktop, DesktopSize { width: 1024, height: 768 }, 100, false,
+            Channels { clipboard: None, console: &Default::default(), metrics: &Default::default(), volume: Default::default() },
+        );
+        assert!(!client.config.autologon && client.config.domain.is_none());
+        assert!(matches!(client.config.credentials, Credentials::UsernamePassword { username, password }
+            if username.is_empty() && password.is_empty()));
+    }
+
+    #[test]
     fn profile_controls_server_preferences_without_touching_depth_or_node_negotiation() {
         use ironrdp_pdu::gcc::ConnectionType;
         use ironrdp_pdu::rdp::client_info::PerformanceFlags as Flags;
@@ -1123,7 +1215,7 @@ mod tests {
     fn redirection_is_available_without_turning_on_audio_playback() {
         for (mode, enabled) in [("local", true), ("off", false), ("remote", false)] {
             let mut client = audio_connector(mode);
-            assert_eq!(client.config.enable_audio_playback, enabled);
+            assert_eq!(client.config.audio_playback_mode() == ironrdp_connector::AudioPlaybackMode::Client, enabled);
             assert!(client.get_static_channel_processor::<ironrdp_rdpsnd::client::Rdpsnd>().is_some());
             assert!(client.get_static_channel_processor::<ironrdp_rdpdr::Rdpdr>().unwrap().drive_hotplug_available());
         }
@@ -1205,6 +1297,9 @@ mod tests {
         let wrong = "CredSSP: InternalError: logon failed; status is 0xC000006D";
         assert!(hint(wrong).unwrap().contains("密码错误"));
         assert!(hint("CredSSP").unwrap().contains("NLA"));
+        assert!(hint("server only supports Standard RDP Security").unwrap().contains("安全模式"));
+        assert!(hint("[ClientNewLicenseRequest] IO error: RSA public key modulus is shorter than 512 bits")
+            .unwrap().contains("授权证书"));
         assert!(hint("read frame: connection reset").is_none());
         assert!(hint("CredSSP: InvalidToken: x; status is NSTATUS code 0x80090302").unwrap().contains("MicrosoftAccount"));
     }

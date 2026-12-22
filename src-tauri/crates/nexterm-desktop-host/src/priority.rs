@@ -959,6 +959,7 @@ mod tests {
             Remote::Key(KeyboardEvent::Pressed {
                 code: 0x1d,
                 extended: false,
+                extended1: false,
             })
         };
         let drag = || {

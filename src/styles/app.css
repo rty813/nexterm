@@ -6875,6 +6875,14 @@ html.ctxmenu-host #root {
 }
 .session-form .rdp-target { align-self: flex-start; }
 .session-form .rdp-target button { flex: 0 0 auto; padding: 5px 16px; }
+.session-form .rdp-security-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .session-form .desktop-checks {
   display: flex;
   flex-wrap: wrap;

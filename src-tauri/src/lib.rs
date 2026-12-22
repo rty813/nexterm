@@ -1966,7 +1966,11 @@ fn desktop_connect(
             desktop.initial_monitor = initial_monitor;
         }
     } else {
-        if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
+        if session.protocol == models::ProtocolType::Rdp && session.desktop.as_ref().is_some_and(|d| d.uses_standard_rdp_security()) {
+            // Sign in on the remote screen. Still resolve a separate SSH jump host's credentials.
+            session.credential_id = None;
+            session.password = None;
+        } else if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
             session.password = Some(password);
             session.credential_id = None;
         }

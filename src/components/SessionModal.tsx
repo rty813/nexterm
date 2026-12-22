@@ -22,7 +22,7 @@ import { CredentialManager } from "./CredentialManager";
 import { CredentialPicker } from "./CredentialPicker";
 import { NodePicker } from "./NodePicker";
 import { DesktopQualityField, NodeDesktopFields, WindowModeField } from "./NodeDesktopFields";
-import { initialWindowMode, windowModeSettings } from "../utils/desktopModes";
+import { initialWindowMode, rdpSecurityMode, windowModeSettings } from "../utils/desktopModes";
 import { ViaSessionPicker } from "./ViaSessionPicker";
 import { takesVia } from "../utils/viaSession";
 import { desktopNodeIp, formatNodeId, nodeAdbVia, protocolUsesNode } from "../utils/nodes";
@@ -167,6 +167,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({
   const [shareTarget, setShareTarget] = useState(() => isNodeDesktop(initial));
   const [shared, setShared] = useState(() => nodeDesktopConfig(isNodeDesktop(initial) ? initial?.desktop : null));
   const nodeTarget = protocol === "rdp" && shareTarget;
+  const standardRdp = protocol === "rdp" && !nodeTarget && rdpSecurityMode(desktop) === "standard";
   const desktopKind = protocol === "rdp" ? "rdp" : "vnc";
   const setDesktop = (patch: Partial<DesktopConfig>) => setDesktopCfg((d) => ({ ...d, ...patch }));
   const isDesktop = isDesktopProtocol(protocol);
@@ -402,6 +403,8 @@ export const SessionModal: React.FC<SessionModalProps> = ({
         ...desktop, ...desktopPreset(desktop.quality),
         ...windowModeSettings(initialWindowMode(desktopKind, desktop)),
         domain: protocol === "rdp" ? desktop.domain.trim() : "",
+        standardRdpSecurity: standardRdp,
+        nla: !standardRdp && desktop.nla,
       } : null,
       adb: protocol === "adb" ? { ...adbCfg, serial: adbCfg.connect === "wlan" ? "" : adbCfg.serial } : null,
       // The node and via session are mutually exclusive.
@@ -875,7 +878,27 @@ export const SessionModal: React.FC<SessionModalProps> = ({
               </>
             )}
 
-            {isDesktop && !nodeTarget && (
+            {protocol === "rdp" && !nodeTarget && (
+              <label className="field">
+                <span>{t("desktop.securityMode")}</span>
+                <select
+                  className="text-input"
+                  value={rdpSecurityMode(desktop)}
+                  onChange={(e) => setDesktop({
+                    nla: e.target.value === "nla",
+                    standardRdpSecurity: e.target.value === "standard",
+                  })}
+                >
+                  <option value="nla">{t("desktop.securityNla")}</option>
+                  <option value="tls">{t("desktop.securityTls")}</option>
+                  <option value="standard">{t("desktop.securityStandard")}</option>
+                </select>
+              </label>
+            )}
+            {standardRdp && (
+              <p className="rdp-security-warning" role="alert">{t("desktop.securityWarning")}</p>
+            )}
+            {isDesktop && !nodeTarget && !standardRdp && (
               <>
                 {picker(false)}
                 <div className={protocol === "rdp" && !login.credentialId ? "form-grid-3" : "form-grid-2"}>
@@ -908,6 +931,10 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                     </label>
                   )}
                 </div>
+              </>
+            )}
+            {isDesktop && !nodeTarget && (
+              <>
                 <div className={protocol === "rdp" ? "form-grid-2" : "form-grid-3"}>
                   <DesktopQualityField quality={desktop.quality} onChange={setDesktop} />
                   {protocol === "vnc" && <WindowModeField mode={desktop.scale} onChange={setDesktop} />}
@@ -952,12 +979,6 @@ export const SessionModal: React.FC<SessionModalProps> = ({
                   </label>
                 </div>
                 <div className="desktop-checks">
-                  {protocol === "rdp" && (
-                    <label className="checkbox-row" title={t("desktop.nlaTip")}>
-                      <input type="checkbox" checked={desktop.nla} onChange={(e) => setDesktop({ nla: e.target.checked })} />
-                      <span>{t("desktop.nla")}</span>
-                    </label>
-                  )}
                   <label className="checkbox-row" title={protocol === "vnc" ? t("desktop.vncClipboardTip") : undefined}>
                     <input type="checkbox" checked={desktop.clipboard} onChange={(e) => setDesktop({ clipboard: e.target.checked })} />
                     <span>{t("desktop.clipboard")}</span>

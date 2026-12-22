@@ -121,6 +121,8 @@ export interface DesktopConfig {
   colorDepth: 16 | 24 | 32;
   /** RDP Network Level Authentication. */
   nla: boolean;
+  /** Legacy host mode. Only an explicit opt-in replaces TLS and NLA. */
+  standardRdpSecurity: boolean;
   /** Text clipboard sync. */
   clipboard: boolean;
   /** RDP: files and folders go through the clipboard too (needs `clipboard`). */
@@ -147,6 +149,7 @@ export const DEFAULT_DESKTOP: DesktopConfig = {
   scale: "fit",
   colorDepth: 32,
   nla: true,
+  standardRdpSecurity: false,
   clipboard: true,
   clipboardFiles: true,
   viewOnly: false,

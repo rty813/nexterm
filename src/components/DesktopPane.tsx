@@ -865,7 +865,7 @@ export const DesktopPane: React.FC<DesktopPaneProps> = ({
             {error ? `: ${stripNodeErrorCode(error)}` : ""}
           </span>
           <div className="banner-actions">
-            {isRdp && !shared && !needsNodeLogin && (
+            {isRdp && !shared && !desktop.standardRdpSecurity && !needsNodeLogin && (
               <button
                 type="button"
                 className="btn-ghost btn-xs"

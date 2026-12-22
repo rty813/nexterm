@@ -28,6 +28,7 @@ struct Graphics;
 impl GraphicsPipelineHandler for Graphics {}
 
 fn connector(username: String, password: String, avc: bool) -> ClientConnector {
+    #[allow(deprecated)] // Config literals still require enable_audio_playback.
     let config = Config {
         credentials: ironrdp_connector::Credentials::UsernamePassword { username, password },
         domain: None,
@@ -51,6 +52,7 @@ fn connector(username: String, password: String, avc: bool) -> ClientConnector {
         device_scale_factor: None,
         relative_mouse_input: false,
         enable_standard_rdp_security: false,
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         connection_type: ironrdp_pdu::gcc::ConnectionType::Lan,
         remote_application_mode: false,
         rail_support_level: capability_sets::RailSupportLevel::empty(),
@@ -58,6 +60,7 @@ fn connector(username: String, password: String, avc: bool) -> ClientConnector {
         support_dyn_vc_gfx_protocol: true,
         bitmap: Some(ironrdp_connector::BitmapConfig {
             lossy_compression: true,
+            drawing_orders: false,
             color_depth: 32,
             codecs: capability_sets::client_codecs_capabilities(&[]).unwrap(),
         }),
@@ -70,12 +73,15 @@ fn connector(username: String, password: String, avc: bool) -> ClientConnector {
         enable_server_pointer: true,
         autologon: true,
         enable_audio_playback: false,
+        audio_playback_mode: None,
+        redirect_multiple_audio_devices: false,
         request_data: None,
         pointer_software_rendering: false,
         multitransport_flags: None,
         compression_type: Some(client_info::CompressionType::K64),
         performance_flags: client_info::PerformanceFlags::default(),
         timezone_info: client_info::TimezoneInfo::default(),
+        dynamic_time_zone: None,
         alternate_shell: String::new(),
         work_dir: String::new(),
     };
@@ -244,7 +250,7 @@ async fn exercise(wrong_password: bool, avc: bool, audio: bool) -> Result<Stats>
     let sound = audio.then(audio::tests::Receiver::default);
     if let Some(receiver) = &sound {
         prepared.options.audio = true;
-        connector.config.enable_audio_playback = true;
+        connector.config.audio_playback_mode = Some(ironrdp_connector::AudioPlaybackMode::Client);
         connector.attach_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
             receiver.clone(),
         )));
@@ -340,7 +346,7 @@ async fn live_tuning_changes_stream_size_without_reconnecting() -> Result<()> {
         ..Default::default()
     })?;
     let mut client_config = connector(prepared.username.clone(), prepared.password.clone(), true);
-    client_config.config.enable_audio_playback = false;
+    client_config.config.audio_playback_mode = Some(ironrdp_connector::AudioPlaybackMode::Disabled);
     let pin = prepared.fingerprint.clone();
     let (server_io, client_io) = tokio::io::duplex(32 * 1024);
     let host = tokio::spawn(prepared.serve(server_io));

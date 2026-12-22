@@ -7,5 +7,5 @@ See LICENSE-MIT and LICENSE-APACHE.
 - The CPAL output callback applies PlaybackVolume to each pane independently. Its two RDP channels share local gain and server volume. A new login clears the previous server balance.
 - Node can suspend both sound channels without overwriting the user's volume. After resume, old device callbacks remain silent and the next wave opens a fresh decoder and sample buffer.
 - The Windows process mixer is shared by all panes, so the session_volume module and its endpoint helper are omitted.
-- The manifest omits examples, development dependencies and lints. Codec negotiation, decoding, device switching and latency handling are unchanged.
+- The manifest uses ironrdp-rdpsnd 0.12 to match the viewer and omits examples, development dependencies and lints. Codec negotiation, decoding, device switching and latency handling are unchanged.
 - Regression coverage lives in the Nexterm desktop audio tests.

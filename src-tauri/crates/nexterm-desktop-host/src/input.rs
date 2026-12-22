@@ -242,8 +242,8 @@ impl RdpServerInputHandler for Input {
             return;
         }
         let (code, flags, down) = match event {
-            KeyboardEvent::Pressed { code, extended }
-            | KeyboardEvent::Released { code, extended } => {
+            KeyboardEvent::Pressed { code, extended, .. }
+            | KeyboardEvent::Released { code, extended, .. } => {
                 let flags = if extended {
                     KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY
                 } else {
@@ -445,6 +445,7 @@ mod tests {
             handler.keyboard(KeyboardEvent::Pressed {
                 code: 0x1d,
                 extended: true,
+                extended1: false,
             });
             handler.mouse(MouseEvent::ButtonRel {
                 x: 2,
@@ -472,6 +473,7 @@ mod tests {
         input.keyboard(KeyboardEvent::Released {
             code: 0x1d,
             extended: true,
+            extended1: false,
         });
         input.mouse(MouseEvent::ButtonRel {
             x: 100,

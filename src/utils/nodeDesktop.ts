@@ -1,5 +1,5 @@
 import { DEFAULT_DESKTOP, type DesktopConfig, type NodeStatus, type SessionConfig } from "../types/domain";
-import { localScale } from "./desktopModes";
+import { localScale, rdpSecurityMode } from "./desktopModes";
 
 export type DesktopQuality = Pick<DesktopConfig, "quality" | "maxFps" | "bandwidthKbps">;
 export type DesktopKind = "node" | "rdp" | "vnc";
@@ -20,7 +20,15 @@ export function desktopPreset(quality?: string) {
 export function desktopConnectionSession(session: SessionConfig): SessionConfig {
   const target = isNodeDesktop(session) ? nodeDesktopSession(session) : session;
   if (!target.desktop) return target;
-  return { ...target, desktop: { ...target.desktop, ...desktopPreset(target.desktop.quality) } };
+  const desktop = { ...target.desktop, ...desktopPreset(target.desktop.quality) };
+  if (target.protocol === "rdp" && rdpSecurityMode(desktop) === "standard") {
+    // Manual sign-in. Keep the saved profile intact and the jump host independent.
+    return {
+      ...target, username: "", password: undefined, credentialId: undefined, credentialHandoff: undefined,
+      desktop: { ...desktop, domain: "", nla: false },
+    };
+  }
+  return { ...target, desktop };
 }
 
 /** RDP presets affect negotiation. Preserve the active login and any edits made for the next connection. */
@@ -47,6 +55,7 @@ export function nodeDesktopConfig(options?: Partial<DesktopConfig> | null): Desk
     nodeDesktop: true,
     domain: "",
     nla: false,
+    standardRdpSecurity: false,
     resize: "fixed",
     scale: localScale(options?.scale),
     colorDepth: 32,

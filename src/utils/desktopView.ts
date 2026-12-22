@@ -1,7 +1,6 @@
 import type { NodeDesktopPointer } from "../services/backend";
-import { DEFAULT_DESKTOP, type AiControlMode, type SessionConfig } from "../types/domain";
-import { isNodeDesktop } from "./nodeDesktop";
-import type { WindowMode } from "./desktopModes";
+import type { AiControlMode, SessionConfig } from "../types/domain";
+import { rdpSecurityMode, type WindowMode } from "./desktopModes";
 
 /**
  * Remote desktop pane logic without the DOM: frame messages from the backend
@@ -191,8 +190,7 @@ export function requestedSize(cssW: number, cssH: number, dpr: number, vnc = fal
 export function missingDesktopCredentials(
   session: Pick<SessionConfig, "protocol" | "username" | "password" | "desktop" | "credentialHandoff" | "credentialId">
 ): { user: boolean; password: boolean } | null {
-  if (session.protocol !== "rdp" || isNodeDesktop(session)) return null;
-  if (!{ ...DEFAULT_DESKTOP, ...(session.desktop ?? {}) }.nla) return null;
+  if (session.protocol !== "rdp" || rdpSecurityMode(session.desktop) !== "nla") return null;
   const user = !session.username.trim();
   // A plugin hands its password over at connect time (`credentialHandoff`); a saved credential has one.
   const password = !session.password && !session.credentialHandoff && !session.credentialId;

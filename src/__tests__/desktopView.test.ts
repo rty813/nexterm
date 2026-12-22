@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DESKTOP } from "../types/domain";
-import { initialWindowMode, supportsDynamicResize, windowModeSettings, windowModes } from "../utils/desktopModes";
+import { initialWindowMode, rdpSecurityMode, supportsDynamicResize, windowModeSettings, windowModes } from "../utils/desktopModes";
 import {
   MSG_BATCH,
   MSG_CURSOR,
@@ -246,6 +246,15 @@ describe("desktop geometry", () => {
 
 describe("desktop credentials", () => {
   const rdp = { protocol: "rdp" as const, username: "", password: undefined, desktop: null };
+  it("keeps old profiles on TLS and prompts only for effective NLA", () => {
+    expect(DEFAULT_DESKTOP.standardRdpSecurity).toBe(false);
+    expect(rdpSecurityMode(null)).toBe("nla");
+    expect(rdpSecurityMode({ nla: false })).toBe("tls");
+    const desktop = { ...DEFAULT_DESKTOP, standardRdpSecurity: true };
+    expect(rdpSecurityMode(desktop)).toBe("standard");
+    expect(missingDesktopCredentials({ ...rdp, desktop })).toBeNull();
+    expect(rdpSecurityMode({ ...desktop, nodeDesktop: true })).toBe("tls");
+  });
   it("asks for what NLA needs and nothing else", () => {
     expect(missingDesktopCredentials(rdp)).toEqual({ user: true, password: true });
     expect(missingDesktopCredentials({ ...rdp, username: "alice" })).toEqual({ user: false, password: true });
