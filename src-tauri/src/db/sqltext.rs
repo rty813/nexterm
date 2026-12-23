@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::config::Engine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tok {
+pub(super) enum Tok {
     Word,
     /// A string or quoted identifier.
     Quoted,
@@ -18,14 +18,14 @@ enum Tok {
     Space,
 }
 
-struct Lexer<'a> {
+pub(super) struct Lexer<'a> {
     s: &'a [u8],
     i: usize,
     engine: Engine,
 }
 
 impl<'a> Lexer<'a> {
-    fn new(s: &'a str, engine: Engine) -> Self {
+    pub(super) fn new(s: &'a str, engine: Engine) -> Self {
         Self { s: s.as_bytes(), i: 0, engine }
     }
 
@@ -34,7 +34,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// The token at the current position: (kind, start, end).
-    fn next(&mut self) -> Option<(Tok, usize, usize)> {
+    pub(super) fn next(&mut self) -> Option<(Tok, usize, usize)> {
         let start = self.i;
         let c = *self.s.get(self.i)?;
         let mysql = self.engine == Engine::Mysql;

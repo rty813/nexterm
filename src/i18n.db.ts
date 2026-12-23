@@ -45,6 +45,10 @@ const DB_ZH = {
     newQuery: "在此数据库新建查询",
     openIndexes: "统计和索引",
     shellQuery: "生成 find 查询",
+    dropTable: "删除表",
+    dropDatabase: "删除数据库",
+    droppedTable: "已删除 {{name}}",
+    droppedDatabase: "已删除数据库 {{name}}",
     copyName: "复制名称",
   },
   grid: {
@@ -251,6 +255,8 @@ const DB_ZH = {
   },
   confirm: {
     drop: "将执行 DROP 语句，删除的对象无法恢复：\n\n{{sql}}\n\n确定执行？",
+    dropTable: "将永久删除表“{{name}}”及其中的全部数据，无法恢复。确定删除？",
+    dropDatabase: "将永久删除数据库“{{name}}”及其中的所有表和数据，无法恢复。确定删除？",
     truncate: "将执行 TRUNCATE，清空表中所有数据：\n\n{{sql}}\n\n确定执行？",
     noWhere: "这条 UPDATE / DELETE 没有 WHERE 条件，会修改整张表：\n\n{{sql}}\n\n确定执行？",
     closeTx: "这个查询标签页有未提交的事务，关闭会回滚。确定关闭？",
@@ -693,6 +699,10 @@ const DB_EN: typeof DB_ZH = {
     newQuery: "New query in this database",
     openIndexes: "Statistics and indexes",
     shellQuery: "Generate a find query",
+    dropTable: "Drop table",
+    dropDatabase: "Drop database",
+    droppedTable: "Dropped {{name}}",
+    droppedDatabase: "Dropped database {{name}}",
     copyName: "Copy name",
   },
   grid: {
@@ -899,6 +909,8 @@ const DB_EN: typeof DB_ZH = {
   },
   confirm: {
     drop: "This runs a DROP statement; what it removes cannot be recovered:\n\n{{sql}}\n\nRun it?",
+    dropTable: "This permanently deletes table \"{{name}}\" and all of its data. It cannot be undone. Delete it?",
+    dropDatabase: "This permanently deletes database \"{{name}}\" and all of its tables and data. It cannot be undone. Delete it?",
     truncate: "This runs TRUNCATE and removes every row of the table:\n\n{{sql}}\n\nRun it?",
     noWhere: "This UPDATE / DELETE has no WHERE condition and changes the whole table:\n\n{{sql}}\n\nRun it?",
     closeTx: "This query tab has an open transaction; closing rolls it back. Close it?",

@@ -17,6 +17,7 @@ import type {
   AiOpenResult,
   AiControlMode,
   AppSettings,
+  SftpSettings,
   AppStateSnapshot,
   DiscoveryCandidate,
   ImportResult,
@@ -26,6 +27,8 @@ import type {
   AutofillField,
   CredentialInput,
   CredentialSummary,
+  ProxyProfileInput,
+  ProxyProfileSummary,
   NodeConnected,
   NodeStatus,
   NodeSummary,
@@ -437,6 +440,8 @@ export interface ModemStartedPayload {
 }
 
 export interface ZmodemRequestPayload {
+  protocol: "zmodem" | "trzsz";
+  directory: boolean;
   instanceId: string;
   direction: "receive" | "send";
 }
@@ -463,7 +468,7 @@ export interface ZmodemConflictPayload {
   canOverwrite: boolean;
 }
 
-export type ZmodemConflictAnswer = { action: "rename"; name: string } | { action: "overwrite" | "cancel" };
+export type ZmodemConflictAnswer = { action: "rename"; name: string } | { action: "overwrite" | "skip" | "cancel" };
 
 /** Label of the window this page runs in ("main", "term-...", "ctx-menu"). */
 export function currentWindowLabel(): string {
@@ -685,6 +690,24 @@ export const backend = {
   async onNodeStatus(handler: (s: NodeStatus) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<NodeStatus>("node-status", (e) => handler(e.payload));
+  },
+
+  async listProxyProfiles(): Promise<ProxyProfileSummary[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ProxyProfileSummary[]>("list_proxy_profiles");
+  },
+
+  async saveProxyProfile(profile: ProxyProfileInput): Promise<string> {
+    return invoke<string>("save_proxy_profile", { profile });
+  },
+
+  async deleteProxyProfile(id: string): Promise<void> {
+    await invoke("delete_proxy_profile", { id });
+  },
+
+  async onProxyProfilesChanged(handler: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen("proxy-profiles-changed", handler);
   },
 
   async listCredentials(): Promise<CredentialSummary[]> {
@@ -1103,16 +1126,16 @@ export const backend = {
     return invoke("inject_shell_integration", { instanceId });
   },
 
-  async zmodemStart(instanceId: string, files: string[], dir?: string | null): Promise<void> {
+  async zmodemStart(instanceId: string, files: string[], dir: string | null, conflict: SftpSettings["conflict"]): Promise<void> {
     if (!isTauriRuntime()) return;
-    await invoke("zmodem_start", { instanceId, files, dir: dir ?? null });
+    await invoke("zmodem_start", { instanceId, files, dir, conflict });
   },
 
   /**
    * Copy a file dropped on a terminal to a temporary folder (batch `token`), in chunks, and
    * return its path for zmodemStart. The webview has the file's contents but not its path.
    */
-  async zmodemStageFile(token: string, file: File, onProgress?: (written: number) => void): Promise<string> {
+  async zmodemStageFile(token: string, index: number, file: File, onProgress?: (written: number) => void): Promise<string> {
     if (!isTauriRuntime()) return file.name;
     const CHUNK = 4 * 1024 * 1024;
     const name = utf8Base64(file.name);
@@ -1121,7 +1144,7 @@ export const backend = {
     do {
       const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer());
       path = await invoke<string>("zmodem_stage_chunk", bytes, {
-        headers: { "x-token": token, "x-name": name, "x-append": offset > 0 ? "1" : "0" },
+        headers: { "x-token": token, "x-index": String(index), "x-name": name, "x-append": offset > 0 ? "1" : "0" },
       });
       offset += bytes.length;
       onProgress?.(offset);
@@ -1133,6 +1156,10 @@ export const backend = {
   async zmodemUnstage(token: string | null): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("zmodem_unstage", { token }).catch(() => undefined);
+  },
+
+  async serverStatsStop(instanceId: string, overview: boolean): Promise<void> {
+    if (isTauriRuntime()) await invoke("server_stats_stop", { instanceId, overview });
   },
 
   /** Raw /proc + df sample of the SSH host behind a pane (parsed by utils/serverStats.ts). */
@@ -1832,6 +1859,7 @@ export const backend = {
     target?: string | null;
     command?: string | null;
     packetSize?: number;
+    conflict?: SftpSettings["conflict"];
   }): Promise<void> {
     if (!isTauriRuntime()) throw new Error("Browser preview mode");
     await invoke("modem_start", {
@@ -1842,6 +1870,7 @@ export const backend = {
       target: opts.target ?? null,
       command: opts.command ?? null,
       packetSize: opts.packetSize ?? null,
+      conflict: opts.conflict ?? null,
     });
   },
 

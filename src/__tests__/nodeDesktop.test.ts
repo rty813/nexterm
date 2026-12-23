@@ -22,6 +22,19 @@ const leafOf = (session: SessionConfig): TerminalLeafNode => ({
 });
 
 describe("RDP node desktop", () => {
+  it("keeps Standard RDP opt-in and manual sign-in scoped to the selected host", () => {
+    const profile = { ...host, desktop: { ...DEFAULT_DESKTOP, standardRdpSecurity: true, domain: "corp" } };
+    const attempt = desktopConnectionSession(withRdpQuality(profile, "speed"));
+    expect(attempt.desktop).toMatchObject({ standardRdpSecurity: true, nla: false, domain: "", quality: "speed" });
+    expect(attempt.username).toBe("");
+    expect(attempt.password).toBeUndefined();
+    expect(attempt.credentialId).toBeUndefined();
+    expect(attempt.credentialHandoff).toBeUndefined();
+    expect(attempt.jumpHost).toEqual(host.jumpHost);
+    expect(profile.password).toBe(host.password);
+    expect(desktopConnectionSession(host).password).toBe(host.password);
+    expect(nodeDesktopSession(profile).desktop?.standardRdpSecurity).toBe(false);
+  });
   it("drops events from the previous login before they can strand the new input grant", () => {
     const sequence = new NodeInputSequence();
     const deliver = (channelId: number, epoch: number, stamp: string) => {

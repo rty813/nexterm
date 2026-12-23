@@ -112,6 +112,60 @@ fn session() -> SessionConfig {
     }
 }
 
+#[tokio::test]
+async fn rdp_and_vnc_dial_the_shared_proxy_and_do_not_retry_directly() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let storage = crate::storage::Storage::new(dir.path().to_owned()).unwrap();
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = target.local_addr().unwrap().port();
+    let data = serde_json::json!([{
+        "id": "shared", "name": "Office",
+        "proxy": { "kind": "http", "host": "127.0.0.1", "port": proxy.local_addr().unwrap().port() }
+    }]);
+    let sealed = crate::local_secrets::Kind::ProxyProfiles.protect(data).unwrap();
+    crate::local_secrets::write_atomic(&dir.path().join("proxy_profiles.json"), &sealed).unwrap();
+
+    for (protocol, accepted) in [(ProtocolType::Rdp, true), (ProtocolType::Vnc, false)] {
+        let mut s = session();
+        s.protocol = protocol;
+        s.port = port;
+        s.proxy_profile_id = Some("shared".into());
+        storage.resolve_session(&mut s).unwrap();
+        let ctx = context(s, Arc::new(Probe::default()));
+        let fake_proxy = async {
+            let (mut stream, _) = proxy.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+                assert!(request.len() < 4096);
+            }
+            assert!(request.starts_with(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n").as_bytes()));
+            if accepted {
+                stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nproxy").await.unwrap();
+            } else {
+                stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await.unwrap();
+            }
+        };
+        let (result, ()) = timeout(Duration::from_secs(5), async {
+            tokio::join!(super::open_stream(&ctx), fake_proxy)
+        }).await.unwrap();
+        if accepted {
+            let (mut stream, _) = result.unwrap();
+            let mut bytes = [0; 5];
+            stream.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(&bytes, b"proxy");
+        } else {
+            let err = result.err().expect("a rejected CONNECT must not fall back to direct");
+            assert!(format!("{err:#}").contains("502"));
+        }
+        assert!(timeout(Duration::from_millis(100), target.accept()).await.is_err());
+    }
+}
+
 async fn wait_frame(frames: &FrameOut, probe: &Probe) {
     timeout(Duration::from_secs(15), async {
         loop {

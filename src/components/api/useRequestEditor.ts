@@ -4,7 +4,10 @@
 // stacked when the editor is too narrow; the ratio is kept per layout on this computer).
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clampSplit, effectiveLayout, parseSplits, SPLIT_MIN, type ApiLayout, type RequestKind } from "../../utils/apiUx";
+import { useTranslation } from "react-i18next";
+import { clampSplit, cleanRequestSettings, effectiveLayout, parseSplits, requestDisplayName, SPLIT_MIN, type ApiLayout, type RequestKind } from "../../utils/apiUx";
+import { isObject } from "../../utils/apiJson";
+import { parentPath } from "../../utils/apiTree";
 import { useApiDocument, type ApiDocument } from "./useApiDocument";
 import { useApiPane, useTabActions, type RequestEditorProps } from "./context";
 
@@ -23,6 +26,7 @@ export function useRequestDocument(p: RequestEditorProps): ApiDocument {
  */
 export function useRequestActions(p: RequestEditorProps, d: ApiDocument, send: () => void) {
   const pane = useApiPane();
+  const { t } = useTranslation();
   const kind = p.kind as RequestKind;
   const save = async (): Promise<boolean> => {
     if (p.draft) return pane.saveRequest({ mode: "save", tabId: p.tabId, kind, path: p.path, doc: d.doc ?? undefined });
@@ -30,7 +34,19 @@ export function useRequestActions(p: RequestEditorProps, d: ApiDocument, send: (
     return d.save();
   };
   const saveAs = () => void pane.saveRequest({ mode: "saveAs", tabId: p.tabId, kind, path: p.path, doc: d.doc ?? undefined });
-  useTabActions(p.tabId, { send, save, saveAs });
+  const duplicate = () => {
+    if (!d.doc) return;
+    const sourceName = p.draft?.name ?? requestDisplayName(pane.snapshot.tree, p.path, d.doc);
+    const name = t("apiUx.save.copyName", { name: sourceName });
+    const sourceInfo = isObject(d.doc.info) ? d.doc.info : {};
+    const doc = { ...d.doc, info: { ...sourceInfo, name } };
+    const settings = cleanRequestSettings(p.draft?.settings ?? {
+      proxy: pane.settings.requestProxies?.[p.path],
+      insecureTls: pane.settings.insecureTlsRequests?.[p.path],
+    });
+    pane.newRequest(kind as RequestKind, p.draft?.parent ?? parentPath(p.path), { name, doc, settings });
+  };
+  useTabActions(p.tabId, { send, save, saveAs, duplicateRequest: duplicate });
   return { save, saveAs, unsaved: Boolean(p.draft), canSave: Boolean(p.draft) || (!pane.readOnly && d.dirty) };
 }
 

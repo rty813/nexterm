@@ -18,6 +18,7 @@ To keep requests with a project, start in the session manager.
 | Shortcut | Action in an API session |
 | --- | --- |
 | `Ctrl+T` | Open a new HTTP draft and focus the URL field. |
+| `Ctrl+D` | Duplicate the current request as a new draft in the same folder. |
 | `Ctrl+W` | Close the current request tab and keep the session open. |
 | `Ctrl+Shift+W` | Close all requests and keep tabs such as Environments and History open. If there are already no request tabs, close the session. |
 | `Ctrl+Shift+T` | Reopen the most recently closed request in this session. Press again to reopen earlier requests. |

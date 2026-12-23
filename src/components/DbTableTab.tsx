@@ -52,10 +52,12 @@ interface Props {
   onQuery: (sql: string) => void;
   /** Where the grid's column layout is remembered (the session; the table is added here). */
   layoutBase?: string;
+  /** Another tool has committed writes to this table. */
+  changeVersion?: number;
 }
 
 /** A table's rows (paged, filtered, sorted, editable) and its structure. */
-export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery, layoutBase }) => {
+export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery, layoutBase, changeVersion = 0 }) => {
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
   const [view, setView] = useState(initialView);
@@ -98,6 +100,13 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   };
 
   const pending = editCount(edits);
+  const seenVersion = useRef(changeVersion);
+  useEffect(() => {
+    if (changeVersion === seenVersion.current || pending || !visible || loading || view !== "data") return;
+    seenVersion.current = changeVersion;
+    setCount(null);
+    setReloadKey(v => v + 1);
+  }, [changeVersion, pending, visible, loading, view]);
   useEffect(() => {
     onDirty(pending > 0);
   }, [pending, onDirty]);
@@ -159,6 +168,12 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     if (meta && view === "data") void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta, filterSql, order, offset, limit, reloadKey]);
+
+  // Opening a table directly on Structure has not loaded its first data page.
+  useEffect(() => {
+    if (view === "data" && meta && !page && !loading && !error && changeVersion === seenVersion.current && !running.current) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   useEffect(() => {
     setCount(null);

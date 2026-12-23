@@ -172,7 +172,9 @@ pub(super) fn node_pipeline(metrics: Option<Arc<Metrics>>) -> GraphicsPipelineCl
 pub(super) fn fast_path_label(frame: &[u8]) -> Option<&'static str> {
     let mut src = ReadCursor::new(frame);
     let header = decode_cursor::<FastPathHeader>(&mut src).ok()?;
-    if src.len() != header.data_length {
+    // The session decrypts Standard RDP updates internally. The original wire
+    // payload is still encrypted and cannot be inspected for a codec name.
+    if !header.flags.is_empty() || src.len() != header.data_length {
         return None;
     }
     let mut label = None;
@@ -218,10 +220,13 @@ mod tests {
                 data: &[9; 183],
             })?;
             let mut raw = encode_vec(&FastPathHeader::new(EncryptionFlags::empty(), update.len()))?;
-            raw.extend(update);
+            raw.extend_from_slice(&update);
             assert_eq!(fast_path_label(&raw), expected);
             raw.pop();
             assert!(fast_path_label(&raw).is_none());
+            let mut encrypted = encode_vec(&FastPathHeader::new(EncryptionFlags::ENCRYPTED, update.len()))?;
+            encrypted.extend(update);
+            assert!(fast_path_label(&encrypted).is_none());
         }
         Ok(())
     }

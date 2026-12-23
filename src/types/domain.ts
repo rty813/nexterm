@@ -121,6 +121,8 @@ export interface DesktopConfig {
   colorDepth: 16 | 24 | 32;
   /** RDP Network Level Authentication. */
   nla: boolean;
+  /** Legacy host mode. Only an explicit opt-in replaces TLS and NLA. */
+  standardRdpSecurity: boolean;
   /** Text clipboard sync. */
   clipboard: boolean;
   /** RDP: files and folders go through the clipboard too (needs `clipboard`). */
@@ -147,6 +149,7 @@ export const DEFAULT_DESKTOP: DesktopConfig = {
   scale: "fit",
   colorDepth: 32,
   nla: true,
+  standardRdpSecurity: false,
   clipboard: true,
   clipboardFiles: true,
   viewOnly: false,
@@ -338,6 +341,8 @@ export interface SessionConfig {
   /** Start a session log as soon as it connects. */
   autoLog?: boolean;
   proxy?: ProxyConfig | null;
+  /** Resolved by the backend at connection time. Mutually exclusive with an inline proxy. */
+  proxyProfileId?: string | null;
   tunnels?: TunnelConfig[];
   x11?: X11Config | null;
   /** Remote charset ("" = UTF-8). */
@@ -415,6 +420,23 @@ export interface ProxyConfig {
   password?: string | null;
   /** ProxyCommand with %h / %p / %r placeholders. */
   command?: string | null;
+}
+
+export interface ProxyProfileSummary {
+  id: string;
+  name: string;
+  kind: "socks4" | "socks5" | "http";
+  host: string;
+  port: number;
+  username?: string | null;
+  hasPassword: boolean;
+  usedBy: number;
+}
+
+export interface ProxyProfileInput {
+  id?: string;
+  name: string;
+  proxy: ProxyConfig;
 }
 
 export interface TunnelConfig {
@@ -617,8 +639,10 @@ export interface AppSettings {
   quickBar?: QuickBarSettings;
   /** Toolbar defaults applied (see DEFAULT_TOOLBAR_HIDDEN); missing on older settings. */
   toolbarLayout?: number;
-  /** Folder for files received over ZModem ("" = Downloads). */
+  /** Terminal download folder used when receiving sz files. */
   zmodemDownloadDir?: string;
+  /** Automatically accept sz receives into zmodemDownloadDir (or Downloads when empty). */
+  zmodemAutoAccept?: boolean;
   /** Show the line timestamp margin in new terminals. */
   showTimestamps?: boolean;
   /** Timestamps with milliseconds. */
@@ -949,6 +973,7 @@ export interface SftpBookmark {
 
 export interface ModemSettings {
   zmodemUploadCommand: string;
+  dropProtocol: "auto" | "zmodem" | "trzsz";
   /** `%f` is replaced by the file name. */
   xmodemUploadCommand: string;
   ymodemUploadCommand: string;

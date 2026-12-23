@@ -44,4 +44,24 @@ All protocols can use proxies, SSH jump hosts or [remote nodes](/en/guide/remote
 
 ## Transfers and retries
 
-Drag files and folders to upload or download them. Pause, resume or retry transfers and choose how to handle name conflicts in the queue. It also shows ZMODEM transfers from the terminal. Use `chmod` to adjust permissions on servers that support it.
+Drag files and folders to upload or download them. Pause, resume or retry transfers and choose how to handle name conflicts in the queue. It also shows ZMODEM and trzsz transfers from the terminal. Use `chmod` to adjust permissions on servers that support it.
+
+## Terminal file transfers {#terminal-transfer}
+
+Run these commands in a remote terminal such as SSH. Install the corresponding `lrzsz` or `trzsz` package on the remote host.
+
+| Remote command | What happens in Nexterm |
+| --- | --- |
+| `rz` | Choose files to upload to the current remote directory |
+| `sz file` | Receive files automatically when that option is checked, otherwise confirm where to save them |
+| `trz`, `trz -d` | Choose files or a folder to upload |
+| `tsz file`, `tsz -d folder` | Confirm where to save the incoming file or folder |
+
+Choose, change or clear the folder under **Preferences → Logs & Transfers → Terminal Download Folder**, and check whether future receives should be automatic. The receive prompt has the same “automatically receive” option. Clearing the folder or unchecking the option makes each `sz` transfer ask again, with Downloads as the suggested location.
+
+You can also start an upload from the terminal context menu. To upload a whole folder, run `trz -d`.
+
+By default, dropping files checks for `trz` in the current remote environment. If it is unavailable, Nexterm runs the configured ZMODEM upload command (usually `rz`). Cancelling or interrupting `trz` does not start a second upload. Automatic mode requires `sh` on the remote host. To use a fixed protocol, choose ZModem or trzsz under **Preferences → Logs & Transfers → Drag-and-drop upload protocol**.
+
+- When `rz` reports a conflict, choose Overwrite, Rename or Skip for that file. Nexterm asks again if the new name also exists. Skip continues with the next file. Cancel ends the batch. Remote options that force overwrites, such as `rz -y`, bypass this prompt.
+- For `trz` uploads, the remote receiver handles conflicts and renames by default. For `sz` and `tsz` downloads, Nexterm follows the **When the target exists** setting and asks by default. The conflict prompt can remember Overwrite, Skip or Rename for future transfers. Skipping a `tsz` file still transfers its bytes without saving them.

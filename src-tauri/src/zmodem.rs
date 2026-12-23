@@ -3,6 +3,10 @@
 //! `sz file` on the remote sends ZRQINIT → we receive files into a folder.
 //! `rz` on the remote sends ZRINIT → we send files picked by the user.
 
+pub mod trzsz;
+
+use crate::transfer::{decide, unix_secs, Policy, Resolution};
+
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::ErrorKind;
@@ -11,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 const ZPAD: u8 = b'*';
 const ZDLE: u8 = 0x18; // also CAN
@@ -25,6 +29,9 @@ const ZSINIT: u8 = 2;
 const ZACK: u8 = 3;
 const ZFILE: u8 = 4;
 const ZSKIP: u8 = 5;
+// ZFILE ZF1 management flags. Never offer ZMCLOB without an explicit decision.
+const ZMPROT: u8 = 7;
+const ZMCLOB: u8 = 4;
 const ZNAK: u8 = 6;
 const ZABORT: u8 = 7;
 const ZFIN: u8 = 8;
@@ -62,6 +69,7 @@ pub enum Direction {
 /// Finds the ZRQINIT / ZRINIT hex header that starts a transfer in terminal output.
 #[derive(Default)]
 pub struct Detector {
+    pub trzsz: trzsz::Detector,
     tail: Vec<u8>,
 }
 
@@ -124,6 +132,7 @@ pub enum ZError {
     Cancelled,
     Closed,
     Protocol(String),
+    Remote(String),
     Io(std::io::Error),
 }
 
@@ -133,7 +142,8 @@ impl std::fmt::Display for ZError {
             ZError::Timeout => write!(f, "对方长时间无响应"),
             ZError::Cancelled => write!(f, "传输已取消"),
             ZError::Closed => write!(f, "连接已断开"),
-            ZError::Protocol(m) => write!(f, "ZModem 协议错误: {}", m),
+            ZError::Protocol(m) => write!(f, "协议错误: {}", m),
+            ZError::Remote(m) => write!(f, "对方终止传输: {}", m),
             ZError::Io(e) => write!(f, "文件读写失败: {}", e),
         }
     }
@@ -152,7 +162,23 @@ type ZResult<T> = Result<T, ZError>;
 pub enum ConflictAnswer {
     Overwrite,
     Rename { name: String },
+    Skip,
     Cancel,
+}
+
+fn resolve_conflict(
+    decision: Option<Resolution>,
+    path: &Path,
+    suggested: impl FnOnce() -> ZResult<String>,
+    can_overwrite: bool,
+    ask: &mut AskConflict<'_>,
+) -> ZResult<ConflictAnswer> {
+    match decision {
+        None => ask(path, &suggested()?, can_overwrite),
+        Some(Resolution::Overwrite) => Ok(ConflictAnswer::Overwrite),
+        Some(Resolution::Rename) => Ok(ConflictAnswer::Rename { name: suggested()? }),
+        Some(Resolution::Skip) => Ok(ConflictAnswer::Skip),
+    }
 }
 
 pub fn valid_receive_name(name: &str) -> bool {
@@ -164,15 +190,19 @@ pub fn valid_receive_name(name: &str) -> bool {
             .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
 }
 
-type AskConflict<'a> = dyn FnMut(&Path, &str, bool) -> ZResult<ConflictAnswer> + 'a;
+pub(crate) type AskConflict<'a> = dyn FnMut(&Path, &str, bool) -> ZResult<ConflictAnswer> + 'a;
 
-struct ReceiveTarget {
-    path: PathBuf,
+pub(crate) struct ReceiveTarget {
+    pub(crate) path: PathBuf,
     overwrite: bool,
+    source_mtime: Option<u64>,
+    conflict: Policy,
 }
 
 impl ReceiveTarget {
-    fn choose(dir: &Path, mut name: String, ask: &mut AskConflict<'_>) -> ZResult<Self> {
+    pub(crate) fn choose(
+        dir: &Path, mut name: String, source_mtime: Option<u64>, conflict: Policy, ask: &mut AskConflict<'_>,
+    ) -> ZResult<Option<Self>> {
         loop {
             if !valid_receive_name(&name) {
                 return Err(ZError::Protocol("无效的接收文件名".into()));
@@ -180,32 +210,43 @@ impl ReceiveTarget {
             let path = dir.join(&name);
             let metadata = match path.symlink_metadata() {
                 Ok(metadata) => metadata,
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self { path, overwrite: false }),
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Ok(Some(Self { path, overwrite: false, source_mtime, conflict }));
+                }
                 Err(error) => return Err(error.into()),
             };
-            let suggested = suggested_name(dir, &name)?;
-            match ask(&path, &suggested, metadata.is_file())? {
-                ConflictAnswer::Overwrite if metadata.is_file() => return Ok(Self { path, overwrite: true }),
+            let dest_mtime = unix_secs(metadata.modified());
+            let can_overwrite = metadata.is_file();
+            let decision = match (conflict, source_mtime, dest_mtime, can_overwrite) {
+                (Policy::Newer, None, _, _) | (Policy::Newer, _, None, _) | (Policy::Newer, _, _, false) => None,
+                _ => decide(conflict, source_mtime, dest_mtime),
+            };
+            match resolve_conflict(decision, &path, || Ok(suggested_name(dir, &name)?), can_overwrite, ask)? {
+                ConflictAnswer::Overwrite if can_overwrite => {
+                    return Ok(Some(Self { path, overwrite: true, source_mtime, conflict }));
+                }
                 ConflictAnswer::Overwrite => return Err(ZError::Protocol("只能覆盖普通文件".into())),
                 ConflictAnswer::Rename { name: new_name } => name = new_name,
+                ConflictAnswer::Skip => return Ok(None),
                 ConflictAnswer::Cancel => return Err(ZError::Cancelled),
             }
         }
     }
 
-    fn save(mut self, file: tempfile::NamedTempFile, ask: &mut AskConflict<'_>) -> ZResult<PathBuf> {
+    pub(crate) fn save(mut self, file: tempfile::NamedTempFile, ask: &mut AskConflict<'_>) -> ZResult<Option<PathBuf>> {
         let mut temp = file.into_temp_path();
         loop {
             if self.overwrite {
                 temp.persist(&self.path).map_err(|err| err.error)?;
-                return Ok(self.path);
+                return Ok(Some(self.path));
             }
             match temp.persist_noclobber(&self.path) {
-                Ok(()) => return Ok(self.path),
+                Ok(()) => return Ok(Some(self.path)),
                 Err(err) if err.error.kind() == ErrorKind::AlreadyExists => {
                     temp = err.path;
                     let name = self.path.file_name().unwrap().to_string_lossy().into_owned();
-                    self = Self::choose(self.path.parent().unwrap(), name, ask)?;
+                    let Some(target) = Self::choose(self.path.parent().unwrap(), name, self.source_mtime, self.conflict, ask)? else { return Ok(None); };
+                    self = target;
                 }
                 Err(err) => return Err(err.error.into()),
             }
@@ -594,7 +635,7 @@ impl Transfer {
 
     /// Receive every file the remote `sz` sends into `dir`. Returns the saved paths.
     pub fn receive(
-        &mut self, dir: &Path, mut ask: impl FnMut(&Path, &str, bool) -> ZResult<ConflictAnswer>,
+        &mut self, dir: &Path, conflict: Policy, mut ask: impl FnMut(&Path, &str, bool) -> ZResult<ConflictAnswer>,
     ) -> ZResult<Vec<PathBuf>> {
         std::fs::create_dir_all(dir)?;
         let zrinit = hex_header(Header::new(ZRINIT, [0, 0, 0, CANFDX | CANOVIO | CANFC32]));
@@ -651,7 +692,10 @@ impl Transfer {
                     }
                     let name = file_name_of(&info);
                     let size = file_size_of(&info);
-                    let target = ReceiveTarget::choose(dir, name.clone(), &mut ask)?;
+                    let Some(target) = ReceiveTarget::choose(dir, name.clone(), file_mtime_of(&info), conflict, &mut ask)? else {
+                        self.send(&hex_header(Header::new(ZSKIP, [0; 4])));
+                        continue;
+                    };
                     let file = tempfile::NamedTempFile::new_in(dir)?;
                     index += 1;
                     current = Some((file, target, name.clone(), size));
@@ -705,7 +749,7 @@ impl Transfer {
                             Progress { file_name: name, file_index: index, file_count: 0, transferred: offset, total: size.max(offset) },
                             true,
                         );
-                        saved.push(path);
+                        if let Some(path) = path { saved.push(path); }
                         self.send(&zrinit);
                     }
                 }
@@ -728,7 +772,11 @@ impl Transfer {
     // ------------------------------------------------------------ send
 
     /// Send `files` to the remote `rz`.
-    pub fn send_files(&mut self, files: &[PathBuf]) -> ZResult<()> {
+    pub fn send_files(
+        &mut self, files: &[PathBuf], conflict: Policy, mut ask: impl FnMut(&Path, &str, bool) -> ZResult<ConflictAnswer>,
+    ) -> ZResult<Vec<PathBuf>> {
+        // rz does not report the target mtime and its ZMNEW also accepts equal times.
+        let conflict = if conflict == Policy::Newer { Policy::Ask } else { conflict };
         // The ZRINIT that triggered us is normally already in the buffer.
         let use_crc32;
         let mut tries = 0;
@@ -749,9 +797,12 @@ impl Transfer {
 
         let total_bytes: u64 = files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
         let mut bytes_left = total_bytes;
+        let mut sent = Vec::new();
         for (i, path) in files.iter().enumerate() {
             let size = std::fs::metadata(path)?.len();
-            self.send_one(path, i + 1, files.len(), size, files.len() - i, bytes_left, use_crc32)?;
+            if self.send_one(path, i + 1, files.len(), size, files.len() - i, bytes_left, use_crc32, conflict, &mut ask)? {
+                sent.push(path.clone());
+            }
             bytes_left = bytes_left.saturating_sub(size);
         }
 
@@ -761,14 +812,14 @@ impl Transfer {
             match self.read_header(Duration::from_secs(5)) {
                 Ok(Some((h, _))) if h.kind == ZFIN => {
                     self.send(b"OO");
-                    return Ok(());
+                    return Ok(sent);
                 }
                 Ok(_) | Err(ZError::Timeout) => continue,
                 Err(e) => return Err(e),
             }
         }
         self.send(b"OO");
-        Ok(())
+        Ok(sent)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -781,47 +832,65 @@ impl Transfer {
         files_left: usize,
         bytes_left: u64,
         crc: bool,
-    ) -> ZResult<()> {
-        let name = path
+        conflict: Policy,
+        ask: &mut AskConflict<'_>,
+    ) -> ZResult<bool> {
+        let original = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
-        let mtime = std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
-        let mut info = name.as_bytes().to_vec();
-        info.push(0);
-        info.extend_from_slice(format!("{} {:o} {:o} 0 {} {}", size, mtime, 0o100644, files_left, bytes_left).as_bytes());
-        info.push(0);
-
+        let mtime = unix_secs(std::fs::metadata(path).and_then(|m| m.modified()))
+            .or_else(|| unix_secs(Ok(SystemTime::now())))
+            .unwrap_or(0);
         let mut file = File::open(path)?;
-        let progress = |t: u64| Progress { file_name: name.clone(), file_index: index, file_count: count, transferred: t, total: size };
-        self.report(progress(0), true);
-
-        // Offer the file until the receiver asks for a position.
-        // Stale ZRINITs that `rz` repeated before we answered must not trigger a resend.
-        while let Ok(chunk) = self.rx.try_recv() {
-            self.buf.extend(chunk);
-        }
-        self.buf.clear();
-        let mut start: Option<u64> = None;
-        'offer: for _ in 0..MAX_RETRIES {
-            self.send(&bin_header(Header::new(ZFILE, [0, 0, 0, 1]), crc));
-            self.send(&subpacket(&info, ZCRCW, crc));
+        let mut management = ZMPROT;
+        let mut name = original.clone();
+        let rename_limit = if conflict == Policy::Rename { MAX_RETRIES } else { usize::MAX };
+        let mut suggestions = numbered_names(&original).take(rename_limit);
+        let mut retries = 0;
+        let mut pos = 'offer: loop {
+            if self.cancel.load(Ordering::Acquire) {
+                return Err(ZError::Cancelled);
+            }
+            if retries >= MAX_RETRIES {
+                return Err(ZError::Timeout);
+            }
+            retries += 1;
+            let info = format!("{name}\0{size} {mtime:o} 100644 0 {files_left} {bytes_left}\0");
+            // Discard repeated ZRINITs while the user was picking a file or answering.
+            self.buf.clear();
+            while self.rx.try_recv().is_ok() {}
+            self.report(Progress {
+                file_name: name.clone(), file_index: index, file_count: count, transferred: 0, total: size,
+            }, true);
+            self.send(&bin_header(Header::new(ZFILE, [0, 0, management, 1]), crc));
+            self.send(&subpacket(info.as_bytes(), ZCRCW, crc));
             loop {
                 match self.read_header(TIMEOUT) {
                     Ok(Some((h, _))) => match h.kind {
-                        ZRPOS => {
-                            start = Some(h.position() as u64);
-                            break 'offer;
-                        }
+                        ZRPOS => break 'offer h.position() as u64,
                         ZSKIP => {
-                            self.report(progress(size), true);
-                            return Ok(());
+                            // rz reports both a protected name and other refusals as ZSKIP.
+                            let suggested = || suggestions.next()
+                                .ok_or_else(|| ZError::Protocol("对方拒绝了所有自动重命名候选文件名".into()));
+                            let allow = management != ZMCLOB;
+                            match resolve_conflict(decide(conflict, None, None), Path::new(&name), suggested, allow, ask)? {
+                                ConflictAnswer::Skip => return Ok(false),
+                                ConflictAnswer::Cancel => return Err(ZError::Cancelled),
+                                ConflictAnswer::Overwrite if allow => management = ZMCLOB,
+                                ConflictAnswer::Overwrite => return Err(ZError::Protocol("对方拒绝覆盖".into())),
+                                ConflictAnswer::Rename { name: new } => {
+                                    if !valid_receive_name(&new) {
+                                        return Err(ZError::Protocol("无效的上传文件名".into()));
+                                    }
+                                    name = new;
+                                    management = ZMPROT;
+                                }
+                            }
+                            retries = 0;
+                            continue 'offer;
                         }
+                        ZFERR => return Err(ZError::Protocol("对方报告文件读写错误".into())),
                         ZCRC => {
                             let mut all = Vec::new();
                             File::open(path)?.read_to_end(&mut all)?;
@@ -830,14 +899,12 @@ impl Transfer {
                         ZNAK => continue 'offer,
                         _ => {}
                     },
-                    Ok(None) => continue 'offer,
-                    Err(ZError::Timeout) => continue 'offer,
+                    Ok(None) | Err(ZError::Timeout) => continue 'offer,
                     Err(e) => return Err(e),
                 }
             }
-        }
-        let mut pos = start.ok_or(ZError::Timeout)?;
-
+        };
+        let progress = |t: u64| Progress { file_name: name.clone(), file_index: index, file_count: count, transferred: t, total: size };
         let mut buf = vec![0u8; BLOCK];
         'frame: loop {
             file.seek(SeekFrom::Start(pos))?;
@@ -883,13 +950,13 @@ impl Transfer {
                     Ok(Some((h, _))) => match h.kind {
                         ZRINIT => {
                             self.report(progress(pos), true);
-                            return Ok(());
+                            return Ok(true);
                         }
                         ZRPOS => {
                             pos = h.position() as u64;
                             continue 'frame;
                         }
-                        ZSKIP => return Ok(()),
+                        ZSKIP => return Ok(false),
                         _ => {}
                     },
                     Ok(None) | Err(ZError::Timeout) => {}
@@ -958,19 +1025,10 @@ pub(crate) fn file_size_of(info: &[u8]) -> u64 {
         .unwrap_or(0)
 }
 
-/// `dir/name`, or `dir/name (1).ext` ... when the file already exists.
-pub(crate) fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    for numbered in numbered_names(name) {
-        let candidate = dir.join(numbered);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    unreachable!()
+pub(crate) fn file_mtime_of(info: &[u8]) -> Option<u64> {
+    let meta = std::str::from_utf8(info.split(|&b| b == 0).nth(1)?).ok()?;
+    let mtime = u64::from_str_radix(meta.split_whitespace().nth(1)?, 8).ok()?;
+    (mtime != 0).then_some(mtime)
 }
 
 fn numbered_names(name: &str) -> impl Iterator<Item = String> + '_ {
@@ -1067,7 +1125,7 @@ mod tests {
             wire.extend(bin_header(Header::pos(ZABORT, 0), true));
         }
         let (_, receiver) = mpsc::channel();
-        Transfer::new(receiver, wire, Box::new(|_| {}), Arc::default(), Box::new(|_| {})).receive(dir, ask)
+        Transfer::new(receiver, wire, Box::new(|_| {}), Arc::default(), Box::new(|_| {})).receive(dir, Policy::Ask, ask)
     }
 
     #[test]
@@ -1117,7 +1175,7 @@ mod tests {
     fn receive_rechecks_a_collision_at_commit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log.txt");
-        let target = ReceiveTarget::choose(dir.path(), "log.txt".into(), &mut |_, _, _| panic!("no conflict yet")).unwrap();
+        let target = ReceiveTarget::choose(dir.path(), "log.txt".into(), None, Policy::Ask, &mut |_, _, _| panic!("no conflict yet")).unwrap().unwrap();
         let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         std::fs::write(&path, b"another transfer").unwrap();
         assert!(matches!(target.save(file, &mut |_, _, _| Ok(ConflictAnswer::Cancel)), Err(ZError::Cancelled)));
@@ -1131,6 +1189,82 @@ mod tests {
             assert!(!valid_receive_name(name), "{name}");
         }
         assert!(valid_receive_name("日志 (1).txt"));
+    }
+
+    #[test]
+    fn send_protects_renames_overwrites_and_skips_per_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|name| dir.path().join(name));
+        for path in &paths {
+            std::fs::write(path, "test").unwrap();
+        }
+        let init = hex_header(Header::pos(ZRINIT, 0));
+        let (to_client, rx) = mpsc::channel();
+        let (to_peer, peer_rx) = mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let mut t = Transfer::new(peer_rx, vec![], Box::new(|_| {}), Arc::default(), Box::new(|_| {}));
+            let short = Duration::from_secs(2);
+            for (expected, flag, reject) in [
+                ("a.txt", ZMPROT, true), ("a.txt", ZMCLOB, false),
+                ("b.txt", ZMPROT, true), ("b (1).txt", ZMPROT, true), ("b (2).txt", ZMPROT, false),
+                ("c.txt", ZMPROT, true), ("d.txt", ZMPROT, false),
+            ] {
+                let (header, crc) = t.read_header(short).unwrap().unwrap();
+                assert_eq!(header, Header::new(ZFILE, [0, 0, flag, 1]));
+                let (info, _) = t.read_subpacket(crc, short).unwrap().unwrap();
+                assert_eq!(file_name_of(&info), expected);
+                if reject {
+                    to_client.send(hex_header(Header::pos(ZSKIP, 0))).unwrap();
+                    continue;
+                }
+                to_client.send(hex_header(Header::pos(ZRPOS, 0))).unwrap();
+                assert_eq!(t.read_header(short).unwrap().unwrap().0.kind, ZDATA);
+                assert_eq!(t.read_subpacket(crc, short).unwrap().unwrap().0, b"test");
+                assert_eq!(t.read_header(short).unwrap().unwrap().0.kind, ZEOF);
+                to_client.send(hex_header(Header::pos(ZRINIT, 0))).unwrap();
+            }
+            assert_eq!(t.read_header(short).unwrap().unwrap().0.kind, ZFIN);
+            to_client.send(hex_header(Header::pos(ZFIN, 0))).unwrap();
+        });
+        let mut t = Transfer::new(rx, init, Box::new(move |bytes| {
+            let _ = to_peer.send(bytes.to_vec());
+        }), Arc::default(), Box::new(|_| {}));
+        let sent = t.send_files(&paths, Policy::Ask, |path, suggestion, allowed| {
+            assert!(allowed);
+            Ok(match path.to_str().unwrap() {
+                "a.txt" => ConflictAnswer::Overwrite,
+                "b.txt" | "b (1).txt" => ConflictAnswer::Rename { name: suggestion.into() },
+                "c.txt" => ConflictAnswer::Skip,
+                _ => panic!("unexpected conflict"),
+            })
+        }).unwrap();
+        peer.join().unwrap();
+        assert_eq!(sent, [paths[0].clone(), paths[1].clone(), paths[3].clone()]);
+    }
+
+    #[test]
+    fn receive_skip_sends_zskip_and_keeps_the_next_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.txt");
+        std::fs::write(&old, b"old").unwrap();
+        let mut wire = Vec::new();
+        for name in ["old.txt", "new.txt"] {
+            wire.extend(bin_header(Header::new(ZFILE, [0; 4]), true));
+            wire.extend(subpacket(format!("{name}\x003").as_bytes(), ZCRCW, true));
+        }
+        wire.extend(bin_header(Header::pos(ZDATA, 0), true));
+        wire.extend(subpacket(b"new", ZCRCE, true));
+        wire.extend(bin_header(Header::pos(ZEOF, 3), true));
+        wire.extend(bin_header(Header::pos(ZFIN, 0), true));
+        wire.extend(b"OO");
+        let (_, receiver) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let mut t = Transfer::new(receiver, wire, Box::new(move |bytes| tx.send(bytes.to_vec()).unwrap()), Arc::default(), Box::new(|_| {}));
+        let saved = t.receive(dir.path(), Policy::Ask, |_, _, _| Ok(ConflictAnswer::Skip)).unwrap();
+        assert_eq!(rx.try_iter().nth(1).unwrap(), hex_header(Header::pos(ZSKIP, 0)));
+        assert_eq!(saved, [dir.path().join("new.txt")]);
+        assert_eq!(std::fs::read(&saved[0]).unwrap(), b"new");
+        assert_eq!(std::fs::read(old).unwrap(), b"old");
     }
 
     /// Our sender against our receiver through lossless pipes, with bytes that need escaping.
@@ -1161,7 +1295,7 @@ mod tests {
                 Arc::new(AtomicBool::new(false)),
                 Box::new(|_| {}),
             );
-            t.receive(&dst2, |_, _, _| panic!("unexpected conflict")).map_err(|e| e.to_string())
+            t.receive(&dst2, Policy::Ask, |_, _, _| panic!("unexpected conflict")).map_err(|e| e.to_string())
         });
         let mut sender = Transfer::new(
             to_send_rx,
@@ -1173,12 +1307,41 @@ mod tests {
             Box::new(|_| {}),
         );
         sender
-            .send_files(&[src.join("blob.bin"), src.join("empty.txt")])
+            .send_files(&[src.join("blob.bin"), src.join("empty.txt")], Policy::Ask, |_, _, _| panic!("unexpected conflict"))
             .expect("send");
         let saved = receiver.join().unwrap().expect("receive");
         assert_eq!(saved.len(), 2);
         assert_eq!(std::fs::read(dst.join("blob.bin")).unwrap(), payload);
         assert_eq!(std::fs::read(dst.join("empty.txt")).unwrap(), b"");
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn receive_policies_use_timestamps_and_protect_concurrent_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let mut unexpected = |_: &Path, _: &str, _| panic!("unexpected conflict");
+        let target = ReceiveTarget::choose(dir.path(), "a.txt".into(), None, Policy::Rename, &mut unexpected)
+            .unwrap().unwrap();
+        let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        temp.write_all(b"incoming").unwrap();
+        std::fs::write(&path, b"existing").unwrap();
+        let renamed = target.save(temp, &mut unexpected).unwrap().unwrap();
+        assert_eq!(renamed, dir.path().join("a (1).txt"));
+        assert_eq!(std::fs::read(renamed).unwrap(), b"incoming");
+        assert_eq!(std::fs::read(&path).unwrap(), b"existing");
+
+        let mtime = unix_secs(path.metadata().unwrap().modified()).unwrap();
+        for (source, overwrite) in [(mtime - 1, false), (mtime, false), (mtime + 1, true)] {
+            let info = format!("a.txt\x008 {source:o} 100644");
+            let target = ReceiveTarget::choose(dir.path(), "a.txt".into(), file_mtime_of(info.as_bytes()), Policy::Newer, &mut unexpected).unwrap();
+            assert_eq!(target.is_some_and(|t| t.overwrite), overwrite);
+        }
+        assert!(ReceiveTarget::choose(dir.path(), "a.txt".into(), None, Policy::Newer, &mut |existing, suggested, allowed| {
+            assert_eq!(existing, path);
+            assert_eq!(suggested, "a (2).txt");
+            assert!(allowed);
+            Ok(ConflictAnswer::Skip)
+        }).unwrap().is_none());
     }
 }

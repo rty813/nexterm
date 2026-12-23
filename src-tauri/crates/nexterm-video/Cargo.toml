@@ -7,7 +7,7 @@ description = "Windows Media Foundation H.264 codecs for Nexterm remote desktops
 
 [target.'cfg(windows)'.dependencies]
 anyhow = "1"
-ironrdp-egfx = "0.5"
+ironrdp-egfx = "0.6"
 libloading = "0.8"
 yuv = "0.8"
 windows = { version = "0.62", features = [
@@ -20,4 +20,4 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 ironrdp-core = "0.3"
-ironrdp-dvc = "0.10"
+ironrdp-dvc = "0.11"

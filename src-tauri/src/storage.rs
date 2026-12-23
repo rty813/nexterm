@@ -154,6 +154,16 @@ impl Storage {
         Ok(self.read_sessions()?.unwrap_or_default())
     }
 
+    /// Resolve references only on the connection's private copy, including background SSH logins.
+    pub fn resolve_session(&self, session: &mut SessionConfig) -> Result<(), String> {
+        crate::proxy_profiles::resolve(self, session)?;
+        if crate::credentials::needed(session) {
+            let list = self.load_credentials().map_err(|e| e.to_string())?;
+            crate::credentials::apply(session, &list)?;
+        }
+        Ok(())
+    }
+
     /// Replace the saved sessions. Sessions in the file that this build cannot read (a newer
     /// version's) are kept after them, unless one of `sessions` has the same id.
     pub fn save_sessions(&self, sessions: &[SessionConfig]) -> Result<()> {

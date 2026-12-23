@@ -280,6 +280,7 @@ type SharedHandle = Arc<client::Handle<SshHandler>>;
 /// A live SSH connection. Panes that reuse it (duplicate session) each open their own
 /// shell channel on it; the connection closes when the last of them ends.
 pub struct SshShared {
+    pub(crate) monitor: crate::ssh_monitor::Monitor,
     batch_secrets: Vec<String>,
     host_key_check_enabled: bool,
     handle: SharedHandle,
@@ -317,8 +318,9 @@ enum FirstHop {
 
 impl SshShared {
     /// Batch tasks hold the channel before sending exec so cancellation can always close it.
-    pub(crate) async fn open_command_channel(&self) -> Result<russh::Channel<client::Msg>> {
-        self.handle.channel_open_session().await.context("无法打开 SSH 执行通道")
+    pub(crate) fn open_command_channel(&self) -> impl std::future::Future<Output = Result<russh::Channel<client::Msg>>> + Send + 'static {
+        let handle = self.handle.clone();
+        async move { handle.channel_open_session().await.context("无法打开 SSH 执行通道") }
     }
     pub(crate) fn batch_secrets(&self) -> &[String] {
         &self.batch_secrets
@@ -662,7 +664,7 @@ pub fn spawn_ssh_session(
                 establish_ssh_session(&instance_id, &session, &sink, x11.as_ref().map(|x| Arc::clone(&x.0)))
                     .await
                     .map(|(handle, forwards, channel, jump)| {
-                        (Arc::new(SshShared { batch_secrets: connection_secrets(&session), host_key_check_enabled: !session.skip_host_key_check && known_hosts_path().is_some(), handle: Arc::new(handle), forwards, x11, _jump: jump, sftp_command: sftp_command_of(&session) }), channel)
+                        (Arc::new(SshShared { monitor: Default::default(), batch_secrets: connection_secrets(&session), host_key_check_enabled: !session.skip_host_key_check && known_hosts_path().is_some(), handle: Arc::new(handle), forwards, x11, _jump: jump, sftp_command: sftp_command_of(&session) }), channel)
                     })
             }
         };
@@ -866,6 +868,8 @@ pub fn spawn_ssh_session(
         }
         // Other panes may still run on this connection; the last one closes it.
         slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        link.monitor.stop(&instance_id, false).await;
+        link.monitor.stop(&instance_id, true).await;
         if Arc::strong_count(&link) == 1 {
             let _ = handle.disconnect(Disconnect::ByApplication, "Closed by user", "en").await;
         }
@@ -951,7 +955,7 @@ async fn establish_ssh_session(
 /// connection for SFTP / SCP channels only.
 pub async fn connect_link(instance_id: &str, session: &SessionConfig, sink: &Arc<dyn TerminalSink>) -> Result<SshLink> {
     let (handle, forwards, jump) = establish_handle(instance_id, session, sink, None).await?;
-    Ok(Arc::new(SshShared { batch_secrets: connection_secrets(session), host_key_check_enabled: !session.skip_host_key_check && known_hosts_path().is_some(), handle: Arc::new(handle), forwards, x11: None, _jump: jump, sftp_command: sftp_command_of(session) }))
+    Ok(Arc::new(SshShared { monitor: Default::default(), batch_secrets: connection_secrets(session), host_key_check_enabled: !session.skip_host_key_check && known_hosts_path().is_some(), handle: Arc::new(handle), forwards, x11: None, _jump: jump, sftp_command: sftp_command_of(session) }))
 }
 
 pub(crate) fn connection_secrets(session: &SessionConfig) -> Vec<String> {

@@ -1,5 +1,5 @@
 /**
- * Files dropped on a terminal, waiting for the remote `rz` that the drop typed. The
+ * Files dropped on a terminal, waiting for the remote upload command (rz / trz). The
  * ZModem dialog takes them when the transfer request arrives; unanswered drops expire.
  */
 interface Pending {

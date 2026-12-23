@@ -85,6 +85,7 @@ pub fn normalize(session: &mut SessionConfig) {
     if session.via_session().is_some() {
         session.jump_host = None;
         session.proxy = None;
+        session.proxy_profile_id = None;
         session.node = None;
     } else {
         session.via = None;
@@ -384,9 +385,11 @@ mod tests {
         db.via = Some(" bastion ".into());
         db.node = Some("1234567890".into());
         db.proxy = Some(Default::default());
+        db.proxy_profile_id = Some("profile".into());
         assert_eq!(db.via_session(), Some("bastion"));
         normalize(&mut db);
         assert!(db.node.is_none() && db.proxy.is_none() && db.via.is_some());
+        assert!(db.proxy_profile_id.is_none());
 
         // SSH sessions and SQLite files never go through one; the stale reference is dropped.
         for mut s in [session("ssh", ProtocolType::Ssh), SessionConfig { db: Some(crate::models::DbConfig { engine: "SQLite".into(), ..Default::default() }), ..session("lite", ProtocolType::Database) }] {

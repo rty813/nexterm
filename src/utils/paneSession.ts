@@ -1,4 +1,4 @@
-import type { SessionConfig, TerminalLeafNode } from "../types/domain";
+import type { ProxyConfig, SessionConfig, TerminalLeafNode } from "../types/domain";
 import { isNodeDesktop, nodeDesktopSession } from "./nodeDesktop";
 
 /** A saved password, including an empty one (servers that accept a blank password). `undefined`/`null` = not saved. */
@@ -58,6 +58,10 @@ export function withoutSessionSecrets(session: SessionConfig): SessionConfig {
   return config;
 }
 
+function sameProxyLogin(a: ProxyConfig, b?: ProxyConfig | null): b is ProxyConfig {
+  return !!b && a.kind === b.kind && a.host === b.host && a.port === b.port && a.username === b.username;
+}
+
 /**
  * What the session form shows for an open tab: the tab's live settings, with the secrets of
  * its saved profile (none for a quick tab). A password typed only at the login prompt is
@@ -72,7 +76,7 @@ export function paneFormSession(leaf: TerminalLeafNode, saved?: SessionConfig): 
     password: saved.password,
     passphrase: saved.passphrase,
     jumpHost: base.jumpHost ? { ...base.jumpHost, password: saved.jumpHost?.password, passphrase: saved.jumpHost?.passphrase } : base.jumpHost,
-    proxy: base.proxy ? { ...base.proxy, password: saved.proxy?.password } : base.proxy,
+    proxy: base.proxy && sameProxyLogin(base.proxy, saved.proxy) ? { ...base.proxy, password: saved.proxy.password } : base.proxy,
   };
 }
 
@@ -83,8 +87,8 @@ export function withLiveSecrets(live: SessionConfig, form: SessionConfig): Sessi
   if (next.jumpHost && live.jumpHost && next.jumpHost.host === live.jumpHost.host && next.jumpHost.username === live.jumpHost.username) {
     next.jumpHost = { ...next.jumpHost, password: next.jumpHost.password || live.jumpHost.password, passphrase: next.jumpHost.passphrase || live.jumpHost.passphrase };
   }
-  if (next.proxy && live.proxy && next.proxy.host === live.proxy.host && next.proxy.username === live.proxy.username) {
-    next.proxy = { ...next.proxy, password: next.proxy.password || live.proxy.password };
+  if (next.proxy && next.proxy.password === undefined && sameProxyLogin(next.proxy, live.proxy)) {
+    next.proxy = { ...next.proxy, password: live.proxy.password };
   }
   return next;
 }

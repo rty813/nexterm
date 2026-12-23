@@ -19,6 +19,7 @@ export const ACTIONS: ActionDef[] = [
   { id: "view.focusMode", group: "view", defaultKey: "F11" },
   { id: "view.sessionManager", group: "view", defaultKey: "" },
   { id: "view.credentials", group: "view", defaultKey: "" },
+  { id: "view.proxyManager", group: "view", defaultKey: "" },
   { id: "view.settings", group: "view", defaultKey: "Ctrl+," },
   { id: "view.portForward", group: "view", defaultKey: "Ctrl+Shift+P" },
   { id: "view.sender", group: "view", defaultKey: "Alt+S" },
@@ -128,6 +129,7 @@ export function requestTabShortcut(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "m
   const key = e.code?.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
   if (key === "w") return e.shiftKey ? "closeRequests" : "close";
   if (key === "t") return e.shiftKey ? "reopenRequest" : "newRequest";
+  if (key === "d" && !e.shiftKey) return "duplicateRequest";
   return null;
 }
 

@@ -74,6 +74,77 @@ pub async fn db_tree(ctx: State<'_, AppContext>, instance_id: String, path: Vec<
     tree_of(&p, &path).await
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DropObjectRequest {
+    /// `table` or `database`.
+    pub kind: String,
+    #[serde(default)]
+    pub table: Option<TableRef>,
+    #[serde(default)]
+    pub database: String,
+}
+
+/// Drop a table or database selected in the object tree.
+///
+/// This is intentionally a separate command from the SQL editor. The frontend still asks
+/// for an explicit confirmation, while this command keeps identifier quoting and the
+/// read-only guard in the backend.
+#[tauri::command]
+pub async fn db_drop_object(ctx: State<'_, AppContext>, instance_id: String, request: DropObjectRequest) -> R<()> {
+    let p = pane(&ctx, &instance_id)?;
+    if p.ctx.opts.read_only {
+        return Err("只读会话不能删除数据库对象".into());
+    }
+    let engine = p.engine();
+    if !engine.is_sql() {
+        return Err("这种数据库不支持 SQL 对象删除".into());
+    }
+
+    let (sql, database) = match request.kind.as_str() {
+        "table" => {
+            let table = request.table.ok_or("缺少要删除的表")?;
+            if table.name.trim().is_empty() {
+                return Err("表名不能为空".into());
+            }
+            if table.kind == "view" {
+                return Err("视图不能通过删除表操作删除".into());
+            }
+            (format!("DROP TABLE {}", dialect::qualified(engine, &table)), meta_db(&p, &table))
+        }
+        "database" => {
+            let database = request.database.trim().to_string();
+            if database.is_empty() {
+                return Err("数据库名不能为空".into());
+            }
+            if matches!(engine, Engine::Sqlite) {
+                return Err("SQLite 的数据库是文件，不能从对象树删除".into());
+            }
+            (format!("DROP DATABASE {}", dialect::ident(engine, &database)), match engine {
+                // PostgreSQL cannot drop the database to which the command is connected.
+                // Use the standard maintenance database for the common case.
+                Engine::Postgres if database == "postgres" => "template1".to_string(),
+                Engine::Postgres => "postgres".to_string(),
+                // SQL Server requires a connection outside the database being dropped.
+                Engine::Sqlserver => "master".to_string(),
+                _ => String::new(),
+            })
+        }
+        _ => return Err("不支持的删除对象类型".into()),
+    };
+
+    let exec_id = format!("drop-object:{}", uuid::Uuid::new_v4());
+    let token = p.register(&exec_id);
+    let result = async {
+        let mut g = p.conn("drop-object", &database).await.map_err(err)?;
+        p.run_on(&mut g, &exec_id, &token, &sql, 0).await.map(|_| ()).map_err(err)
+    }
+    .await;
+    p.unregister(&exec_id);
+    p.drop_slot("drop-object");
+    result
+}
+
 /// Children of a node of the object tree (`path` to it; empty: the top level).
 pub(crate) async fn tree_of(p: &PaneDb, path: &[String]) -> R<Vec<TreeNode>> {
     match p.engine() {

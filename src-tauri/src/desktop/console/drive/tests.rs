@@ -162,7 +162,9 @@ fn ironrdp_volume_only_announced_on_request_and_unmounted_at_prompt() {
     assert_eq!(add.len(), 1);
     let announced = add[0].encode_unframed_pdu().unwrap();
     assert_eq!(&announced[16..24], b"N\0\0\0\0\0\0\0");
-    assert_eq!(&announced[28..], b"N\0\0\0");
+    // RDPDR 0.10 announces DeviceData as a NUL-terminated UTF-8 drive name.
+    assert_eq!(&announced[24..28], &2u32.to_le_bytes());
+    assert_eq!(&announced[28..], b"N\0");
     let accept = encode_vec(&RdpdrPdu::ServerDeviceAnnounceResponse(
         ServerDeviceAnnounceResponse {
             device_id: DEVICE,

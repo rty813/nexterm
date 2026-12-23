@@ -58,24 +58,23 @@ zstd = "0.13"
 regex = "1"
 memchr = "2"
 zip = { version = "9.7.0", default-features = false, features = ["deflate"] }
-# RDP / VNC panes (desktop/). The IronRDP crates must stay on one release line (connector
-# 0.12 / pdu 0.11): mixing lines duplicates their types. The older meta crate `ironrdp` 0.17
-# pins a picky release whose curve25519-dalek pre-release conflicts with russh.
-ironrdp-connector = "0.12"
-ironrdp-session = "0.13"
-ironrdp-graphics = "0.11"
-ironrdp-egfx = "0.5"
-ironrdp-input = "0.9"
-ironrdp-pdu = "0.11"
+# The RDP client and Node server share PDU and channel types. Connector 0.14 and
+# session 0.15 carry Standard RDP Security through activation and session traffic.
+ironrdp-connector = "0.14"
+ironrdp-session = "0.15"
+ironrdp-graphics = "0.12"
+ironrdp-egfx = "0.6"
+ironrdp-input = "0.10"
+ironrdp-pdu = "0.12"
 ironrdp-core = "0.3"
-ironrdp-svc = "0.10"
-ironrdp-dvc = "0.10"
-ironrdp-displaycontrol = "0.10"
-ironrdp-cliprdr = "0.9"
-ironrdp-rdpdr = "0.9"
-ironrdp-rdpsnd = "0.11.1"
+ironrdp-svc = "0.11"
+ironrdp-dvc = "0.11"
+ironrdp-displaycontrol = "0.12"
+ironrdp-cliprdr = "0.10"
+ironrdp-rdpdr = "0.10"
+ironrdp-rdpsnd = "0.12"
 ironrdp-rdpsnd-native = "0.8"
-ironrdp-tokio = "0.12"
+ironrdp-tokio = "0.14"
 ironrdp-tls = { version = "0.3", features = ["native-tls"] }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 smallvec = "1"
@@ -92,6 +91,7 @@ rust_xlsxwriter = { version = "0.104", features = ["constant_memory"] }
 csv = "1.4"
 bson = { version = "3.1", features = ["serde_json-1"] }
 md-5 = "0.10"
+flate2 = "1"
 mongodb = { version = "3.10", default-features = false, features = ["rustls-tls", "socks5-proxy", "dns-resolver", "compat-3-3-0", "bson-3"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -109,26 +109,6 @@ ironrdp-rdpsnd-native = { path = "vendor/ironrdp-rdpsnd-native" }
 # Patched from vnc-rs 0.6.1: adds Extended Clipboard (UTF-8) and fixes Latin-1 decoding.
 vnc-rs = { path = "vendor/vnc-rs" }
 
-# The Node server is pinned to the revision compatible with our connector.
-# Use the registry types at its public boundaries, shared with the client.
-[patch."https://github.com/Devolutions/IronRDP"]
-ironrdp-async = { version = "0.12", registry = "crates-io" }
-ironrdp-cliprdr = { version = "0.9", registry = "crates-io" }
-ironrdp-connector = { version = "0.12", registry = "crates-io" }
-ironrdp-core = { version = "0.3", registry = "crates-io" }
-# Keep the server's git displaycontrol API. It handles layout changes itself
-# and differs from the client-side registry release with the same number.
-ironrdp-dvc = { version = "0.10", registry = "crates-io" }
-ironrdp-egfx = { version = "0.5", registry = "crates-io" }
-ironrdp-error = { version = "0.2", registry = "crates-io" }
-ironrdp-graphics = { version = "0.11", registry = "crates-io" }
-ironrdp-pdu = { version = "0.11", registry = "crates-io" }
-ironrdp-rdpdr = { version = "0.9", registry = "crates-io" }
-ironrdp-rdpei = { version = "0.3", registry = "crates-io" }
-ironrdp-rdpsnd = { version = "0.11.1", registry = "crates-io" }
-ironrdp-svc = { version = "0.10", registry = "crates-io" }
-ironrdp-tokio = { version = "0.12", registry = "crates-io" }
-
 [dev-dependencies]
 bcrypt-pbkdf = "0.11"
 
@@ -137,7 +117,6 @@ nexterm-node-desktop = { path = "crates/nexterm-node-desktop", features = ["test
 # Synthetic peer for the ordinary RDP display-control loopback. These are
 # already used by the Windows Node, and stay out of the viewer at runtime.
 async-trait = "0.1"
-ironrdp-server = { git = "https://github.com/Devolutions/IronRDP", rev = "1a54d7a66f5f777cd4edcd207af750f42d981ffb", default-features = false, features = ["egfx", "rayon", "rustls-ring"] }
-server-displaycontrol = { package = "ironrdp-displaycontrol", git = "https://github.com/Devolutions/IronRDP", rev = "1a54d7a66f5f777cd4edcd207af750f42d981ffb", default-features = false }
+ironrdp-server = { version = "0.15", default-features = false, features = ["egfx", "rayon", "rustls-ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

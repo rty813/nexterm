@@ -1,11 +1,13 @@
 import { DockHeader } from "./sidebar/DockHeader";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AlignLeft, Bell, BellOff, ChevronDown, ChevronRight, ListTree, RefreshCw, SlidersHorizontal, Timer } from "lucide-react";
 import { backend, isTauriRuntime } from "../services/backend";
-import { MonitorVisible, useMonitorPolling, useServerMonitor } from "../hooks/useServerMonitor";
-import { setMonitorInterval, type MonitorState, type TrendPoint } from "../services/serverMonitor";
+import { MonitorVisible, useMonitorSnapshot, useRetainedMonitorView, useServerMonitor } from "../hooks/useServerMonitor";
+import { MonitorActionContext, useMonitorAction, usePaneActions } from "../hooks/useMonitorActions";
+import type { MonitorState, TrendPoint } from "../services/serverMonitor";
+import { processWindow } from "../utils/processWindow";
 import {
   flattenProcessTree,
   formatBytes,
@@ -368,7 +370,6 @@ const TreeIndent: React.FC<{ depth: number; children: number; collapsed: boolean
 const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneId, intervalMs }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
-  const [procs, setProcs] = useState<ServerProcess[] | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ProcessSortKey>("cpu");
   /** cpu / rss: biggest first when true; pid / name: Z-A when true. */
@@ -376,64 +377,64 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
   const [tree, setTree] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const [signalFor, setSignalFor] = useState<ServerProcess | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [expandedPid, setExpandedPid] = useState<number | null>(null);
   const [selectedPid, setSelectedPid] = useState<number | null>(null);
   /** Show the full command line in the list instead of the executable name. */
   const [showCmd, setShowCmd] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
-  const seqRef = useRef(0);
-  const inFlightRef = useRef(false);
-
-  const refresh = useCallback(
-    async (silent = false) => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      const mine = ++seqRef.current;
-      if (!silent) setLoading(true);
-      try {
-        const raw = await backend.serverStatsProcesses(paneId);
-        if (mine !== seqRef.current) return;
-        setProcs(parseServerProcesses(raw));
-        setError("");
-      } catch (e) {
-        if (mine === seqRef.current) setError(String(e));
-      } finally {
-        if (mine === seqRef.current) {
-          inFlightRef.current = false;
-          setLoading(false);
-        }
-      }
-    },
-    [paneId]
+  const { busy, note, revision, begin, finish, setNote } = useMonitorAction("processes");
+  const { value: procs, error, loading, refresh } = useMonitorSnapshot(
+    paneId, async () => parseServerProcesses(await backend.serverStatsProcesses(paneId)), intervalMs, { revision }
   );
 
-  useEffect(() => {
-    seqRef.current++;
-    inFlightRef.current = false;
-    setProcs(null);
-    setError("");
+  useLayoutEffect(() => {
     setExpandedPid(null);
     setSelectedPid(null);
-    setNote(null);
-    setLoading(false);
-    return () => {
-      seqRef.current++;
-      inFlightRef.current = false;
-    };
-  }, [paneId, refresh]);
+    setSignalFor(null);
+    setCollapsed(new Set());
+  }, [paneId]);
 
-  useMonitorPolling(paneId, refresh, intervalMs);
-
-  const sortedList = useMemo(() => sortProcesses(procs ?? [], query, sort, sort === "pid" || sort === "name" ? !desc : desc), [procs, query, sort, desc]);
-  const treeRows = useMemo(() => (tree ? flattenProcessTree(procs ?? [], query, collapsed) : []), [tree, procs, query, collapsed]);
   const rows = useMemo(
-    () => (tree ? treeRows : sortedList.map((proc) => ({ proc, depth: 0, children: 0 }))),
-    [tree, treeRows, sortedList]
+    () => tree ? flattenProcessTree(procs ?? [], query, collapsed)
+      : sortProcesses(procs ?? [], query, sort, sort === "pid" || sort === "name" ? !desc : desc)
+        .map((proc) => ({ proc, depth: 0, children: 0 })),
+    [tree, procs, query, collapsed, sort, desc]
   );
-  const shown = rows;
+  const scroll = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ top: 0, height: 600 });
+  const [detailHeight, setDetailHeight] = useState(0);
+  const rowHeight = showCmd ? 40 : 24;
+  const expandedIndex = expandedPid == null ? -1 : rows.findIndex((r) => r.proc.pid === expandedPid);
+  const { start, end, above, below } = processWindow(
+    rows.length, viewport.top, viewport.height, rowHeight, expandedIndex, detailHeight
+  );
+  const shown = rows.slice(start, end);
+  const hasRows = rows.length > 0;
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const measure = () => setViewport({ top: el.scrollTop, height: el.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener("scroll", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [hasRows]);
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [paneId, query, tree, sort, desc, showCmd]);
+  const detailVisible = expandedIndex >= start && expandedIndex < end;
+  useLayoutEffect(() => {
+    const el = scroll.current?.querySelector(".mon-detail-row");
+    if (!detailVisible || !el) return;
+    const measure = () => setDetailHeight(el.getBoundingClientRect().height);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [detailVisible, expandedPid]);
   const procTotal = procs?.length ?? 0;
   const clickSort = (key: ProcessSortKey) => {
     if (key === sort) setDesc(!desc);
@@ -448,18 +449,17 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
   /** Send a signal (or renice) to one process, then refresh and report the outcome. */
   const act = useCallback(
     async (pid: number, action: "signal" | "nice", value: string, label: string) => {
-      setBusy(true);
+      if (!begin()) return;
       try {
         const out = await backend.serverStatsProcessAction(paneId, pid, action, value);
         setNote({ text: t("monitor.procActionDone", { action: label, pid, out: out.trim() }), error: false });
-        await refresh(true);
       } catch (e) {
         setNote({ text: String(e), error: true });
       } finally {
-        setBusy(false);
+        finish();
       }
     },
-    [paneId, refresh, t]
+    [paneId, t, begin, finish, setNote]
   );
 
   /** Confirm, then send: used for destructive signals and the free-form signal dialog. */
@@ -473,17 +473,17 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
   );
 
   const signalMenu = (p: ServerProcess): MenuItem[] => [
-    { label: t("monitor.procSigTerm"), onClick: () => void act(p.pid, "signal", "TERM", "SIGTERM") },
-    { label: t("monitor.procSigKill"), danger: true, onClick: () => void actConfirmed(p, "KILL") },
-    { label: t("monitor.procSigCustom"), onClick: () => setSignalFor(p) },
+    { label: t("monitor.procSigTerm"), disabled: busy, onClick: () => void act(p.pid, "signal", "TERM", "SIGTERM") },
+    { label: t("monitor.procSigKill"), danger: true, disabled: busy, onClick: () => void actConfirmed(p, "KILL") },
+    { label: t("monitor.procSigCustom"), disabled: busy, onClick: () => setSignalFor(p) },
     { type: "separator" },
-    { label: t("monitor.procSigInt"), onClick: () => void act(p.pid, "signal", "INT", "SIGINT") },
-    { label: t("monitor.procSigHup"), onClick: () => void act(p.pid, "signal", "HUP", "SIGHUP") },
-    { label: t("monitor.procSigStop"), onClick: () => void act(p.pid, "signal", "STOP", "SIGSTOP") },
-    { label: t("monitor.procSigCont"), onClick: () => void act(p.pid, "signal", "CONT", "SIGCONT") },
+    { label: t("monitor.procSigInt"), disabled: busy, onClick: () => void act(p.pid, "signal", "INT", "SIGINT") },
+    { label: t("monitor.procSigHup"), disabled: busy, onClick: () => void act(p.pid, "signal", "HUP", "SIGHUP") },
+    { label: t("monitor.procSigStop"), disabled: busy, onClick: () => void act(p.pid, "signal", "STOP", "SIGSTOP") },
+    { label: t("monitor.procSigCont"), disabled: busy, onClick: () => void act(p.pid, "signal", "CONT", "SIGCONT") },
     { type: "separator" },
-    { label: t("monitor.procNiceUp"), onClick: () => void act(p.pid, "nice", "-5", t("monitor.procNiceUp")) },
-    { label: t("monitor.procNiceDown"), onClick: () => void act(p.pid, "nice", "5", t("monitor.procNiceDown")) },
+    { label: t("monitor.procNiceUp"), disabled: busy, onClick: () => void act(p.pid, "nice", "-5", t("monitor.procNiceUp")) },
+    { label: t("monitor.procNiceDown"), disabled: busy, onClick: () => void act(p.pid, "nice", "5", t("monitor.procNiceDown")) },
     { type: "separator" },
     { label: t("monitor.copyPid"), onClick: () => void backend.writeClipboard(String(p.pid)) },
     { label: t("monitor.copyCmd"), onClick: () => void backend.writeClipboard(p.command) },
@@ -542,7 +542,7 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
         <div className="mon-summary-bar">
           <span>
             {query.trim()
-              ? t("monitor.procCountFiltered", { shown: shown.length, total: procTotal })
+              ? t("monitor.procCountFiltered", { shown: rows.length, total: procTotal })
               : t("monitor.procCount", { count: procs.length })}
           </span>
         </div>
@@ -555,11 +555,11 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
       )}
       {!procs && !error ? (
         <div className="side-panel-empty">{t("monitor.loading")}</div>
-      ) : procs && shown.length === 0 ? (
+      ) : procs && !hasRows ? (
         <div className="side-panel-empty">{t("monitor.procEmpty")}</div>
       ) : (
-        <div className="mon-scroll">
-          <table className="mon-table mon-proc-table">
+        <div className="mon-scroll" ref={scroll}>
+          <table className="mon-table mon-proc-table" aria-rowcount={rows.length + (expandedIndex >= 0 ? 2 : 1)}>
             <colgroup>
               <col style={{ width: 52 }} />
               <col />
@@ -589,12 +589,15 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
               </tr>
             </thead>
             <tbody>
-              {shown.map(({ proc: p, depth, children }) => {
+              {above > 0 && <tr aria-hidden="true" className="mon-spacer"><td colSpan={4} style={{ height: above }} /></tr>}
+              {shown.map(({ proc: p, depth, children }, index) => {
                 const expanded = expandedPid === p.pid;
                 return (
                   <React.Fragment key={p.pid}>
                     <tr
                       className={`mon-proc-row ${expanded ? "expanded" : ""} ${selectedPid === p.pid ? "selected" : ""}`}
+                      style={{ height: rowHeight }}
+                      aria-rowindex={start + index + 2 + (expandedIndex >= 0 && expandedIndex < start + index ? 1 : 0)}
                       title={p.command}
                       onClick={() => {
                         setSelectedPid(p.pid);
@@ -604,9 +607,11 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
                     >
                       <td className="mono">{p.pid}</td>
                       {showCmd ? (
-                        <td className="mono mon-proc-cmd" title={p.command}>
-                          {tree && <TreeIndent depth={depth} children={children} collapsed={collapsed.has(p.pid)} onToggle={() => toggleCollapsed(p.pid)} />}
-                          {p.command}
+                        <td className="mono" title={p.command}>
+                          <span className="mon-proc-cmd">
+                            {tree && <TreeIndent depth={depth} children={children} collapsed={collapsed.has(p.pid)} onToggle={() => toggleCollapsed(p.pid)} />}
+                            {p.command}
+                          </span>
                         </td>
                       ) : (
                         <td className="mono mon-proc-name">
@@ -620,7 +625,7 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
                       </td>
                     </tr>
                     {expanded && (
-                      <tr className="mon-detail-row">
+                      <tr className="mon-detail-row" aria-rowindex={expandedIndex + 3}>
                         <td colSpan={4}>
                           <div className="mon-detail-meta">
                             {p.user && <span>{t("monitor.procUser")}: {p.user}</span>}
@@ -635,6 +640,7 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
                   </React.Fragment>
                 );
               })}
+              {below > 0 && <tr aria-hidden="true" className="mon-spacer"><td colSpan={4} style={{ height: below }} /></tr>}
             </tbody>
           </table>
         </div>
@@ -691,6 +697,7 @@ const ProcessesView: React.FC<{ paneId: string; intervalMs: number }> = ({ paneI
 
 function stateBody(state: MonitorState | null, t: TFunction): React.ReactNode {
   if (!state || state.status === "loading") return <div className="side-panel-empty">{t("monitor.loading")}</div>;
+  if (state.status === "error") return <div className="side-panel-empty">{state.message}</div>;
   if (state.status === "unsupported")
     return <div className="side-panel-empty">{state.os ? t("monitor.unsupportedOs", { os: state.os }) : t("monitor.unsupported")}</div>;
   return null;
@@ -710,9 +717,6 @@ export const ServerMonitorPanel: React.FC<{
 }> = ({ targets, preferredPaneId, visible = true, intervalMs, onIntervalChange, alerts, onAlertsChange, links }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
-  useEffect(() => {
-    setMonitorInterval(intervalMs);
-  }, [intervalMs]);
   const intervalLabel = (ms: number) => (ms === 0 ? t("monitor.refreshPaused") : t("monitor.refreshEvery", { s: ms / 1000 }));
   const openRateMenu = (e: React.MouseEvent<HTMLElement>) => {
     openMenu(
@@ -753,7 +757,9 @@ export const ServerMonitorPanel: React.FC<{
     // Only when the preferred pane changes (the target list is rebuilt every render).
   }, [preferredPaneId]);
   const current = targets.find((x) => x.paneId === paneId) ?? targets[0] ?? null;
-  const state = useServerMonitor(tab === "overview" ? current?.paneId ?? null : null, visible);
+  const actions = usePaneActions(targets, current?.paneId);
+  const keepView = useRetainedMonitorView(visible);
+  const state = useServerMonitor(keepView && tab === "overview" ? current?.paneId ?? null : null, visible);
 
   return (
     <aside className="side-panel monitor-panel">
@@ -815,27 +821,29 @@ export const ServerMonitorPanel: React.FC<{
                 </button>
               ))}
             </div>
-            {tab === "overview" ? (
-              state?.status === "ok" ? (
-                <StatsView s={state.stats} stale={state.stale} history={state.history} />
+            <MonitorActionContext.Provider value={actions}>
+              {!keepView ? null : tab === "overview" ? (
+                state?.status === "ok" ? (
+                  <StatsView s={state.stats} stale={state.stale} history={state.history} />
+                ) : (
+                  stateBody(state, t)
+                )
+              ) : tab === "hardware" ? (
+                <HardwareView key={current.paneId} paneId={current.paneId} actions={hardwareActions} />
+              ) : tab === "processes" ? (
+                <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
+              ) : tab === "docker" ? (
+                <DockerView paneId={current.paneId} intervalMs={intervalMs} links={links} />
+              ) : tab === "gpu" ? (
+                <GpuView paneId={current.paneId} intervalMs={intervalMs} />
+              ) : tab === "ports" ? (
+                <PortsView paneId={current.paneId} intervalMs={intervalMs} links={links} />
+              ) : tab === "services" ? (
+                <ServicesView paneId={current.paneId} intervalMs={intervalMs} />
               ) : (
-                stateBody(state, t)
-              )
-            ) : tab === "hardware" ? (
-              <HardwareView key={current.paneId} paneId={current.paneId} actions={hardwareActions} />
-            ) : tab === "processes" ? (
-              <ProcessesView paneId={current.paneId} intervalMs={intervalMs} />
-            ) : tab === "docker" ? (
-              <DockerView paneId={current.paneId} intervalMs={intervalMs} links={links} />
-            ) : tab === "gpu" ? (
-              <GpuView paneId={current.paneId} intervalMs={intervalMs} />
-            ) : tab === "ports" ? (
-              <PortsView paneId={current.paneId} intervalMs={intervalMs} links={links} />
-            ) : tab === "services" ? (
-              <ServicesView paneId={current.paneId} intervalMs={intervalMs} />
-            ) : (
-              <LoginsView paneId={current.paneId} intervalMs={intervalMs} />
-            )}
+                <LoginsView paneId={current.paneId} intervalMs={intervalMs} />
+              )}
+            </MonitorActionContext.Provider>
           </div>
         </MonitorVisible.Provider>
       )}

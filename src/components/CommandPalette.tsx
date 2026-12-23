@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Command, History, Search, SquareTerminal } from "lucide-react";
 import type { ProtocolType, SessionConfig } from "../types/domain";
-import { bestScore } from "../utils/fuzzy";
+import { rankPaletteItems, type PaletteEntry } from "../utils/commandPalette";
 import { looksLikeAddress, parseQuickConnectInput } from "../utils/quickConnect";
 import { apiQuickInput } from "../utils/apiLinks";
 import { nodeStore } from "../services/nodes";
@@ -54,21 +54,15 @@ interface CommandPaletteProps {
   onClose: (ran: boolean) => void;
 }
 
-type Section = "connect" | "tabs" | "sessions" | "shells" | "actions";
-
-interface Item {
+interface Item extends PaletteEntry {
   key: string;
-  section: Section;
-  label: string;
   detail?: string;
   shortcut?: string;
   icon: React.ReactNode;
-  score: number;
   run: () => void;
 }
 
 const SHELLS: ProtocolType[] = ["powershell", "cmd", "wsl", "gitbash"];
-const LIMIT: Record<Section, number> = { connect: 1, tabs: 8, sessions: 8, shells: 4, actions: 40 };
 
 /**
  * One box for everything: switch to an open tab, open a saved session, start a shell,
@@ -96,15 +90,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [index, setIndex] = useState(0);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const items = useMemo<Item[]>(() => {
+  const { items, best } = useMemo(() => {
     const commandsOnly = query.startsWith(">");
     const q = (commandsOnly ? query.slice(1) : query).trim();
     const out: Item[] = [];
-    const push = (section: Section, item: Omit<Item, "section" | "score">, fields: (string | undefined)[], boost = 0) => {
-      const sc = q ? bestScore(q, fields) : 0;
-      if (sc === null) return;
-      out.push({ ...item, section, score: sc + boost });
-    };
     const done = (fn: () => void) => () => {
       onClose(true);
       fn();
@@ -118,12 +107,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           section: "connect",
           label: t("palette.connectTo", { target: q }),
           icon: <ArrowRight size={14} />,
-          score: Infinity,
           run: done(() => onQuickConnect(q)),
         });
       }
       for (const tab of tabs) {
-        push("tabs", { key: `tab-${tab.paneId}`, label: tab.title, detail: tab.detail, icon: <ProtocolBadge protocol={tab.protocol} size={14} />, run: done(() => onFocusTab(tab.paneId)) }, [tab.title, tab.detail]);
+        out.push({
+          key: `tab-${tab.paneId}`, section: "tabs", label: tab.title, detail: tab.detail, keywords: [tab.detail],
+          icon: <ProtocolBadge protocol={tab.protocol} size={14} />, run: done(() => onFocusTab(tab.paneId)),
+        });
       }
       const recentRank = new Map(recentSessionIds.map((id, i) => [id, i]));
       const ordered = q
@@ -131,41 +122,41 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         : [...sessions].filter((s) => recentRank.has(s.id)).sort((a, b) => recentRank.get(a.id)! - recentRank.get(b.id)!);
       for (const s of ordered) {
         const detail = [s.group, sessionTargetSummary(s)].filter(Boolean).join("  ");
-        const boost = recentRank.has(s.id) ? 1 - recentRank.get(s.id)! / 100 : 0;
-        push("sessions", { key: `s-${s.id}`, label: s.label, detail, icon: <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={14} />, run: done(() => onOpenSession(s)) }, [s.label, s.host, s.group, s.username], boost);
+        out.push({
+          key: `s-${s.id}`, section: "sessions", label: s.label, detail, keywords: [s.host, s.group, s.username],
+          recentRank: recentRank.get(s.id), icon: <ProtocolBadge protocol={s.protocol} db={s.db} files={s.files} size={14} />,
+          run: done(() => onOpenSession(s)),
+        });
       }
       if (q) {
         for (const p of pluginSessions) {
-          push("sessions", { key: `ps-${p.pluginId}:${p.sourceId}:${p.itemId}`, label: p.label, detail: p.detail, icon: <ProtocolBadge protocol="ssh" size={14} />, run: done(() => onOpenPluginSession(p)) }, [p.label, ...p.keywords]);
+          out.push({
+            key: `ps-${p.pluginId}:${p.sourceId}:${p.itemId}`, section: "sessions", label: p.label, detail: p.detail,
+            keywords: p.keywords, icon: <ProtocolBadge protocol="ssh" size={14} />, run: done(() => onOpenPluginSession(p)),
+          });
         }
       } else {
         for (const raw of quickHistory.slice(0, 5)) {
-          out.push({ key: `qh-${raw}`, section: "sessions", label: raw, detail: t("palette.recentQuick"), icon: <History size={14} />, score: -1, run: done(() => onQuickConnect(raw)) });
+          out.push({ key: `qh-${raw}`, section: "sessions", label: raw, detail: t("palette.recentQuick"), icon: <History size={14} />, run: done(() => onQuickConnect(raw)) });
         }
       }
       for (const p of SHELLS) {
         if (p === "gitbash" && !gitBashFound) continue;
         const label = t(`palette.newShell.${p}`);
-        push("shells", { key: `sh-${p}`, label, icon: <ProtocolBadge protocol={p} size={14} />, run: done(() => onOpenShell(p)) }, [label, p]);
+        out.push({ key: `sh-${p}`, section: "shells", label, keywords: [p], icon: <ProtocolBadge protocol={p} size={14} />, run: done(() => onOpenShell(p)) });
       }
     }
     for (const a of actions) {
-      push("actions", { key: `a-${a.id}`, label: a.label, shortcut: a.shortcut, icon: <Command size={13} />, run: done(() => onRunAction(a.id)) }, [a.label, a.id]);
+      out.push({ key: `a-${a.id}`, section: "actions", label: a.label, keywords: [a.id], shortcut: a.shortcut, icon: <Command size={13} />, run: done(() => onRunAction(a.id)) });
     }
 
-    // Keep the section order; inside a section, best match first.
-    const order: Section[] = ["connect", "tabs", "sessions", "shells", "actions"];
-    return order.flatMap((sec) => {
-      const list = out.filter((i) => i.section === sec);
-      if (q) list.sort((a, b) => b.score - a.score);
-      return list.slice(0, q || sec !== "actions" ? LIMIT[sec] : LIMIT.actions);
-    });
+    return rankPaletteItems(out, q, commandsOnly);
   }, [query, actions, sessions, pluginSessions, recentSessionIds, tabs, quickHistory, t, onClose, onQuickConnect, onFocusTab, onOpenSession, onOpenPluginSession, onOpenShell, onRunAction, gitBashFound]);
 
-  useEffect(() => setIndex(0), [query]);
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [index]);
+    if (index === 0) listRef.current?.scrollTo(0, 0);
+    else listRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [index, query]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
@@ -183,7 +174,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   };
 
-  let lastSection: Section | null = null;
   return (
     <div className="palette-backdrop" onMouseDown={() => onClose(false)}>
       <div className="palette" role="dialog" aria-label={t("palette.title")} onMouseDown={(e) => e.stopPropagation()}>
@@ -193,7 +183,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             autoFocus
             value={query}
             placeholder={t("palette.placeholder")}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setIndex(0);
+            }}
             onKeyDown={onKeyDown}
             spellCheck={false}
             role="combobox"
@@ -210,11 +203,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </div>
           )}
           {items.map((item, i) => {
-            const header = item.section !== lastSection ? item.section : null;
-            lastSection = item.section;
+            const previous = items[i - 1];
+            const showHeader = previous ? previous === best || previous.section !== item.section : item.section !== "connect";
             return (
               <React.Fragment key={item.key}>
-                {header && header !== "connect" && <div className="palette-section">{t(`palette.section.${header}`)}</div>}
+                {showHeader && (
+                  <div className="palette-section">
+                    {item === best && `${t("palette.bestMatch")} · `}{t(`palette.section.${item.section}`)}
+                  </div>
+                )}
                 <div
                   id={`palette-item-${i}`}
                   data-index={i}

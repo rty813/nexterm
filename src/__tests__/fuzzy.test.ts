@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestScore, fuzzyScore } from "../utils/fuzzy";
+import { bestMatch, fuzzyScore } from "../utils/fuzzy";
 import { looksLikeAddress } from "../utils/quickConnect";
 
 describe("fuzzyScore", () => {
@@ -27,12 +27,24 @@ describe("fuzzyScore", () => {
   });
 });
 
-describe("bestScore", () => {
-  it("prefers a label hit over a detail hit", () => {
-    const label = bestScore("web", ["web-01", "root@10.0.0.1"])!;
-    const detail = bestScore("web", ["prod", "root@web-01"])!;
-    expect(label).toBeGreaterThan(detail);
-    expect(bestScore("zzz", ["web", "host"])).toBeNull();
+describe("bestMatch", () => {
+  it("prefers label hits and finds the strongest keyword regardless of field order", () => {
+    expect(bestMatch("web", "web-01", ["root@10.0.0.1"])?.kind).toBe("prefix");
+    expect(bestMatch("web", "w-e-b", ["web"])?.kind).toBe("fuzzy");
+    expect(bestMatch("web", "prod", ["w-e-b", "root@web-01"])?.kind).toBe("detail");
+    expect(bestMatch("web", "prod", [undefined, "w-e-b"])?.kind).toBe("fuzzyDetail");
+    expect(bestMatch("zzz", "web", ["host"])).toBeNull();
+  });
+
+  it("only matches UUIDs in details contiguously, preserving ordinary username and host searches", () => {
+    const login = "admin#12345678-1234-4123-ABCD-000000000030@gateway.test:22";
+    expect(fuzzyScore("i302", login)).not.toBeNull();
+    expect(bestMatch("i302", "r100", [login])).toBeNull();
+    expect(bestMatch("4acd", "r100", [login])).toBeNull();
+    expect(bestMatch("abcd-00", "r100", [login])?.kind).toBe("detail");
+    expect(bestMatch("admn", "r100", [login])?.kind).toBe("fuzzyDetail");
+    expect(bestMatch("gtwy", "r100", [login])?.kind).toBe("fuzzyDetail");
+    expect(bestMatch("gateway.test", "r100", [login])?.kind).toBe("detail");
   });
 });
 

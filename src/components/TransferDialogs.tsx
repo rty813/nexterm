@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { basename, dirname, isAbsolute, join } from "@tauri-apps/api/path";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen, ShieldAlert, ShieldQuestion, Upload, X } from "lucide-react";
 import {
@@ -11,6 +12,7 @@ import {
   type ZmodemProgressPayload,
   type ZmodemRequestPayload,
 } from "../services/backend";
+import type { SftpSettings } from "../types/domain";
 import { zmodemDrop } from "../utils/zmodemDrop";
 
 /** SSH host key confirmation, one prompt at a time (queued by the backend). */
@@ -95,16 +97,22 @@ export const HostKeyDialog: React.FC<{ labelFor: (instanceId: string) => string;
   );
 };
 
-const ReceiveConflict: React.FC<{ conflict: ZmodemConflictPayload }> = ({ conflict }) => {
+const FileConflict: React.FC<{
+  conflict: ZmodemConflictPayload;
+  upload: boolean;
+  onRemember: (policy: SftpSettings["conflict"]) => void;
+}> = ({ conflict, upload, onRemember }) => {
   const { t } = useTranslation();
   const [name, setName] = useState(conflict.suggestedName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [remember, setRemember] = useState(false);
   const answer = async (choice: ZmodemConflictAnswer) => {
     setBusy(true);
     setError("");
     try {
       await backend.zmodemAnswer(conflict.instanceId, conflict.requestId, choice);
+      if (remember && choice.action !== "cancel") onRemember(choice.action === "rename" ? "rename" : choice.action);
     } catch (cause) {
       setError(String(cause));
       setBusy(false);
@@ -112,10 +120,14 @@ const ReceiveConflict: React.FC<{ conflict: ZmodemConflictPayload }> = ({ confli
   };
   return (
     <>
-      <p className="zmodem-text">{t("zmodem.exists", { path: conflict.path })}</p>
+      <p className="zmodem-text">{t(upload ? "zmodem.remoteConflict" : "zmodem.exists", { path: conflict.path })}</p>
       <label>
         {t("zmodem.newName")}
         <input className="text-input" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="checkbox-row">
+        <input type="checkbox" checked={remember} disabled={busy} onChange={(event) => setRemember(event.target.checked)} />
+        <span>{t("zmodem.rememberConflict")}</span>
       </label>
       {error && <p className="zmodem-text warn" role="alert">{error}</p>}
       <div className="zmodem-actions">
@@ -125,6 +137,9 @@ const ReceiveConflict: React.FC<{ conflict: ZmodemConflictPayload }> = ({ confli
         <button type="button" className="btn-secondary btn-sm" disabled={busy || !conflict.canOverwrite} onClick={() => void answer({ action: "overwrite" })}>
           {t("zmodem.overwrite")}
         </button>
+        <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void answer({ action: "skip" })}>
+          {t("zmodem.skip")}
+        </button>
         <button type="button" className="btn-primary btn-sm" disabled={busy || !name.trim()} onClick={() => void answer({ action: "rename", name })}>
           {t("zmodem.rename")}
         </button>
@@ -133,9 +148,57 @@ const ReceiveConflict: React.FC<{ conflict: ZmodemConflictPayload }> = ({ confli
   );
 };
 
-interface TransferView {
-  instanceId: string;
-  direction: "receive" | "send";
+export const XmodemDestinationDialog: React.FC<{
+  defaultPath: string;
+  onStart: (path: string) => void;
+  onCancel: () => void;
+}> = ({ defaultPath, onStart, onCancel }) => {
+  const { t } = useTranslation();
+  const [path, setPath] = useState(defaultPath);
+  const destination = async () => {
+    const value = path || defaultPath;
+    return (await isAbsolute(value)) ? value : join(await dirname(defaultPath), value);
+  };
+  return (
+    <div className="modal-backdrop">
+      <form
+        className="modal-panel confirm-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("modem.saveAs")}
+        onKeyDown={(e) => { if (e.key === "Escape") onCancel(); }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (path.trim()) onStart(path);
+        }}
+      >
+        <div className="modal-header">
+          <h3>{t("modem.saveAs")}</h3>
+          <button type="button" className="icon-btn" aria-label={t("confirm.cancel")} onClick={onCancel}><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <div className="input-with-btn">
+            <input autoFocus required aria-label={t("modem.saveAs")} className="text-input mono" value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="button" className="icon-btn" title={t("zmodem.changeDir")} onClick={async () => {
+              const selected = await destination();
+              const dir = await backend.pickDirectory(t("zmodem.changeDir"), await dirname(selected));
+              if (dir) setPath(await join(dir, await basename(selected).catch(() => "received.bin")));
+            }}>
+              <FolderOpen size={14} />
+            </button>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn-ghost" onClick={onCancel}>{t("confirm.cancel")}</button>
+          <button type="submit" className="btn-primary" disabled={!path.trim()}>{t("zmodem.accept")}</button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+interface TransferView extends Omit<ZmodemRequestPayload, "protocol"> {
+  protocol: ZmodemRequestPayload["protocol"] | "XMODEM" | "YMODEM";
   phase: "ask" | "staging" | "running" | "conflict" | "finished";
   progress?: ZmodemProgressPayload;
   conflict?: ZmodemConflictPayload;
@@ -156,12 +219,15 @@ export const ZmodemDialog: React.FC<{
   labelFor: (instanceId: string) => string;
   owns: (instanceId: string) => boolean;
   downloadDir: string;
+  conflictPolicy: SftpSettings["conflict"];
+  autoAccept: boolean;
   onDownloadDirChange: (dir: string) => void;
-}> = ({ labelFor, owns, downloadDir, onDownloadDirChange }) => {
+  onAutoAcceptChange: (enabled: boolean) => void;
+  onConflictPolicyChange: (policy: SftpSettings["conflict"]) => void;
+}> = ({ labelFor, owns, downloadDir: configuredDir, conflictPolicy, autoAccept, onDownloadDirChange, onAutoAcceptChange, onConflictPolicyChange }) => {
   const { t } = useTranslation();
   const [views, setViews] = useState<Record<string, TransferView>>({});
-  const ownsRef = React.useRef(owns);
-  ownsRef.current = owns;
+  const downloadDir = configuredDir.trim();
   const startingReceives = React.useRef(new Set<string>());
 
   const put = (id: string, patch: Partial<TransferView>) =>
@@ -178,8 +244,8 @@ export const ZmodemDialog: React.FC<{
     close(id);
   };
 
-  /** rz: send dropped files, else pick files now. */
-  const startSend = async (id: string) => {
+  /** rz / trz: send dropped files, else pick files now. */
+  const startSend = async ({ instanceId: id, protocol, directory }: ZmodemRequestPayload) => {
     const dropped = zmodemDrop.take(id);
     if (dropped) {
       const token = `drop-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -189,11 +255,11 @@ export const ZmodemDialog: React.FC<{
         const paths: string[] = [];
         let before = 0;
         for (const f of dropped) {
-          paths.push(await backend.zmodemStageFile(token, f, (w) => put(id, { staged: { done: before + w, total } })));
+          paths.push(await backend.zmodemStageFile(token, paths.length, f, (w) => put(id, { staged: { done: before + w, total } })));
           before += f.size;
         }
         put(id, { phase: "running" });
-        await backend.zmodemStart(id, paths, null);
+        await backend.zmodemStart(id, paths, null, conflictPolicy);
       } catch (e) {
         void backend.zmodemCancel(id);
         void backend.zmodemUnstage(token);
@@ -201,10 +267,18 @@ export const ZmodemDialog: React.FC<{
       }
       return;
     }
-    const files = await backend.pickFiles(t("zmodem.pickFiles"));
-    if (files.length === 0) return refuse(id);
+    // Hide the manual start button while the native picker is open.
     put(id, { phase: "running" });
-    await backend.zmodemStart(id, files, null);
+    try {
+      const files = directory
+        ? await backend.pickDirectory(t("zmodem.pickFolder")).then((dir) => dir ? [dir] : [])
+        : await backend.pickFiles(t("zmodem.pickFiles", { protocol: protocol === "trzsz" ? "trzsz" : "ZModem" }));
+      if (files.length === 0) return refuse(id);
+      await backend.zmodemStart(id, files, null, conflictPolicy);
+    } catch (error) {
+      await backend.zmodemCancel(id);
+      put(id, { phase: "finished", progress: { instanceId: id, state: "error", message: String(error) } });
+    }
   };
 
   const startReceive = async (id: string) => {
@@ -212,7 +286,7 @@ export const ZmodemDialog: React.FC<{
     startingReceives.current.add(id);
     put(id, { phase: "running" });
     try {
-      await backend.zmodemStart(id, [], downloadDir || null);
+      await backend.zmodemStart(id, [], downloadDir || null, conflictPolicy);
     } catch (error) {
       put(id, { phase: "finished", progress: { instanceId: id, state: "error", message: String(error) } });
     } finally {
@@ -220,18 +294,20 @@ export const ZmodemDialog: React.FC<{
     }
   };
 
-  const startSendRef = React.useRef(startSend);
-  startSendRef.current = startSend;
+  // Keep the subscription stable while using the latest directory and conflict policy.
+  const request = React.useRef({ owns, downloadDir, autoAccept, startSend, startReceive });
+  request.current = { owns, downloadDir, autoAccept, startSend, startReceive };
 
   useEffect(() => {
     // Files dropped before a crash or quit.
     if (currentWindowLabel() === "main") void backend.zmodemUnstage(null);
     const un1 = backend.onZmodemRequest((p: ZmodemRequestPayload) => {
-      if (!ownsRef.current(p.instanceId)) return;
-      setViews((v) => ({ ...v, [p.instanceId]: { instanceId: p.instanceId, direction: p.direction, phase: "ask" } }));
-      if (p.direction === "send" && isTauriRuntime()) {
-        void startSendRef.current(p.instanceId).catch(() => undefined);
-      }
+      const current = request.current;
+      if (!current.owns(p.instanceId)) return;
+      const autoReceive = p.direction === "receive" && p.protocol === "zmodem" && current.autoAccept && !!current.downloadDir;
+      setViews((v) => ({ ...v, [p.instanceId]: { ...p, phase: autoReceive ? "running" : "ask" } }));
+      if (autoReceive) void current.startReceive(p.instanceId);
+      else if (p.direction === "send" && isTauriRuntime()) void current.startSend(p);
     });
     const un2 = backend.onZmodemProgress((p) =>
       setViews((v) => {
@@ -243,9 +319,14 @@ export const ZmodemDialog: React.FC<{
         return { ...v, [p.instanceId]: { ...cur, phase, progress: p, conflict: undefined } };
       })
     );
+    const un3 = backend.onModemStarted((p) => {
+      if (p.direction !== "receive" || !request.current.owns(p.instanceId)) return;
+      setViews((v) => ({ ...v, [p.instanceId]: { ...p, directory: false, phase: "running" } }));
+    });
     return () => {
       void un1.then((f) => f());
       void un2.then((f) => f());
+      void un3.then((f) => f());
     };
   }, []);
 
@@ -257,8 +338,10 @@ export const ZmodemDialog: React.FC<{
     return () => window.clearTimeout(timer);
   }, [views]);
 
-  const start = (view: TransferView) =>
-    void (view.direction === "send" ? startSend(view.instanceId) : startReceive(view.instanceId));
+  const start = ({ protocol, direction, directory, instanceId }: TransferView) => {
+    if (protocol === "XMODEM" || protocol === "YMODEM") return;
+    void (direction === "send" ? startSend({ protocol, direction, directory, instanceId }) : startReceive(instanceId));
+  };
 
   const list = Object.values(views);
   if (list.length === 0) return null;
@@ -267,12 +350,15 @@ export const ZmodemDialog: React.FC<{
     <div className="zmodem-stack">
       {list.map((view) => {
         const p = view.progress;
+        const send = view.direction === "send";
+        const protocol = view.protocol === "zmodem" ? "ZModem" : view.protocol;
+        const command = view.protocol === "trzsz" ? (send ? "trz" : "tsz") : (send ? "rz" : "sz");
         const pct = p?.total ? Math.min(100, Math.round(((p.transferred ?? 0) * 100) / p.total)) : 0;
         return (
           <div key={view.instanceId} className="zmodem-card">
             <div className="zmodem-head">
               {view.direction === "send" ? <Upload size={14} /> : <Download size={14} />}
-              <b>{view.direction === "send" ? t("zmodem.sendTitle") : t("zmodem.receiveTitle")}</b>
+              <b>{t(send ? "zmodem.sendTitle" : "zmodem.receiveTitle", { protocol })}</b>
               <span className="muted">· {labelFor(view.instanceId)}</span>
               {view.phase === "finished" && (
                 <button type="button" className="icon-btn-xs" onClick={() => close(view.instanceId)}>
@@ -284,7 +370,7 @@ export const ZmodemDialog: React.FC<{
             {view.phase === "ask" && (
               <>
                 <p className="zmodem-text">
-                  {view.direction === "send" ? t("zmodem.sendAsk") : t("zmodem.receiveAsk")}
+                  {t(send ? "zmodem.sendAsk" : "zmodem.receiveAsk", { command })}
                 </p>
                 {view.direction === "receive" && (
                   <div className="zmodem-dir">
@@ -292,15 +378,26 @@ export const ZmodemDialog: React.FC<{
                     <button
                       type="button"
                       className="icon-btn-xs"
-                      title={t("zmodem.changeDir")}
+                      title={t("zmodem.changeDefaultDir")}
                       onClick={async () => {
-                        const dir = await backend.pickDirectory(t("zmodem.changeDir"), downloadDir);
+                        const dir = await backend.pickDirectory(t("zmodem.changeDefaultDir"), downloadDir);
                         if (dir) onDownloadDirChange(dir);
                       }}
                     >
                       <FolderOpen size={12} />
                     </button>
                   </div>
+                )}
+                {!send && !downloadDir && <p className="zmodem-text muted">{t("zmodem.rememberDir")}</p>}
+                {!send && (
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={autoAccept}
+                      onChange={(event) => onAutoAcceptChange(event.target.checked)}
+                    />
+                    <span>{t("settingsModal.zmodemAutoAccept")}</span>
+                  </label>
                 )}
                 <div className="zmodem-actions">
                   <button
@@ -311,7 +408,7 @@ export const ZmodemDialog: React.FC<{
                     {t("zmodem.refuse")}
                   </button>
                   <button type="button" className="btn-primary btn-sm" onClick={() => start(view)}>
-                    {view.direction === "send" ? t("zmodem.chooseFiles") : t("zmodem.accept")}
+                    {send ? t(view.directory ? "zmodem.pickFolder" : "zmodem.chooseFiles") : t("zmodem.accept")}
                   </button>
                 </div>
               </>
@@ -328,7 +425,14 @@ export const ZmodemDialog: React.FC<{
               </>
             )}
 
-            {view.phase === "conflict" && view.conflict && <ReceiveConflict key={view.conflict.requestId} conflict={view.conflict} />}
+            {view.phase === "conflict" && view.conflict && (
+              <FileConflict
+                upload={send}
+                key={view.conflict.requestId}
+                conflict={view.conflict}
+                onRemember={onConflictPolicyChange}
+              />
+            )}
 
             {view.phase === "running" && (
               <>

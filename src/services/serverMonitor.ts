@@ -4,6 +4,37 @@ import { computeServerStats, parseServerSample, type RawSample, type ServerStats
 /** Default milliseconds between samples of one pane. */
 export const MONITOR_INTERVAL_MS = 3000;
 
+/** Keep teardown ordered across unmounts, including StrictMode and rapid tab switches.
+ * The new reader waits for the last request and its stop IPC. Superseded readers
+ * leave without issuing another request. Do not keep the returned snapshots here. */
+const pending = new Map<string, Promise<void>>();
+function track(key: string, work: Promise<unknown>) {
+  const done = work.then(() => undefined, () => undefined);
+  pending.set(key, done);
+  void done.then(() => {
+    if (pending.get(key) === done) pending.delete(key);
+  });
+}
+
+export function readMonitor<T>(pane: string, overview: boolean, active: () => boolean, load: () => Promise<T>) {
+  const key = `${overview}:${pane}`;
+  const work = (pending.get(key) ?? Promise.resolve()).then(() => active() ? load() : undefined);
+  track(key, work);
+  return work;
+}
+
+export function stopMonitor(pane: string, overview: boolean) {
+  const key = `${overview}:${pane}`;
+  const stop = backend.serverStatsStop(pane, overview).catch(() => undefined);
+  track(key, Promise.all([pending.get(key), stop]));
+}
+
+/** After five consecutive errors, pause for five minutes before probing again. */
+export function monitorDelay(interval: number, failures: number) {
+  if (!interval || !failures) return interval;
+  return failures >= 5 ? 300_000 : Math.min(60_000, interval * 2 ** failures);
+}
+
 /** Current sampling interval (ms); 0 = paused (manual refresh only). */
 let currentIntervalMs = MONITOR_INTERVAL_MS;
 
@@ -31,6 +62,7 @@ export const TREND_CAPACITY = 120;
 
 export type MonitorState =
   | { status: "loading" }
+  | { status: "error"; message: string }
   | { status: "ok"; stats: ServerStats; updatedAt: number; stale: boolean; history: TrendPoint[] }
   | { status: "unsupported"; os: string };
 
@@ -71,6 +103,7 @@ class Poller {
   private everOk = false;
   private failures = 0;
   private stopped = false;
+  private generation = 0;
   private history: TrendPoint[] = [];
 
   constructor(private readonly paneId: string) {}
@@ -83,21 +116,33 @@ class Poller {
   stop() {
     this.stopped = true;
     document.removeEventListener("visibilitychange", this.onVisibility);
+    this.suspend();
+  }
+
+  private suspend() {
+    this.generation++;
     if (this.timer != null) window.clearTimeout(this.timer);
     this.timer = null;
+    stopMonitor(this.paneId, true);
   }
 
   private onVisibility = () => {
-    if (currentIntervalMs > 0 && !document.hidden && this.timer == null && !this.inFlight && this.state.status !== "unsupported") void this.tick();
+    if (document.hidden) return this.suspend();
+    if ((currentIntervalMs > 0 || this.state.status === "loading") && this.timer == null && !this.inFlight && this.state.status !== "unsupported") void this.tick();
   };
 
   /** The interval changed: restart the wait (or sample right away when leaving pause). */
   reschedule() {
     if (this.stopped) return;
+    // Pausing should still deliver the first reading. Its finally block closes
+    // the channel without scheduling another poll.
+    if (currentIntervalMs === 0 && this.inFlight && !this.everOk) return;
+    if (currentIntervalMs === 0 && this.state.status !== "loading") return this.suspend();
+    this.failures = 0;
     if (this.timer != null) window.clearTimeout(this.timer);
     this.timer = null;
     if (this.inFlight) return; // schedule() runs when the sample finishes
-    if (currentIntervalMs > 0 && !document.hidden && this.state.status !== "unsupported") void this.tick();
+    if (!document.hidden && this.state.status !== "unsupported") void this.tick();
   }
 
   private set(s: MonitorState) {
@@ -112,15 +157,17 @@ class Poller {
     this.timer = window.setTimeout(() => {
       this.timer = null;
       void this.tick();
-    }, currentIntervalMs);
+    }, monitorDelay(currentIntervalMs, this.failures));
   }
 
   private async tick() {
     if (this.stopped || this.inFlight || document.hidden) return;
+    const generation = this.generation;
+    const active = () => !this.stopped && generation === this.generation;
     this.inFlight = true;
     try {
-      const text = await backend.serverStatsSample(this.paneId);
-      if (this.stopped) return;
+      const text = await readMonitor(this.paneId, true, active, () => backend.serverStatsSample(this.paneId));
+      if (!active() || text == null) return;
       const parsed = parseServerSample(text, Date.now());
       if (!parsed.supported) {
         this.set({ status: "unsupported", os: parsed.os });
@@ -133,17 +180,23 @@ class Poller {
       const now = Date.now();
       this.history = pushTrend(this.history, trendPointOf(stats, now));
       this.set({ status: "ok", stats, updatedAt: now, stale: false, history: this.history });
-    } catch {
-      if (this.stopped) return;
+    } catch (error) {
+      if (!active()) return;
       this.failures++;
       if (!this.everOk) {
         // No sh / base64 / exec (Windows OpenSSH, network gear ...): not supported, quietly.
-        if (this.failures >= FAILS_BEFORE_UNSUPPORTED) this.set({ status: "unsupported", os: "" });
+        if (currentIntervalMs === 0) this.set({ status: "error", message: String(error) });
+        else if (this.failures >= FAILS_BEFORE_UNSUPPORTED) this.set({ status: "unsupported", os: "" });
       } else if (this.state.status === "ok") {
         this.set({ ...this.state, stale: true });
       }
     } finally {
       this.inFlight = false;
+      if (!active() && !this.stopped && !document.hidden && this.state.status === "loading") {
+        void this.tick();
+        return;
+      }
+      if (active() && (currentIntervalMs === 0 || this.state.status === "unsupported")) this.suspend();
       this.schedule();
     }
   }

@@ -21,11 +21,15 @@ Verify the host key before signing in for the first time. The `russh` client acc
 
 - Configure post-login scripts, keep-alives and anti-idle separately. Anti-idle skips full-screen programs and running commands.
 - Use local (`-L`), remote (`-R`) or dynamic (`-D`) forwarding. X11 forwarding uses the bundled VcXsrv to display remote applications locally.
-- Transfer files through the [file browser](/en/guide/file-manager) or use ZMODEM, XMODEM and YMODEM with progress and name conflict handling.
+- Transfer files through the [file browser](/en/guide/file-manager) or use ZMODEM, XMODEM, YMODEM and [trzsz](/en/guide/file-manager#terminal-transfer) with progress and name conflict handling.
 
 ## Jump hosts, proxies and nodes
 
 Configure `ProxyJump` for one or more SSH hops or supply a `ProxyCommand`. SSH, desktop, database and file sessions support SOCKS5, SOCKS4(a) and HTTP CONNECT proxies, as well as [remote nodes](/en/guide/remote-node).
+
+For a regular RDP or VNC session, open **More settings** and choose a proxy type. Select **Save as profile** to name those settings and reuse them in other sessions. Open **Sessions panel → … → Proxy Manager** to create proxies or change their address, port, and authentication. Changes apply the next time a linked session connects. An unavailable proxy or a missing profile stops the connection with an error.
+
+With an SSH jump host, the proxy is used to reach the jump host. With **Via session**, the selected SSH session provides the route. A shared Node desktop uses its own connection path. Proxy profiles travel with **Sessions** in configuration exports and sync, and the receiving version of Nexterm must support them.
 
 <DocImage src="/media/diagrams/connection-paths.en.png" alt="Direct, proxy, jump host and remote node connection paths" width="2285" height="1045" />
 
@@ -39,7 +43,13 @@ Select a byte to see 8–64 bit integers, floats and individual bits in the data
 
 ## Remote desktops (RDP and VNC) {#desktop}
 
-Open a desktop in a tab or a split pane. RDP supports NLA and first-use certificate checks, resizes with its pane, plays audio locally and shares text, files and folders through the clipboard. VNC supports standard servers and macOS Screen Sharing.
+Open a desktop in a tab or a split pane. RDP defaults to TLS with Network Level Authentication (NLA) and prompts you to verify the certificate on first use. It resizes with its pane, plays audio locally and shares text, files and folders through the clipboard. VNC supports standard servers and macOS Screen Sharing.
+
+If a legacy gateway returns `server selected STANDARD_RDP_SECURITY`, edit that RDP host session and choose **Standard RDP Security (legacy)** under **Security mode**. **TLS (NLA off)** still requires TLS. Nexterm never switches to the legacy mode automatically or changes other sessions.
+
+::: warning Use legacy mode only on a trusted network or through a secure tunnel
+This mode uses neither TLS nor NLA and cannot verify the server’s identity. Keystrokes, screen contents and clipboard data may use weak encryption or none at all. Sign in on the remote screen. Nexterm does not send saved login credentials automatically.
+:::
 
 A Windows Node can also share its currently signed-in and unlocked desktop. Type `rdp @lab-pc` in Quick Connect or choose **RDP → Node desktop**. See the [Windows Node desktop guide](/en/guide/node-desktop) for setup, permissions and controls.
 

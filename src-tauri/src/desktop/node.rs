@@ -138,6 +138,7 @@ pub(super) fn apply(ctx: &mut SessionCtx, info: &DesktopInfo) -> Result<()> {
     session.port = 0;
     session.credential_id = None;
     session.proxy = None;
+    session.proxy_profile_id = None;
     session.jump_host = None;
     session.via = None;
     let d = &mut ctx.desktop;

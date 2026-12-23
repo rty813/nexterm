@@ -1,6 +1,13 @@
 import type { DesktopConfig } from "../types/domain";
 import type { DesktopKind } from "./nodeDesktop";
 
+/** Older profiles only store the NLA flag. Turning it off still means TLS. */
+export function rdpSecurityMode(options?: Partial<DesktopConfig> | null): "nla" | "tls" | "standard" {
+  if (options?.nodeDesktop) return "tls";
+  if (options?.standardRdpSecurity === true) return "standard";
+  return options?.nla === false ? "tls" : "nla";
+}
+
 export type WindowMode = "dynamic" | DesktopConfig["scale"];
 export const localWindowModes = ["fit", "actual"] as const;
 

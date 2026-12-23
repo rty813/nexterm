@@ -13,6 +13,7 @@ import {
   History,
   KeyRound,
   LayoutList,
+  Network,
   Pin,
   Play,
   Plus,
@@ -104,6 +105,7 @@ interface SessionSidebarProps {
   onDeleteSession: (session: SessionConfig) => void;
   onOpenManager: () => void;
   onOpenCredentials: () => void;
+  onOpenProxyManager: () => void;
   sortMode: SessionSortMode;
   usage: SessionUsage;
   onChangeSort: (mode: SessionSortMode) => void;
@@ -175,6 +177,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onDeleteSession,
   onOpenManager,
   onOpenCredentials,
+  onOpenProxyManager,
   sortMode,
   usage,
   onChangeSort,
@@ -699,6 +702,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
         items={[
           { label: t("sidebar.manager"), icon: <LayoutList size={13} />, onClick: onOpenManager },
           { label: t("credentials.title"), icon: <KeyRound size={13} />, onClick: onOpenCredentials },
+          { label: t("proxyProfiles.manager"), icon: <Network size={13} />, onClick: onOpenProxyManager },
           { type: "separator" },
           { label: t("sidebar.showRecent"), checked: showRecent, onClick: () => onChangeSections({ ...sections, showRecent: !showRecent }) },
           { label: t("sidebar.showFrequent"), checked: showFrequent, onClick: () => onChangeSections({ ...sections, showFrequent: !showFrequent }) },

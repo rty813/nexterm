@@ -1,14 +1,48 @@
-//! Exercise the ordinary RDP client's real TLS, Display Control and reactivation
-//! paths. The peer owns only synthetic geometry, and has no input handler.
+//! Exercise the ordinary RDP client's security negotiation, Display Control and reactivation.
+use ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout;
 use ironrdp_server::{
     DesktopSize, DisplayContext, DisplayUpdate, RdpServer, RdpServerDisplay,
     RdpServerDisplayUpdates, ServerResult,
 };
-use server_displaycontrol::pdu::DisplayControlMonitorLayout;
 use tokio_rustls::{rustls, TlsAcceptor};
 
 use super::super::{certs, PaneSize};
 use super::*;
+
+/// Use an isolated loopback xrdp 0.10 with security_layer=rdp and crypt_level=high.
+/// No login or input is needed. The login screen exercises encrypted graphics.
+#[tokio::test]
+#[ignore = "set NEXTERM_XRDP_PORT to a local Standard RDP Security test server"]
+async fn standard_rdp_login_screen() -> Result<()> {
+    let mut s = session();
+    s.port = std::env::var("NEXTERM_XRDP_PORT")?.parse()?;
+    s.desktop.as_mut().unwrap().standard_rdp_security = true;
+    let probe = Arc::new(Probe::default());
+    let mut ctx = context(s, probe.clone());
+    let frames = ctx.frames.clone();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let check = async {
+        while probe.batches.load(Ordering::Relaxed) == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        frames.ack(probe.sequence.load(Ordering::Relaxed));
+        sleep(Duration::from_millis(500)).await;
+        let img = frames.snapshot(None).context("expected a login screen")?;
+        assert!(img.rgba.chunks_exact(4).any(|p| p[..3] != img.rgba[..3]));
+        if let Some(path) = std::env::var_os("NEXTERM_XRDP_SCREENSHOT") {
+            use super::super::mcp_view::{encode_png, shrink_to_rgb};
+            let rgb = shrink_to_rgb(&img.rgba, img.width, img.height, img.width, img.height);
+            std::fs::write(path, encode_png(&rgb, img.width, img.height).map_err(anyhow::Error::msg)?)?;
+        }
+        tx.send(Control::Close).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(30), async {
+        tokio::try_join!(rdp::run(&mut ctx, rx), check)
+    })
+    .await??;
+    Ok(())
+}
 
 struct Screen {
     current: DesktopSize,
@@ -68,7 +102,7 @@ impl RdpServerDisplay for Screen {
     }
 }
 
-async fn display_control(dynamic: bool) -> Result<()> {
+async fn display_control(dynamic: bool, nla: bool) -> Result<()> {
     let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
     let pin = certs::fingerprint(identity.cert.der());
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
@@ -89,9 +123,14 @@ async fn display_control(dynamic: bool) -> Result<()> {
         changes: None,
     };
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let mut peer = RdpServer::builder()
-        .with_addr(listener.local_addr()?)
-        .with_tls(TlsAcceptor::from(Arc::new(tls)))
+    let builder = RdpServer::builder().with_addr(listener.local_addr()?);
+    let tls = TlsAcceptor::from(Arc::new(tls));
+    let builder = if nla {
+        builder.with_hybrid(tls, identity.signing_key.public_key_raw().to_vec())
+    } else {
+        builder.with_tls(tls)
+    };
+    let mut peer = builder
         .with_no_input()
         .with_display_handler(screen)
         .with_honor_client_desktop_size(Some(DesktopSize {
@@ -101,6 +140,15 @@ async fn display_control(dynamic: bool) -> Result<()> {
         .build();
     let mut s = session();
     s.port = listener.local_addr()?.port();
+    if nla {
+        s.desktop.as_mut().unwrap().nla = true;
+        s.password = Some("loopback-test".into());
+        peer.set_credentials(Some(ironrdp_server::Credentials {
+            username: s.username.clone(),
+            password: s.password.clone().unwrap(),
+            domain: None,
+        }));
+    }
     let probe = Arc::new(Probe {
         pin: Some(pin),
         ..Default::default()
@@ -179,7 +227,13 @@ async fn display_control(dynamic: bool) -> Result<()> {
 #[ignore = "ordinary RDP TLS loopback with live resize, debounce and retry cancellation"]
 async fn rdp_dynamic_resolution_switches_without_relogin() -> Result<()> {
     for dynamic in [true, false] {
-        display_control(dynamic).await?;
+        display_control(dynamic, false).await?;
     }
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "ordinary RDP TLS + NLA loopback with CredSSP and live resize"]
+async fn rdp_nla_login_and_reactivation() -> Result<()> {
+    display_control(true, true).await
 }

@@ -4,7 +4,7 @@ In an SSH session to a Linux server, click **Server Resources** above the termin
 
 <VideoDemo src="/media/server-monitor.mp4" poster="/media/server-monitor.jpg" caption="Inspect CPU activity, find a process and check containers, GPUs and services over SSH." width="1124" height="680" />
 
-The panel refreshes only while it and the application window are visible. The SSH account determines which operations are available.
+Overview reuses one execution channel on the existing SSH connection and requests a sample at each refresh. Detail views such as processes and containers collect their own data on demand. The SSH account determines which operations are available.
 
 ## Overview
 
@@ -54,6 +54,9 @@ NVIDIA GPUs via `nvidia-smi`: driver and CUDA versions, GPU count, peak usage an
 ## Refresh rate and alerts
 
 - Change the refresh rate at any time, or pause and refresh by hand.
+- Hiding the panel stops its requests and releases lists after 15 seconds. Enabled alerts keep sampling while the application window is visible. Pause refresh or disable alerts to stop those samples too.
+- Hiding the panel leaves submitted actions running. Return to the same pane to check their status and results. After an action completes, the list refreshes once when visible, even with automatic refresh paused. If the action times out, check the remote state before retrying as the command may still be running.
+- After the first successful reading, Overview marks failed samples as stale and increases the retry interval. After five consecutive failures it retries every five minutes. Alerts receive fresh data only when sampling succeeds again, at which point the selected refresh rate resumes.
 - **Threshold alerts** for CPU, memory and disk: when one is crossed the monitor icon in the title bar changes colour and one system notification is shown.
 - Drag the panel's left edge to resize it; double-click to reset.
 

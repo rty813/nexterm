@@ -1,10 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MODEM, dropUploadCommand } from "../utils/settingsDefaults";
+import type { AppSettings } from "../types/domain";
 import { utf8Base64, zmodemDrop } from "../utils/zmodemDrop";
 
 const file = (name: string) => new File(["x"], name);
 
 describe("zmodemDrop", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("defaults to probing for trz before starting the configured ZMODEM receiver", () => {
+    expect(dropUploadCommand({} as AppSettings)).toBe("sh -c 'if command -v trz >/dev/null 2>&1; then exec trz; fi; rz'");
+    const modem = { ...DEFAULT_MODEM, zmodemUploadCommand: "rz -b" };
+    expect(dropUploadCommand({ modem } as AppSettings)).toContain("fi; rz -b'");
+    expect(dropUploadCommand({ modem: { ...modem, zmodemUploadCommand: " " } } as AppSettings)).toContain("fi; rz'");
+  });
+
+  it("respects explicit protocol choices without probing", () => {
+    const modem = { ...DEFAULT_MODEM, zmodemUploadCommand: "rz -b" };
+    expect(dropUploadCommand({ modem: { ...modem, dropProtocol: "zmodem" } } as AppSettings)).toBe("rz -b");
+    expect(dropUploadCommand({ modem: { ...modem, dropProtocol: "trzsz" } } as AppSettings)).toBe("trz");
+  });
 
   it("hands the dropped files to the pane's upload request once", () => {
     zmodemDrop.queue("p1", [file("a.txt")], () => undefined);

@@ -1,5 +1,5 @@
 //! Local data files protected with Windows user-scoped DPAPI: the whole `sessions.json`, `nodes.json`
-//! and `credentials.json`, and the `sync`, `remote` and `httpProxy` parts of `settings.json`. A protected part is
+//! `proxy_profiles.json`, `credentials.json`, and the `sync`, `remote` and `httpProxy` parts of `settings.json`. A protected part is
 //! stored as `{"format": "nexterm-dpapi-v1", "ciphertext": "<base64>"}`.
 //!
 //! Errors carry a code the frontend translates: [`UNREADABLE`] (this Windows account cannot
@@ -21,6 +21,7 @@ pub const INVALID: &str = "localDataInvalid";
 
 const SESSIONS_PURPOSE: &[u8] = b"Nexterm/sessions/v1";
 const CREDENTIALS_PURPOSE: &[u8] = b"Nexterm/credentials/v1";
+const PROXIES_PURPOSE: &[u8] = b"Nexterm/proxy_profiles/v1";
 const NODES_PURPOSE: &[u8] = b"Nexterm/nodes/v1";
 const API_SECRETS_PURPOSE: &[u8] = b"Nexterm/api-secrets/v1";
 /// Settings keys kept encrypted, with the DPAPI entropy of each.
@@ -85,11 +86,17 @@ fn unseal(slot: &Value, purpose: &[u8]) -> Result<Value> {
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 /// `Nodes` is `nodes.json` (`node_manager.rs`): never synced, so not in [`Kind::named`].
 /// `ApiSecrets` is `api_secrets.json` (`api/store.rs`): synced by the `api` category itself.
-pub(crate) enum Kind { Sessions, Credentials, Settings, Nodes, ApiSecrets }
+pub(crate) enum Kind { Sessions, Credentials, ProxyProfiles, Settings, Nodes, ApiSecrets }
 
 impl Kind {
     pub fn named(name: &str) -> Option<Self> {
-        match name { "sessions" => Some(Self::Sessions), "credentials" => Some(Self::Credentials), "settings" => Some(Self::Settings), _ => None }
+        match name {
+            "sessions" => Some(Self::Sessions),
+            "credentials" => Some(Self::Credentials),
+            "proxy_profiles" => Some(Self::ProxyProfiles),
+            "settings" => Some(Self::Settings),
+            _ => None,
+        }
     }
 
     /// The protected parts of a file: (name, DPAPI entropy, value). Null settings are left out.
@@ -97,6 +104,7 @@ impl Kind {
         match self {
             Self::Sessions => Ok(vec![("", SESSIONS_PURPOSE, value)]),
             Self::Credentials => Ok(vec![("", CREDENTIALS_PURPOSE, value)]),
+            Self::ProxyProfiles => Ok(vec![("", PROXIES_PURPOSE, value)]),
             Self::Nodes => Ok(vec![("", NODES_PURPOSE, value)]),
             Self::ApiSecrets => Ok(vec![("", API_SECRETS_PURPOSE, value)]),
             Self::Settings => Ok(value.as_object_mut().context(INVALID)?.iter_mut().filter_map(|(key, slot)| {
@@ -110,6 +118,7 @@ impl Kind {
         match self {
             Self::Sessions => crate::storage::check_sessions(slot).map_err(|_| anyhow!(INVALID))?,
             Self::Credentials => { serde_json::from_value::<Vec<crate::credentials::Credential>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
+            Self::ProxyProfiles => crate::proxy_profiles::validate(slot).map_err(|_| anyhow!(INVALID))?,
             Self::Settings => ensure!(slot.is_object(), INVALID),
             Self::Nodes => { serde_json::from_value::<Vec<crate::node_manager::NodeEntry>>(slot.clone()).map_err(|_| anyhow!(INVALID))?; }
             Self::ApiSecrets => ensure!(slot.is_object(), INVALID),

@@ -11,6 +11,7 @@ pub mod charset;
 pub mod commands;
 mod cwd_commands;
 pub mod credentials;
+mod proxy_profiles;
 pub mod db;
 pub mod desktop;
 pub mod files;
@@ -57,6 +58,7 @@ pub mod sftp;
 mod sftp_sync;
 pub use nexterm_core::shell_integration;
 pub mod ssh_conn;
+mod ssh_monitor;
 pub mod storage;
 mod local_secrets;
 pub mod storage_location;
@@ -145,7 +147,7 @@ impl AppContext {
         self.connections.ssh_link(instance_id)
     }
 
-    /// Fill in the saved logins the session refers to, right before connecting, after checking
+    /// Resolve the session's saved logins and proxy right before connecting, after checking
     /// the protocol can go through the session's node (if any). A failure is
     /// also shown in the pane.
     fn apply_credentials(
@@ -160,14 +162,13 @@ impl AppContext {
             sink.emit_state(instance_id, "error", Some(e.clone()));
             return Err(e);
         }
-        if !credentials::needed(session) {
+        if !credentials::needed(session) && session.proxy_profile_id.is_none() && session.proxy.is_none() {
             return Ok(());
         }
-        let list = match self.storage.lock() {
-            Ok(storage) => storage.load_credentials().map_err(|e| e.to_string()),
+        let result = match self.storage.lock() {
+            Ok(storage) => storage.resolve_session(session),
             Err(e) => Err(e.to_string()),
         };
-        let result = list.and_then(|list| credentials::apply(session, &list));
         if let Err(e) = &result {
             sink.emit_state(instance_id, "error", Some(e.clone()));
         }
@@ -184,10 +185,7 @@ impl via::Env for ViaSessions {
         let storage = ctx.storage.lock().map_err(|e| e.to_string())?;
         let sessions = storage.load_sessions().map_err(|e| format!("{e:#}"))?;
         let mut session = via::pick(&sessions, id)?;
-        if credentials::needed(&session) {
-            let list = storage.load_credentials().map_err(|e| format!("{e:#}"))?;
-            credentials::apply(&mut session, &list)?;
-        }
+        storage.resolve_session(&mut session)?;
         Ok(session)
     }
 
@@ -711,6 +709,7 @@ fn modem_start(
     target: Option<String>,
     command: Option<String>,
     packet_size: Option<usize>,
+    conflict: Option<String>,
 ) -> Result<(), String> {
     let proto = match protocol.to_ascii_lowercase().as_str() {
         "xmodem" => crate::xymodem::Protocol::Xmodem,
@@ -727,6 +726,7 @@ fn modem_start(
             target.filter(|t| !t.trim().is_empty()).map(PathBuf::from),
             command,
             packet_size.unwrap_or(default_packet),
+            crate::transfer::Policy::parse(conflict.as_deref().unwrap_or_default()),
         )
         .map_err(|e| format!("{:#}", e))
 }
@@ -1129,12 +1129,14 @@ fn zmodem_start(
     instance_id: String,
     files: Vec<String>,
     dir: Option<String>,
+    conflict: Option<String>,
 ) -> Result<(), String> {
     ctx.connections
         .zmodem_start(
             &instance_id,
             files.into_iter().map(PathBuf::from).collect(),
             dir.filter(|d| !d.trim().is_empty()).map(PathBuf::from),
+            crate::transfer::Policy::parse(conflict.as_deref().unwrap_or_default()),
         )
         .map_err(|e| format!("{:#}", e))
 }
@@ -1153,7 +1155,7 @@ fn safe_component(raw: &str) -> Option<String> {
 }
 
 /// Write one chunk of a file dropped on a terminal (the webview has its contents, not its
-/// path). Headers: x-token (batch), x-name (base64 UTF-8 file name), x-append ("1" after the
+/// path). Headers: x-token (batch), x-index (file), x-name (base64 UTF-8 file name), x-append ("1" after the
 /// first chunk). Body: raw bytes. Returns the file's path, for zmodem_start.
 #[tauri::command]
 fn zmodem_stage_chunk(ctx: State<'_, AppContext>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -1167,7 +1169,10 @@ fn zmodem_stage_chunk(ctx: State<'_, AppContext>, request: tauri::ipc::Request<'
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw bytes".into());
     };
-    let dir = zmodem_drop_dir(&ctx)?.join(token);
+    // Keep identical base names from different source folders separate until the
+    // receiver decides what to do with each offer.
+    let index = header("x-index").parse::<usize>().map_err(|_| "bad file index")?;
+    let dir = zmodem_drop_dir(&ctx)?.join(token).join(index.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     let mut file = std::fs::OpenOptions::new()
@@ -1468,15 +1473,23 @@ async fn sftp_edit_start(
         .map_err(|e| format!("{:#}", e))
 }
 
-/// Raw resource sample (/proc + df) of the SSH host behind a pane, on an exec channel of
-/// its existing connection. Parsed by the frontend (utils/serverStats.ts).
+/// Release only the calling pane's reader. ADB has no persistent channel.
+#[tauri::command]
+async fn server_stats_stop(ctx: State<'_, AppContext>, instance_id: String, overview: bool) -> Result<(), String> {
+    if let Ok(link) = ctx.connections.ssh_link(&instance_id) {
+        link.monitor.stop(&instance_id, overview).await;
+    }
+    Ok(())
+}
+
+/// Raw resource sample (/proc + df) on the connection's persistent monitor channel.
 #[tauri::command]
 async fn server_stats_sample(ctx: State<'_, AppContext>, instance_id: String) -> Result<String, String> {
     if let Ok(device) = ctx.connections.adb_device(&instance_id) {
         return crate::server_stats::sample_adb(&device).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::sample(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::sample(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Raw process listing of the SSH / ADB host behind a pane (parsed by utils/serverStats.ts).
@@ -1486,7 +1499,7 @@ async fn server_stats_processes(ctx: State<'_, AppContext>, instance_id: String)
         return crate::server_stats::processes_adb(&device).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::processes(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::processes(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Raw Docker container / stats / image snapshot of the SSH host behind a pane.
@@ -1496,7 +1509,7 @@ async fn server_stats_docker(ctx: State<'_, AppContext>, instance_id: String) ->
         return Ok("@@docker_status not_installed\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::docker(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::docker(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Listening ports (with owning process) of the SSH host behind a pane.
@@ -1506,7 +1519,7 @@ async fn server_stats_ports(ctx: State<'_, AppContext>, instance_id: String) -> 
         return Ok("@@ports_mode none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::ports(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::ports(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// systemd service units of the SSH host behind a pane.
@@ -1516,7 +1529,7 @@ async fn server_stats_services(ctx: State<'_, AppContext>, instance_id: String) 
         return Ok("@@systemd none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::services(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::services(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// One systemd action (start / stop / restart / reload / enable / disable / status) on a service.
@@ -1543,7 +1556,7 @@ async fn server_stats_hardware(ctx: State<'_, AppContext>, instance_id: String) 
         return device.exec_output(&script).await.map_err(|e| format!("{:#}", e));
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    link.exec_output(&script).await.map_err(|e| format!("{:#}", e))
+    crate::ssh_monitor::snapshot(&link, &instance_id, &script).await.map_err(|e| format!("{:#}", e))
 }
 
 /// NVIDIA GPUs (cards and compute processes) of the SSH host behind a pane.
@@ -1553,7 +1566,7 @@ async fn server_stats_gpu(ctx: State<'_, AppContext>, instance_id: String) -> Re
         return Ok("@@gpu_status none\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::gpu(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::gpu(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Logged-in users and recent logins of the SSH host behind a pane.
@@ -1563,7 +1576,7 @@ async fn server_stats_logins(ctx: State<'_, AppContext>, instance_id: String) ->
         return Ok("@@who\n@@last\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::logins(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::logins(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// Docker Compose projects (with their containers) of the SSH host behind a pane.
@@ -1573,7 +1586,7 @@ async fn server_stats_compose(ctx: State<'_, AppContext>, instance_id: String) -
         return Ok("@@compose_status not_installed\n@@end\n".to_string());
     }
     let link = ctx.connections.ssh_link(&instance_id).map_err(|e| format!("{:#}", e))?;
-    crate::server_stats::compose(&link).await.map_err(|e| format!("{:#}", e))
+    crate::server_stats::compose(&link, &instance_id).await.map_err(|e| format!("{:#}", e))
 }
 
 /// One Compose operation (up / down / restart / pull …) on a project of the SSH host behind a pane.
@@ -1966,7 +1979,11 @@ fn desktop_connect(
             desktop.initial_monitor = initial_monitor;
         }
     } else {
-        if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
+        if session.protocol == models::ProtocolType::Rdp && session.desktop.as_ref().is_some_and(|d| d.uses_standard_rdp_security()) {
+            // Sign in on the remote screen. Still resolve a separate SSH jump host's credentials.
+            session.credential_id = None;
+            session.password = None;
+        } else if let Some(password) = plugin_http::take_ssh_password(window.label(), &session.id, &session.host, session.port, &session.username) {
             session.password = Some(password);
             session.credential_id = None;
         }
@@ -2619,6 +2636,9 @@ pub fn run() {
             git_bash::find_git_bash,
             set_window_background,
             credentials::list_credentials,
+            proxy_profiles::list_proxy_profiles,
+            proxy_profiles::save_proxy_profile,
+            proxy_profiles::delete_proxy_profile,
             credentials::save_credential,
             credentials::delete_credential,
             credentials::autofill_credential,
@@ -2705,6 +2725,7 @@ pub fn run() {
             db::commands::db_connect,
             db::commands::db_disconnect,
             db::commands::db_tree,
+            db::commands::db_drop_object,
             db::commands::db_table_info,
             db::commands::db_object_info,
             db::commands::db_object_list,
@@ -2721,6 +2742,7 @@ pub fn run() {
             db::commands::db_edit_preview,
             db::commands::db_edit_apply,
             db::commands::db_export,
+            db::tools::db_tools,
             db::commands::db_import_preview,
             db::commands::db_import_csv,
             db::commands::db_run_file,
@@ -2781,6 +2803,7 @@ pub fn run() {
             tunnel_start,
             tunnel_stop,
             server_stats_sample,
+            server_stats_stop,
             server_stats_processes,
             server_stats_docker,
             server_stats_process_action,

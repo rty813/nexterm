@@ -130,6 +130,9 @@ pub struct SessionConfig {
     pub auto_log: bool,
     #[serde(default)]
     pub proxy: Option<ProxyConfig>,
+    /// A shared SOCKS / HTTP proxy. Resolved on each connection, never copied into the saved session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_profile_id: Option<String>,
     /// SSH port forwarding rules.
     #[serde(default)]
     pub tunnels: Vec<TunnelConfig>,
@@ -315,6 +318,7 @@ fn desktop_options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Desk
     };
     if let Some(fields) = value.as_object_mut().filter(|v| v.get("nodeDesktop").and_then(|v| v.as_bool()) == Some(true)) {
         fields.insert("nla".into(), false.into());
+        fields.remove("standardRdpSecurity");
     }
     serde_json::from_value(value).map(Some).map_err(serde::de::Error::custom)
 }
@@ -357,6 +361,9 @@ pub struct DesktopConfig {
     /// RDP Network Level Authentication (CredSSP).
     #[serde(default = "default_true")]
     pub nla: bool,
+    /// Explicit PROTOCOL_RDP opt-in for an ordinary RDP host. Never a TLS fallback.
+    #[serde(default)]
+    pub standard_rdp_security: bool,
     /// Text clipboard sync with the remote side.
     #[serde(default = "default_true")]
     pub clipboard: bool,
@@ -392,6 +399,7 @@ impl Default for DesktopConfig {
             scale: default_desktop_scale(),
             color_depth: default_color_depth(),
             nla: true,
+            standard_rdp_security: false,
             clipboard: true,
             clipboard_files: true,
             view_only: false,
@@ -449,6 +457,12 @@ pub struct X11Config {
 
 fn default_x11_display() -> String {
     "localhost:0.0".to_string()
+}
+
+impl DesktopConfig {
+    pub fn uses_standard_rdp_security(&self) -> bool {
+        self.standard_rdp_security && !self.node_desktop
+    }
 }
 
 impl SessionConfig {
