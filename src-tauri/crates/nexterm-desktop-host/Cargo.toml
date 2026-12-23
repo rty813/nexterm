@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-desktop-host"
-version = "0.7.1"
+version = "0.7.2"
 license = "MIT OR Apache-2.0"
 description = "Per-connection Windows desktop sharing on an authenticated Nexterm Node stream"
 edition = "2021"
