@@ -508,10 +508,8 @@ select.api-num,
   display: flex;
   align-items: stretch;
   min-width: 0;
+  /* The same with and without arrows: Chromium gives a zero width when the basis changes from auto to 0. */
   flex: 0 1 auto;
-}
-.api-tab-area.overflowing {
-  flex: 1 1 0;
 }
 .api-tab-viewport {
   min-width: 0;

@@ -20,8 +20,11 @@ export const ApiTabStrip: React.FC<{
     const view = viewport.current!;
     const row = track.current!;
     const measure = () => {
+      // No width (hidden, or not laid out yet) says nothing about overflow. Taking it as "fits" could
+      // remove the arrows, bring the width back and add them again until React gives up (#185).
+      if (!box.clientWidth) return;
       // Measure against the space without arrows so showing them can't keep them visible.
-      const overflow = box.clientWidth > 0 && row.scrollWidth > box.clientWidth + 1;
+      const overflow = row.scrollWidth > box.clientWidth + 1;
       const left = view.scrollLeft > 0.5;
       const right = view.scrollLeft + view.clientWidth < view.scrollWidth - 0.5;
       setEdges((old) => old.overflow === overflow && old.left === left && old.right === right ? old : { overflow, left, right });
@@ -76,7 +79,7 @@ export const ApiTabStrip: React.FC<{
 
   return (
     <div className="db-tabs api-tab-strip">
-      <div className={edges.overflow ? "api-tab-area overflowing" : "api-tab-area"} ref={area}>
+      <div className="api-tab-area" ref={area}>
         {edges.overflow && arrow(true)}
         <div className="api-tab-viewport" ref={viewport}>
           <div className="api-tab-track" ref={track}>{children}</div>
