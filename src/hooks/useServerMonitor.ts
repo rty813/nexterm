@@ -51,6 +51,7 @@ export function useMonitorSnapshot<T>(
     let timer: number | undefined;
     let failures = 0;
     let running = false;
+    let hasReader = false;
     // Each completed command needs a fresh read, including while paused.
     // If hidden, visibilitychange will satisfy it when the window returns.
     let loaded = false;
@@ -69,6 +70,7 @@ export function useMonitorSnapshot<T>(
       window.clearTimeout(timer);
       if (!silent) setLoading(true);
       try {
+        hasReader = true;
         const data = await readMonitor(pane, false, active, options.current.load);
         if (!active() || data === undefined) return;
         failures = 0;
@@ -78,6 +80,7 @@ export function useMonitorSnapshot<T>(
         setError("");
       } catch (e) {
         if (active()) {
+          hasReader = false;
           failures++;
           setError(String(e));
         }
@@ -92,7 +95,10 @@ export function useMonitorSnapshot<T>(
     const suspend = () => {
       generation++;
       window.clearTimeout(timer);
-      if (running) stopMonitor(pane, false);
+      if (hasReader) {
+        hasReader = false;
+        stopMonitor(pane, false);
+      }
       running = false;
       // A cancelled generation skips finally, and manual-only views may
       // have no further request when the document becomes visible again.

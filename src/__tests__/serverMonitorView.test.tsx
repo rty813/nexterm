@@ -2,7 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import { ServerMonitorPanel } from "../components/ServerMonitor";
-import { useMonitorSnapshot } from "../hooks/useServerMonitor";
+import { MonitorVisible, useMonitorSnapshot } from "../hooks/useServerMonitor";
 import { backend } from "../services/backend";
 
 const { menu, confirm } = vi.hoisted(() => ({ menu: vi.fn(), confirm: vi.fn() }));
@@ -71,6 +71,28 @@ it.each([0, 3000])("releases a manual refresh cancelled while hidden (interval %
   expect(button().children).toEqual(["first"]);
   expect(load).toHaveBeenCalledTimes(2);
   expect(backend.serverStatsStop).toHaveBeenCalledWith("p", false);
+});
+
+it.each(["unmounted", "panel hidden", "paused"])("releases an idle detail channel when %s", async mode => {
+  function Detail({ visible, interval }: { visible: boolean; interval: number }) {
+    return <MonitorVisible.Provider value={visible}><Snapshot interval={interval} /></MonitorVisible.Provider>;
+  }
+  function Snapshot({ interval }: { interval: number }) {
+    useMonitorSnapshot("p", () => backend.serverStatsProcesses("p"), interval);
+    return null;
+  }
+
+  await act(async () => { view = create(<Detail visible interval={5000} />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(backend.serverStatsProcesses).toHaveBeenCalledTimes(4);
+  expect(backend.serverStatsStop).not.toHaveBeenCalledWith("p", false);
+
+  await act(async () => {
+    if (mode === "unmounted") view.update(<></>);
+    else if (mode === "panel hidden") view.update(<Detail visible={false} interval={5000} />);
+    else view.update(<Detail visible interval={0} />);
+  });
+  expect(backend.serverStatsStop).toHaveBeenCalledExactlyOnceWith("p", false);
 });
 
 function Dock({ visible, pane = "p" }: { visible: boolean; pane?: string }) {

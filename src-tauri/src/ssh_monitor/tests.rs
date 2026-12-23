@@ -59,14 +59,7 @@ impl server::Handler for Fixture {
     ) -> Result<(), Self::Error> {
         self.0.launches.fetch_add(1, Ordering::SeqCst);
         s.channel_success(id)?;
-        for code in [0, 124] {
-            if cmd == command(&format!("exit {code}"), DETAIL).as_bytes() {
-                s.data(id, b"detail".to_vec())?;
-                s.exit_status_request(id, code)?;
-                s.eof(id)?;
-                s.close(id)?;
-            }
-        }
+        assert!(cmd == command(OVERVIEW).as_bytes() || cmd == command(DETAIL).as_bytes());
         Ok(())
     }
 
@@ -76,15 +69,44 @@ impl server::Handler for Fixture {
         data: &[u8],
         s: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        assert_eq!(data, b"sample\n");
-        match self.0.requests.fetch_add(1, Ordering::SeqCst) {
-            2 => s.data(id, FAILED.to_vec())?,
-            3 => (), // Silent command until cancellation.
-            n => {
-                s.data(id, format!("sample {n}\n@@nexterm-").into_bytes())?;
-                s.data(id, b"done\n".to_vec())?;
-            }
+        let request = std::str::from_utf8(data).unwrap();
+        let mut request = request.split_whitespace();
+        assert_eq!(request.next(), Some("sample"));
+        let id_text = request.next().unwrap();
+        let encoded = request.next().unwrap();
+        let script = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        if script == b"missing-frame" {
+            s.data(id, b"partial".to_vec())?;
+            s.exit_status_request(id, 0)?;
+            s.eof(id)?;
+            s.close(id)?;
+            return Ok(());
         }
+        let n = self.0.requests.fetch_add(1, Ordering::SeqCst);
+        if script == b"true" && n == 3 {
+            return Ok(());
+        } // Silent command until cancellation.
+        let status = if script == b"exit 124" || (script == b"true" && n == 2) {
+            124
+        } else {
+            0
+        };
+        let output = if script == b"large" {
+            vec![b'x'; 2 * 1024 * 1024 + 128]
+        } else if script == b"exit 0" {
+            b"detail\n".to_vec()
+        } else {
+            format!("sample {n}\n").into_bytes()
+        };
+        for chunk in output.chunks(32 * 1024) {
+            s.data(id, chunk.to_vec())?;
+        }
+        s.data(
+            id,
+            format!("\n@@nexterm-result-{id_text}:{status}\n").into_bytes(),
+        )?;
         Ok(())
     }
 
@@ -140,8 +162,14 @@ async fn fixture() -> (SshLink, Arc<Counts>, tokio::task::JoinHandle<()>) {
 #[tokio::test]
 async fn shared_channel_recovers_from_failed_frame_and_cancellation() {
     let (link, counts, server) = fixture().await;
-    assert_eq!(overview(&link, "a", "true").await.unwrap(), "sample 0");
-    assert_eq!(overview(&link, "b", "true").await.unwrap(), "sample 1");
+    assert_eq!(
+        overview(&link, "a", "true").await.unwrap().trim(),
+        "sample 0"
+    );
+    assert_eq!(
+        overview(&link, "b", "true").await.unwrap().trim(),
+        "sample 1"
+    );
     link.monitor.stop("a", true).await;
     assert!(link.monitor.overview.channel.lock().await.is_some());
     assert!(overview(&link, "b", "true").await.is_err());
@@ -159,7 +187,10 @@ async fn shared_channel_recovers_from_failed_frame_and_cancellation() {
     .await
     .unwrap();
     assert!(pending.await.unwrap().is_err());
-    assert_eq!(overview(&link, "b", "true").await.unwrap(), "sample 4");
+    assert_eq!(
+        overview(&link, "b", "true").await.unwrap().trim(),
+        "sample 4"
+    );
     assert_eq!(counts.launches.load(Ordering::SeqCst), 3);
     assert_eq!(counts.stops.load(Ordering::SeqCst), 2);
     link.monitor.stop("b", true).await;
@@ -171,7 +202,7 @@ async fn shared_channel_recovers_from_failed_frame_and_cancellation() {
 fn login_shell_sees_one_line_and_each_driver_uses_its_own_limit() {
     for limits in [OVERVIEW, DETAIL] {
         let secs = limits.remote_secs;
-        let cmd = command("echo 'first'\necho second\n", limits);
+        let cmd = command(limits);
         assert_eq!(cmd.lines().count(), 1);
         let encoded = cmd
             .split_once("echo ")
@@ -186,7 +217,7 @@ fn login_shell_sees_one_line_and_each_driver_uses_its_own_limit() {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(body.contains("read -r request"), limits.persistent);
+        assert!(body.contains("read -r request request_id encoded"));
         assert!(body.contains(&format!("timeout -k 1 {secs}")));
         assert!(body.contains(&format!("sleep {secs} &")));
         assert!(body.contains(") </dev/null >/dev/null 2>&1 &"));
@@ -210,7 +241,7 @@ async fn detail_queue_does_not_consume_execution_time_and_124_reports_timeout() 
         tokio::time::sleep(Duration::from_millis(600)).await;
         drop(held);
     });
-    assert_eq!(result.unwrap(), "detail");
+    assert_eq!(result.unwrap().trim(), "detail");
     let err = snapshot(&link, "b", "exit 124").await.unwrap_err();
     assert!(err.to_string().contains("超时"), "{err:#}");
     assert!(lane.channel.lock().await.is_none());
@@ -218,7 +249,52 @@ async fn detail_queue_does_not_consume_execution_time_and_124_reports_timeout() 
 }
 
 #[tokio::test]
-async fn cancelled_open_is_drained_without_launching_a_command() {
+async fn successful_exit_without_result_frame_is_an_error_and_resets_channel() {
+    let (link, counts, server) = fixture().await;
+    let err = snapshot(&link, "p", "missing-frame").await.unwrap_err();
+    assert!(err.to_string().contains("缺少采样结果帧"), "{err:#}");
+    assert!(link.monitor.details.channel.lock().await.is_none());
+    assert_eq!(
+        snapshot(&link, "p", "exit 0").await.unwrap().trim(),
+        "detail"
+    );
+    assert_eq!(counts.launches.load(Ordering::SeqCst), 2);
+    link.monitor.stop("p", false).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn detail_samples_reuse_one_channel_and_close_when_last_reader_leaves() {
+    let (link, counts, server) = fixture().await;
+    for n in 0..100 {
+        assert_eq!(
+            snapshot(&link, "p", &format!("echo detail-{n}"))
+                .await
+                .unwrap()
+                .trim(),
+            format!("sample {n}")
+        );
+    }
+    assert_eq!(counts.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.requests.load(Ordering::SeqCst), 100);
+    assert!(link.monitor.details.channel.lock().await.is_some());
+
+    link.monitor.stop("p", false).await;
+    assert!(link.monitor.details.channel.lock().await.is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn detail_output_uses_the_larger_snapshot_limit() {
+    let (link, _, server) = fixture().await;
+    let output = snapshot(&link, "p", "large").await.unwrap();
+    assert_eq!(output.len(), 2 * 1024 * 1024 + 128);
+    link.monitor.stop("p", false).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancelled_open_is_drained_before_a_following_request() {
     let (link, counts, server) = fixture().await;
     counts.delay_open.store(true, Ordering::SeqCst);
     let pending = tokio::spawn({
@@ -229,12 +305,19 @@ async fn cancelled_open_is_drained_without_launching_a_command() {
         counts.opening.notified().await;
         link.monitor.stop("p", true).await;
         assert!(pending.await.unwrap().is_err());
+        let retry = tokio::spawn({
+            let link = link.clone();
+            async move { overview(&link, "p", "true").await }
+        });
+        tokio::task::yield_now().await;
         counts.confirm.notify_one();
         counts.closed.notified().await;
+        assert_eq!(retry.await.unwrap().unwrap().trim(), "sample 0");
     })
     .await
     .unwrap();
-    assert_eq!(counts.launches.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.launches.load(Ordering::SeqCst), 1);
+    link.monitor.stop("p", true).await;
     server.abort();
 }
 
@@ -286,6 +369,32 @@ async fn openssh_monitor_lifecycle() {
         snapshot(&link, "p", "echo detail").await.unwrap().trim(),
         "detail"
     );
+    let mut detail_id = None;
+    let count_sshd =
+        "ps -eo comm= | awk '$1 == \"sshd\" || $1 == \"sshd-session\" {n++} END {print n+0}'";
+    let baseline = snapshot(&link, "p", count_sshd).await.unwrap();
+    let baseline: usize = baseline.trim().parse().unwrap();
+    assert!(baseline > 0, "OpenSSH session count must be measurable");
+    for _ in 0..100 {
+        let output = crate::server_stats::ports(&link, "p").await.unwrap();
+        assert!(output.contains("@@ports_mode ") && output.ends_with("@@end\n"));
+        let id = link
+            .monitor
+            .details
+            .channel
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .id();
+        assert_eq!(
+            *detail_id.get_or_insert(id),
+            id,
+            "port sampling must reuse one details channel"
+        );
+    }
+    let after = snapshot(&link, "p", count_sshd).await.unwrap();
+    assert_eq!(after.trim().parse::<usize>().unwrap(), baseline);
     // Two windows on one transport may each need longer than the old 12s cap.
     let (first, second) = tokio::join!(
         snapshot(&link, "p", "sleep 13; echo slow"),
@@ -318,6 +427,8 @@ async fn openssh_monitor_lifecycle() {
     tokio::time::sleep(IDLE + Duration::from_secs(1)).await;
     assert!(link.monitor.overview.channel.lock().await.is_none());
     assert!(link.monitor.overview.readers.lock().unwrap().is_empty());
+    assert!(link.monitor.details.channel.lock().await.is_none());
+    assert!(link.monitor.details.readers.lock().unwrap().is_empty());
     assert!(!link.is_closed());
     term.close().await.unwrap();
 }
