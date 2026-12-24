@@ -8,6 +8,10 @@
 
 const ZH = {
   view: {
+    wrap: "自动换行",
+    unfold: "点击展开",
+    expandAll: "全部展开",
+    collapseAll: "全部折叠",
     marker: {
       skipped: "{{count}} 条消息未显示（界面处理不过来时跳过）",
       reconnect: "重新连接（第 {{attempt}} 次）",
@@ -86,6 +90,10 @@ const ZH = {
 
 const EN: typeof ZH = {
   view: {
+    wrap: "Wrap lines",
+    unfold: "Click to expand",
+    expandAll: "Expand all",
+    collapseAll: "Collapse all",
     marker: {
       skipped: "{{count}} messages not shown (left out while the view was behind)",
       reconnect: "Reconnected (attempt {{attempt}})",

@@ -4,17 +4,17 @@
 // assertions, console). While a response arrives its status and headers show first, then the text of a text
 // body as it comes in, or the server-sent events in the message log; it can be stopped, and an
 // event stream can reconnect by itself. Bodies are fetched as raw bytes (`api_response_body`) and
-// decoded in the charset the backend detected; big ones only in part, with "save as".
+// decoded in the charset the backend detected; big ones only in part, with "save as". Body text is
+// a read-only editor (`BodyText.tsx`); wrapping its long lines is remembered on this computer.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, BookmarkPlus, CheckCircle2, Copy, Download, Loader2, RotateCw, Square, XCircle } from "lucide-react";
+import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronsDownUp, ChevronsUpDown, Copy, Download, Loader2, RotateCw, Square, WrapText, XCircle } from "lucide-react";
 import { apiBackend } from "../../services/apiBackend";
 import { backend } from "../../services/backend";
 import type { ApiLogEntry, ApiSendResult, ApiTestResult } from "../../types/api";
 import { filterLogs, liveLog, LOG_PHASES, testCounts, type LiveResponse } from "../../utils/apiLive";
 import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, headerValue, hexRows, jsonFilter, responseCookies, sniffImage, statusClass, type BodyKind } from "../../utils/apiResponse";
-import { JsonTree } from "../JsonTree";
-import { JsonView } from "../JsonView";
+import { BodyText, type FoldState } from "./BodyText";
 import { HeadersView } from "./HeadersView";
 import { MessageLog } from "./MessageLog";
 import { PerfView } from "./PerfView";
@@ -43,6 +43,16 @@ const VIEW_LIMIT = 4 * 1024 * 1024;
 const HEX_LIMIT = 64 * 1024;
 /** Characters shown in the raw view. */
 const RAW_LIMIT = 2 * 1024 * 1024;
+
+const WRAP_KEY = "nexterm.api.respWrap";
+
+function loadWrap(): boolean {
+  try {
+    return typeof localStorage === "undefined" || localStorage.getItem(WRAP_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 type Tab = "events" | "body" | "headers" | "cookies" | "performance" | "timeline" | "tests" | "assertions" | "console";
 type BodyView = "pretty" | "raw" | "preview" | "hex";
@@ -76,6 +86,9 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("");
   const [liveTab, setLiveTab] = useState<"body" | "headers">("body");
+  const [wrap, setWrap] = useState(loadWrap);
+  const [folds, setFolds] = useState<FoldState>("none");
+  const toggleFolds = useRef<(() => void) | null>(null);
   const summary = result?.summary;
   const contentType = headerValue(summary?.headers, "content-type");
   const events = live?.sse ? live : null;
@@ -121,6 +134,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
       return { error: String(e instanceof Error ? e.message : e) };
     }
   }, [parsed, filter]);
+  const pretty = useMemo(() => (parsed.ok ? JSON.stringify(parsed.value, null, 2) : ""), [parsed]);
   const imageUrl = useMemo(() => {
     if (kind !== "image" || !bytes) return null;
     const type = contentType?.split(";")[0].trim() || sniffImage(bytes) || "application/octet-stream";
@@ -177,6 +191,20 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     }
   };
 
+  const toggleWrap = () => {
+    setWrap(!wrap);
+    try {
+      localStorage.setItem(WRAP_KEY, wrap ? "0" : "1");
+    } catch {
+      // Not kept: no storage.
+    }
+  };
+  const wrapToggle = (
+    <button type="button" className={`btn-ghost btn-xs api-wrap-toggle ${wrap ? "active" : ""}`} title={t("api.view.wrap")} aria-label={t("api.view.wrap")} aria-pressed={wrap} onClick={toggleWrap}>
+      <WrapText size={13} />
+    </button>
+  );
+
   const reconnectToggle = sse && (
     <label className="api-sse-auto" title={t("api.view.sse.autoReconnectHint")}>
       <input type="checkbox" checked={sse.auto} onChange={(e) => sse.setAuto(e.target.checked)} /> {t("api.view.sse.autoReconnect")}
@@ -220,6 +248,12 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                   {k === "headers" && <span className="api-count">{live.headers.length}</span>}
                 </button>
               ))}
+              {liveTab === "body" && live.text && (
+                <>
+                  <span className="api-spacer" />
+                  {wrapToggle}
+                </>
+              )}
             </div>
             <div className="api-resp-body">
               {liveTab === "headers" ? (
@@ -232,7 +266,7 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                       <span>{t("api.view.live.cut", { size: formatBytes(LIVE_BODY_LIMIT) })}</span>
                     </div>
                   )}
-                  <LiveText text={live.text} />
+                  <LiveText text={live.text} wrap={wrap} />
                 </>
               ) : (
                 <div className="api-empty-hint">{live.received > 0 ? t("api.view.live.binary") : t("api.view.live.waiting")}</div>
@@ -275,7 +309,10 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
     );
   }
 
+  const foldLabel = t(folds === "folded" ? "api.view.expandAll" : "api.view.collapseAll");
   const bodyTabs: BodyView[] = ["pretty", "raw", "preview", "hex"];
+  // Images, the rendered page and the hex dump have no lines to wrap.
+  const wraps = view === "raw" || (view === "pretty" && kind !== "image" && kind !== "binary") || (view === "preview" && (kind === "xml" || kind === "text" || parsed.ok));
   const tabs: [Tab, string, number?][] = [];
   if (events?.events.length) tabs.push(["events", t("api.resp.tab.events"), events.eventCount]);
   tabs.push(
@@ -399,6 +436,12 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
             {tab === "body" && kind !== "empty" && (
               <>
                 <span className="api-spacer" />
+                {folds !== "none" && (
+                  <button type="button" className="btn-ghost btn-xs" title={foldLabel} aria-label={foldLabel} onClick={() => toggleFolds.current?.()}>
+                    {folds === "folded" ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
+                  </button>
+                )}
+                {wraps && wrapToggle}
                 <div className="api-seg">
                   {bodyTabs.map((v) => (
                     <button key={v} type="button" className={`btn-ghost btn-xs ${view === v ? "active" : ""}`} onClick={() => setView(v)}>
@@ -445,10 +488,10 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                           filtered.value === undefined ? (
                             <div className="api-muted">{t("api.resp.filterNone")}</div>
                           ) : (
-                            <JsonView value={filtered.value} className="api-json-tree" />
+                            <BodyText key="filtered" text={JSON.stringify(filtered.value, null, 2)} json wrap={wrap} onFolds={setFolds} toggleFolds={toggleFolds} />
                           )
                         ) : (
-                          <JsonTree value={parsed.value} openDepth={3} className="api-json-tree" />
+                          <BodyText key="all" text={pretty} json openDepth={3} wrap={wrap} onFolds={setFolds} toggleFolds={toggleFolds} />
                         )}
                       </div>
                     ) : kind === "image" ? (
@@ -456,22 +499,24 @@ export const ResponseView: React.FC<ResponseViewProps> = ({ result, sending, onC
                     ) : kind === "binary" ? (
                       <div className="api-empty-hint">{t("api.resp.binary")}</div>
                     ) : (
-                      <pre className="api-raw">{text.slice(0, RAW_LIMIT)}</pre>
+                      <BodyText text={text.slice(0, RAW_LIMIT)} wrap={wrap} />
                     )}
                   </>
                 )}
                 {bytes && kind !== "empty" && view === "raw" && (
-                  <pre className="api-raw">{kind === "binary" || kind === "image" ? decodeText(bytes.subarray(0, RAW_LIMIT), "latin1") : text.slice(0, RAW_LIMIT)}</pre>
+                  <BodyText key="raw" text={kind === "binary" || kind === "image" ? decodeText(bytes.subarray(0, RAW_LIMIT), "latin1") : text.slice(0, RAW_LIMIT)} wrap={wrap} />
                 )}
                 {bytes && kind !== "empty" && view === "preview" && (
                   <>
                     {kind === "image" && imageUrl ? (
                       <img className="api-image" src={imageUrl} alt="" />
-                    ) : kind === "html" || kind === "xml" || kind === "text" ? (
+                    ) : kind === "html" ? (
                       // No scripts, an opaque origin: the page cannot reach Nexterm.
-                      <iframe className="api-preview" sandbox="" srcDoc={kind === "html" ? text : `<pre style="white-space:pre-wrap">${escapeHtml(text)}</pre>`} title="preview" />
+                      <iframe className="api-preview" sandbox="" srcDoc={text} title="preview" />
+                    ) : kind === "xml" || kind === "text" ? (
+                      <BodyText text={text.slice(0, RAW_LIMIT)} wrap={wrap} />
                     ) : parsed.ok ? (
-                      <JsonView value={parsed.value} className="api-json-tree" />
+                      <BodyText text={pretty} json wrap={wrap} />
                     ) : (
                       <div className="api-empty-hint">{t("api.resp.noPreview")}</div>
                     )}
@@ -624,7 +669,7 @@ const TestRow: React.FC<{ name: string; passed: boolean; error?: string; mono?: 
  * Body text as it arrives: only what is new is appended (a text node per update, not the whole
  * text again), and the view follows the end unless the user scrolled up.
  */
-const LiveText: React.FC<{ text: string }> = ({ text }) => {
+const LiveText: React.FC<{ text: string; wrap: boolean }> = ({ text, wrap }) => {
   const box = useRef<HTMLDivElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   const shown = useRef(0);
@@ -651,7 +696,7 @@ const LiveText: React.FC<{ text: string }> = ({ text }) => {
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       }}
     >
-      <pre ref={pre} className="api-raw" />
+      <pre ref={pre} className={`api-raw ${wrap ? "" : "api-nowrap"}`} />
     </div>
   );
 };
@@ -665,7 +710,3 @@ const Countdown: React.FC<{ at: number; render: (seconds: number) => string }> =
   }, [at]);
   return <span>{render(Math.max(0, Math.ceil((at - now) / 1000)))}</span>;
 };
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}

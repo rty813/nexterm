@@ -1389,6 +1389,27 @@ select.api-kv-input {
   word-break: break-all;
   user-select: text;
 }
+.api-raw.api-nowrap {
+  white-space: pre;
+  word-break: normal;
+}
+/* Long tokens (URLs, base64) break where the line ends instead of moving to a line of their own. */
+.api-resp-code .cm-content.cm-lineWrapping {
+  word-break: break-all;
+}
+.api-resp-code {
+  border-top: none;
+}
+.api-json > .api-resp-code {
+  border-top: 1px solid var(--border-subtle);
+}
+.api-wrap-toggle {
+  margin-right: 4px;
+}
+.api-wrap-toggle.active {
+  background: var(--bg-selected);
+  color: var(--fg-strong);
+}
 .api-image {
   max-width: 100%;
   max-height: 100%;
