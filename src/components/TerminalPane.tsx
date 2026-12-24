@@ -1325,11 +1325,13 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wideAmbiguous]);
 
+  // Also on every reconnect: the clicked button goes away with its banner and leaves the focus on
+  // the page body (issue #47).
   useEffect(() => {
     if (isActive && !awaitingPassword && !searchOpen) {
       xtermRef.current?.focus();
     }
-  }, [isActive, awaitingPassword, searchOpen]);
+  }, [isActive, awaitingPassword, searchOpen, leaf.reconnectCount]);
 
   // Through a node whose owner has to allow the connection first.
   const nodeStatus = useNodeStore().status;
