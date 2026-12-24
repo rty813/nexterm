@@ -98,9 +98,14 @@ export function moveFocus(p: CellPos, key: string, rows: number, cols: number, p
   }
 }
 
-/** The selected block as tab-separated text, with a header line when asked. */
+/** The selected block as tab-separated text, with a header line when asked.
+ * A single cell is its exact text: quoting is only needed to separate cells. */
 export function selectionTsv(s: Selection, columns: DbColumn[], rowAt: (i: number) => Cell[], header: boolean, nullText = "NULL"): string {
   const b = selectionBounds(s);
+  if (!header && b.r0 === b.r1 && b.c0 === b.c1) {
+    const v = rowAt(b.r0)[b.c0] ?? null;
+    return v === null ? nullText : cellFullText(v);
+  }
   const lines: string[] = [];
   if (header) lines.push(columns.slice(b.c0, b.c1 + 1).map((c) => cellCopyText(c.name)).join("\t"));
   for (let r = b.r0; r <= b.r1; r++) {
@@ -116,6 +121,22 @@ export function selectionTsv(s: Selection, columns: DbColumn[], rowAt: (i: numbe
 export interface GridClipboard {
   paste: string;
   html?: string;
+  /** Set when the text is one cell's exact value, not TSV. */
+  cell?: string;
+}
+
+/** A complete JSON object or array is one value, even over several lines: values are
+ * copied without quotes, edited elsewhere and pasted back. One final line break is
+ * dropped, as for TSV. Concatenated documents (one per row) are not valid JSON. */
+function jsonDocument(text: string): string | undefined {
+  if (!/^\s*[[{]/.test(text)) return undefined;
+  const doc = text.replace(/^\uFEFF/, "").replace(/(\r\n|\r|\n)$/, "");
+  try {
+    JSON.parse(doc);
+    return doc;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Keep the TSV usable outside the app. A second format distinguishes SQL NULL
@@ -125,7 +146,9 @@ export function gridClipboard(columns: DbColumn[], rows: Cell[][], header: boole
   if (!columns.length || !rows.length || rows.some((row) => row.some(isCut))) return null;
   const s = { anchor: { row: 0, col: 0 }, focus: { row: rows.length - 1, col: columns.length - 1 } };
   const paste = selectionTsv(s, columns, (i) => rows[i], header);
-  if (paste && !rows.some((row) => row.includes(null))) return { paste };
+  if (paste && !rows.some((row) => row.includes(null))) {
+    return !header && rows.length === 1 && columns.length === 1 ? { paste, cell: paste } : { paste };
+  }
   const data = header ? [columns.map((c) => c.name), ...rows] : rows;
   const mask = data.map((row) => row.map((v) => v === null ? "1" : "0").join("")).join("");
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -156,7 +179,10 @@ export function planGridEdit(sel: Selection, input: GridInput, rowCount: number,
   let selection = sel;
   let matrix: (string | null)[][] | undefined;
   let scalar = "fill" in input ? input.fill : "";
-  if ("paste" in input) {
+  const cell = "paste" in input ? input.cell ?? jsonDocument(input.paste) : undefined;
+  if (cell !== undefined) {
+    scalar = cell;
+  } else if ("paste" in input) {
     // Never insert clipboard HTML into the DOM. Only use its mask for matching
     // cells of the same TSV block, never infer types from previously copied text.
     const mask = input.html?.match(/<table\s+data-nexterm-nulls="([01]+)"/i)?.[1];

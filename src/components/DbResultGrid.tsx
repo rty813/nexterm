@@ -35,7 +35,7 @@ import {
   type Selection,
 } from "../utils/dbGrid";
 import { backend } from "../services/backend";
-import { readGridClipboard, writeGridClipboard } from "../services/dbClipboard";
+import { readGridClipboard, withCopiedCell, writeGridClipboard } from "../services/dbClipboard";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 
 export interface GridRowState {
@@ -979,7 +979,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         e.preventDefault();
         const paste = e.clipboardData.getData("text/plain");
         const html = !paste || paste.includes("NULL") ? e.clipboardData.getData("text/html") : undefined;
-        void applyBatch(sel, { paste, html });
+        void applyBatch(sel, withCopiedCell({ paste, html }));
       }} onScroll={(e) => {
         const el = e.currentTarget;
         if (card) hideCard(0);
