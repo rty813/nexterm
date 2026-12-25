@@ -2,7 +2,7 @@
 # does not move; shared crates live in crates/ (see docs/design/remote-node.zh-CN.md).
 [workspace]
 members = ["crates/*"]
-exclude = ["vendor/vnc-rs", "vendor/ironrdp-rdpsnd-native"]
+exclude = ["vendor/vnc-rs", "vendor/ironrdp-pdu", "vendor/ironrdp-rdpsnd-native"]
 resolver = "2"
 
 [package]
@@ -104,6 +104,8 @@ webview2-com = "0.39"
 debug = false
 
 [patch.crates-io]
+# Accept the 511-bit licensing keys of xrdp 0.9 and similar gateways.
+ironrdp-pdu = { path = "vendor/ironrdp-pdu" }
 # Independent local and server gain in each RDP window, without changing the process mixer.
 ironrdp-rdpsnd-native = { path = "vendor/ironrdp-rdpsnd-native" }
 # Patched from vnc-rs 0.6.1: adds Extended Clipboard (UTF-8) and fixes Latin-1 decoding.

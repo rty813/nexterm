@@ -256,3 +256,51 @@ export function jsonFilter(value: unknown, expr: string): unknown {
   }
   return many ? cur : cur[0];
 }
+
+/** Position after the string that opens at `i` (its opening quote). */
+function skipString(text: string, i: number): number {
+  for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+  return i + 1;
+}
+
+/** What to fold of a JSON text: the inside of every object and array at `openDepth` (the document is 0); empty ones stay. */
+export function jsonFolds(text: string, openDepth: number): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; ) {
+    const c = text[i];
+    if (c === '"') {
+      i = skipString(text, i);
+      continue;
+    }
+    if (c === "{" || c === "[") {
+      if (depth === openDepth) from = i + 1;
+      depth++;
+    } else if (c === "}" || c === "]") {
+      depth--;
+      if (depth === openDepth && i > from) out.push({ from, to: i });
+    }
+    i++;
+  }
+  return out;
+}
+
+/** Number of fields or items in the inside of an object or array (`"a": 1, "b": [2, 3]` is 2). */
+export function jsonEntryCount(inside: string): number {
+  if (!inside.trim()) return 0;
+  let depth = 0;
+  let n = 1;
+  for (let i = 0; i < inside.length; ) {
+    const c = inside[i];
+    if (c === '"') {
+      i = skipString(inside, i);
+      continue;
+    }
+    if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") depth--;
+    else if (c === "," && depth === 0) n++;
+    i++;
+  }
+  return n;
+}

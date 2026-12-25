@@ -46,6 +46,9 @@ const theme = EditorView.theme({
   "&": { height: "100%", fontSize: "12.5px", backgroundColor: "var(--api-editor-bg, var(--bg-canvas))", color: "var(--fg-primary)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--fg-strong)" },
+  // drawSelection() paints the caret itself, black unless told otherwise.
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--fg-strong)" },
+  ".cm-foldPlaceholder": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--fg-muted)", padding: "0 4px" },
   ".cm-gutters": { backgroundColor: "var(--api-gutter-bg, var(--bg-surface))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
   ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
   ".cm-activeLineGutter": { backgroundColor: "var(--bg-hover)" },
@@ -141,15 +144,18 @@ export interface CodeEditorProps {
   varCompletionVia?: (source: CompletionSource) => Extension;
   /** Another completion next to `{{var}}` (e.g. fields of a gRPC message from its schema). */
   completion?: CompletionSource;
+  /** The editor was created with its first text (e.g. to fold parts of it). */
+  onCreate?: (view: EditorView) => void;
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className, extensions, varCompletionVia, completion }) => {
+export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, language, readOnly, placeholder, vars, lineNumbers: numbers = true, wrap = true, className, extensions, varCompletionVia, completion, onCreate }) => {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langSlot = useRef(new Compartment());
   const roSlot = useRef(new Compartment());
   const varSlot = useRef(new Compartment());
   const extSlot = useRef(new Compartment());
+  const wrapSlot = useRef(new Compartment());
   const cb = useRef(onChange);
   cb.current = onChange;
 
@@ -178,7 +184,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         theme,
-        wrap ? EditorView.lineWrapping : [],
+        wrapSlot.current.of(wrap ? EditorView.lineWrapping : []),
         cmPlaceholder(placeholder ?? ""),
         langSlot.current.of(languageOf(language)),
         roSlot.current.of(EditorState.readOnly.of(Boolean(readOnly))),
@@ -191,6 +197,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
     });
     const v = new EditorView({ state, parent: host.current });
     view.current = v;
+    onCreate?.(v);
     return () => {
       v.destroy();
       view.current = null;
@@ -205,6 +212,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
   useEffect(() => {
     view.current?.dispatch({ effects: roSlot.current.reconfigure(EditorState.readOnly.of(Boolean(readOnly))) });
   }, [readOnly]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: wrapSlot.current.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [wrap]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: varSlot.current.reconfigure(varExtensions()) });

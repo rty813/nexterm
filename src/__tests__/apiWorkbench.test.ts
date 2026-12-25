@@ -6,7 +6,7 @@ import { paramsFromUrl, parseQuery, pathParamNames, splitUrl, stringifyQuery, ur
 import { applyVarCompletion, buildVarIndex, completeVars, DYNAMIC_NAMES, lookupVar, tokenizeVars, varQueryAt } from "../utils/apiVars";
 import { authFields, authForKind, authKind, inheritedAuth } from "../utils/apiAuth";
 import { activeBody, addVariant, bodyMode, collectionAbsolute, collectionRelative, removeVariant, selectVariant, switchBodyMode, withActiveBody, type BodyVariant } from "../utils/apiBody";
-import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonFilter, parseSetCookie, responseCookies, statusClass } from "../utils/apiResponse";
+import { bodyKind, charsetOf, decodeText, formatBytes, formatMs, hexRows, jsonEntryCount, jsonFilter, jsonFolds, parseSetCookie, responseCookies, statusClass } from "../utils/apiResponse";
 import { dropPositionAt, dropTarget, filterTree, findNode, folderChain, parentPath, remapPath } from "../utils/apiTree";
 import type { ApiScopeVars, ApiTreeNode } from "../types/api";
 import { actionRows, actionsFromRows, makeExample, typedValue, withScript, withTypedValue } from "../utils/apiDoc";
@@ -430,5 +430,29 @@ describe("api routes", () => {
     });
     expect(routePatch({ kind: "session" }, s)).toBeNull();
     expect(routePatch({ kind: "node", id: "1" }, {})).toEqual({ via: undefined, node: "1", proxy: undefined, jumpHost: undefined });
+  });
+});
+
+describe("folding of JSON bodies", () => {
+  const folded = (value: unknown, depth: number) => {
+    const text = JSON.stringify(value, null, 2);
+    return jsonFolds(text, depth).map((r) => ({ open: text[r.from - 1], close: text[r.to], count: jsonEntryCount(text.slice(r.from, r.to)) }));
+  };
+
+  it("folds what lies at the given level, not deeper and not empty", () => {
+    const value = { a: { x: 1, y: [1, 2] }, b: [], c: {}, d: [1, [2], { z: 0 }] };
+    expect(folded(value, 0)).toEqual([{ open: "{", close: "}", count: 4 }]);
+    expect(folded(value, 1)).toEqual([
+      { open: "{", close: "}", count: 2 },
+      { open: "[", close: "]", count: 3 },
+    ]);
+    expect(folded(value, 5)).toEqual([]);
+    expect(folded("text", 0)).toEqual([]);
+  });
+
+  it("is not misled by brackets, commas and quotes in strings", () => {
+    expect(folded({ "k{[": ['],"', "\\", "}, {"], n: null }, 1)).toEqual([{ open: "[", close: "]", count: 3 }]);
+    expect(jsonEntryCount(' "a,b": 1 ')).toBe(1);
+    expect(jsonEntryCount("\n  ")).toBe(0);
   });
 });

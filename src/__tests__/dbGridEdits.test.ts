@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Cell, DbColumn, ResultSet } from "../types/db";
 import { addInsert, editCount, emptyEdits, setCell, setCells, toggleDelete, toRowEdits } from "../utils/dbEdits";
+import { withCopiedCell, writeGridClipboard } from "../services/dbClipboard";
 import { gridClipboard, planGridEdit, selectionTsv, type GridInput, type Selection } from "../utils/dbGrid";
 
 const columns: DbColumn[] = [
@@ -83,6 +84,8 @@ describe("selection fill and clipboard matrices", () => {
 });
 
 describe("SQL grid copy and paste", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("preserves SQL NULLs alongside literal NULL and empty strings", () => {
     const data = gridClipboard([columns[3], columns[1]], [[null, "NULL"], ["", null]], false)!;
     expect(data.paste).toBe("NULL\tNULL\r\n\tNULL");
@@ -114,6 +117,35 @@ describe("SQL grid copy and paste", () => {
     const data = gridClipboard([columns[3]], [["a"], [""], ["b"]], false)!;
     expect(data.paste).toBe("a\r\n\r\nb");
     expect(plan(sel(0, 0), data).batch.values).toEqual([["a"], [""], ["b"]]);
+  });
+
+  it("copies one cell verbatim and pastes it, or edited JSON, back into one cell", async () => {
+    const json = '[\n {\n  "id": 1,\n  "content": ""\n }\n]';
+    const copied = gridClipboard([columns[3]], [[json]], false)!;
+    expect(copied.paste).toBe(json);
+    expect(plan(sel(0, 0), { paste: json }).batch.values).toEqual([[json]]);
+    expect(plan(sel(0, 0, 1), { paste: `${json}\r\n` }).batch.values).toEqual([[json], [json]]);
+    // Several documents are still one per row, and blocks keep their quoting.
+    expect(plan(sel(0, 0), { paste: '{"a":1}\n{"a":2}' }).batch.values).toEqual([['{"a":1}'], ['{"a":2}']]);
+    const block = gridClipboard([columns[3]], [[json], ["x"]], false)!;
+    expect(block.paste.startsWith('"[')).toBe(true);
+    expect(plan(sel(0, 0), block).batch.values).toEqual([[json], ["x"]]);
+
+    vi.stubGlobal("navigator", { clipboard: { writeText: async () => undefined } });
+    for (const text of ["a\tb\r\nc", '"quoted"', "line\n"]) {
+      const data = gridClipboard([columns[3]], [[text]], false)!;
+      expect(data.paste).toBe(text);
+      await writeGridClipboard(data);
+      const pasted = withCopiedCell({ paste: text.replace(/\r\n/g, "\n") });
+      expect(plan(sel(0, 0), pasted).batch.values).toEqual([[text]]);
+    }
+    // SQL NULL copied in another window after a literal "NULL" here is still NULL.
+    await writeGridClipboard(gridClipboard([columns[3]], [["NULL"]], false)!);
+    const sqlNull = gridClipboard([columns[3]], [[null]], false)!;
+    expect(plan(sel(0, 0), withCopiedCell(sqlNull)).batch.values).toEqual([[null]]);
+    // Copying a block forgets the cell.
+    await writeGridClipboard(gridClipboard([columns[3]], [["line"], ["b"]], false)!);
+    expect(withCopiedCell({ paste: "NULL" }).cell).toBeUndefined();
   });
 
   it("round trips binary values through the target column parser", () => {
