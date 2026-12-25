@@ -1,0 +1,123 @@
+[package]
+edition = "2024"
+rust-version = "1.94"
+name = "ironrdp-pdu"
+version = "0.12.0"
+authors = [
+    "Devolutions Inc. <infos@devolutions.net>",
+    "Teleport <goteleport.com>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "RDP PDU encoding and decoding"
+homepage = "https://github.com/Devolutions/IronRDP"
+readme = "README.md"
+keywords = [
+    "rdp",
+    "remote-desktop",
+    "network",
+    "client",
+    "protocol",
+]
+categories = ["network-programming"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Devolutions/IronRDP"
+resolver = "2"
+
+[features]
+alloc = [
+    "ironrdp-core/alloc",
+    "ironrdp-error/alloc",
+]
+arbitrary = [
+    "alloc",
+    "dep:arbitrary",
+    "bitflags/arbitrary",
+    "ironrdp-str/arbitrary",
+]
+default = []
+qoi = []
+qoiz = ["qoi"]
+std = [
+    "alloc",
+    "ironrdp-error/std",
+    "ironrdp-core/std",
+]
+
+[lib]
+name = "ironrdp_pdu"
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[dependencies.arbitrary]
+version = "1"
+features = ["derive"]
+optional = true
+
+[dependencies.bit_field]
+version = "0.10"
+
+[dependencies.bitflags]
+version = "2.11"
+
+[dependencies.byteorder]
+version = "1.5"
+
+[dependencies.der-parser]
+version = "10.0"
+
+[dependencies.hmac]
+version = "0.12"
+default-features = false
+
+[dependencies.ironrdp-core]
+version = "0.3.1"
+features = ["std"]
+
+[dependencies.ironrdp-error]
+version = "0.2.1"
+
+[dependencies.ironrdp-str]
+version = "0.2.2"
+features = ["alloc"]
+default-features = false
+
+[dependencies.md5]
+version = "0.10"
+package = "md-5"
+
+[dependencies.num-bigint]
+version = "0.4.2"
+
+[dependencies.num-derive]
+version = "0.5"
+
+[dependencies.num-integer]
+version = "0.1"
+
+[dependencies.num-traits]
+version = "0.2"
+
+[dependencies.pkcs1]
+version = "0.8"
+features = ["std"]
+
+[dependencies.sha1]
+version = "0.11"
+
+[dependencies.tap]
+version = "1.0.1"
+
+[dependencies.x509-cert]
+version = "0.3"
+features = ["std"]
+default-features = false
+
+[dependencies.zeroize]
+version = "1.8"
+features = ["derive"]

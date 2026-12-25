@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
-use ironrdp_cliprdr::backend::{ClipboardMessage, CliprdrBackendFactory};
+use ironrdp_cliprdr::backend::ClipboardMessage;
 use ironrdp_connector::connection_activation::ConnectionActivationState;
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::{ConnectionResult, ConnectorResult, Credentials, DesktopSize, ServerName};
@@ -40,6 +40,7 @@ use super::console::Launch;
 use super::frame::{Rect, Region};
 use super::{certs, keymap, Control, InputEvent, PaneSize, Priority, SessionCtx, SyncStream};
 
+mod clipboard;
 mod graphics;
 mod priority;
 
@@ -124,10 +125,13 @@ pub(super) async fn run(ctx: &mut SessionCtx, rx: UnboundedReceiver<Control>) ->
 pub(super) async fn run_with(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control>, mut share: Option<super::node::Share>) -> Result<()> {
     let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<priority::ClipboardEvent>();
     #[cfg(windows)]
-    let clipboard = if ctx.desktop.clipboard {
+    let clipboard: Option<clipboard::Backends> = if ctx.desktop.clipboard {
         let priority = ctx.session.node_desktop().then(|| ctx.local_priority());
         match clip::start(clip_tx.clone(), ctx.desktop.clipboard_files, priority) {
-            Ok(c) => Some(c),
+            Ok(c) => {
+                let c = std::sync::Mutex::new(c);
+                Some(std::sync::Arc::new(move || super::lock(&c).factory.build_cliprdr_backend()))
+            }
             Err(err) => {
                 eprintln!("[rdp] clipboard unavailable: {err:#}");
                 None
@@ -136,6 +140,8 @@ pub(super) async fn run_with(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control
     } else {
         None
     };
+    #[cfg(not(windows))]
+    let clipboard: Option<clipboard::Backends> = None;
     drop(clip_tx);
 
     let mut requested = PaneSize {
@@ -155,16 +161,10 @@ pub(super) async fn run_with(ctx: &SessionCtx, mut rx: UnboundedReceiver<Control
             let (stream, guard) = super::open_stream(ctx).await?;
             (stream, guard, None, None, None)
         };
-        // Borrowed only while building (the factory is not Sync, so no reference may live
-        // across an await).
-        #[cfg(windows)]
-        let factory = clipboard.as_ref().map(|c| c.factory.as_ref());
-        #[cfg(not(windows))]
-        let factory = None;
         // A new login starts without a console.
         ctx.console.stop();
         let channels = Channels {
-            clipboard: factory,
+            clipboard: clipboard.clone(),
             console: &ctx.console,
             metrics: ctx.metrics(),
             volume: super::lock(&ctx.live).volume.new_login(),
@@ -219,7 +219,7 @@ fn may_be_ms_account(ctx: &SessionCtx, error: &str) -> bool {
 
 struct Channels<'a> {
     volume: super::audio::PlaybackVolume,
-    clipboard: Option<&'a (dyn CliprdrBackendFactory + Send)>,
+    clipboard: Option<clipboard::Backends>,
     console: &'a super::console::Projection,
     metrics: &'a std::sync::Arc<super::metrics::Metrics>,
 }
@@ -353,8 +353,8 @@ fn build_connector(
         Box::new(ironrdp_rdpsnd::client::NoopRdpsndBackend)
     };
     connector.attach_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(audio));
-    if let Some(factory) = clipboard {
-        connector.attach_static_channel(ironrdp_cliprdr::Cliprdr::new(factory.build_cliprdr_backend()));
+    if let Some(backends) = clipboard {
+        connector.attach_static_channel(clipboard::Clipboard::new(backends));
     }
     connector
 }
@@ -692,8 +692,8 @@ async fn active(
             _ = timeouts.tick() => {
                 ctx.console.expire();
                 // Expires file locks and stalled file transfers.
-                match stage.get_svc_processor_mut::<ironrdp_cliprdr::CliprdrClient>() {
-                    Some(clip) => match clip.drive_timeouts().map(|m| stage.process_svc_processor_messages(m)) {
+                match stage.get_svc_processor_mut::<clipboard::Clipboard>() {
+                    Some(clip) => match clip.channel.drive_timeouts().map(|m| clipboard_frame(&stage, m)) {
                         Ok(Ok(frame)) if !frame.is_empty() => vec![ActiveStageOutput::ResponseFrame(frame)],
                         Ok(Err(err)) => {
                             eprintln!("[rdp] clipboard: {}", chain(&err));
@@ -817,17 +817,33 @@ async fn active(
     }
 }
 
+/// IronRDP types its clipboard messages after its own channel, ours is registered as the wrapper.
+fn clipboard_frame(
+    stage: &ActiveStage,
+    messages: ironrdp_cliprdr::CliprdrSvcMessages<ironrdp_cliprdr::Client>,
+) -> ironrdp_session::SessionResult<Vec<u8>> {
+    let messages: Vec<ironrdp_svc::SvcMessage> = messages.into();
+    stage.process_svc_processor_messages::<clipboard::Clipboard>(messages.into())
+}
+
 /// One message from the clipboard thread. A clipboard operation that fails (the channel not
 /// ready yet, a server that did not negotiate file streams, ...) is logged; the session goes on.
 fn clipboard_message(stage: &mut ActiveStage, message: ClipboardMessage) -> Vec<ActiveStageOutput> {
-    let Some(clip) = stage.get_svc_processor_mut::<ironrdp_cliprdr::CliprdrClient>() else {
+    let Some(clipboard) = stage.get_svc_processor_mut::<clipboard::Clipboard>() else {
         return Vec::new();
     };
+    let clip = &mut clipboard.channel;
     let messages = match message {
         ClipboardMessage::SendInitiateCopy(formats) => clip.initiate_copy(&formats),
         ClipboardMessage::SendInitiateFileCopy(files) => clip.initiate_file_copy(files),
         ClipboardMessage::SendFormatData(response) => clip.submit_format_data(response),
-        ClipboardMessage::SendInitiatePaste(format) => clip.initiate_paste(format),
+        ClipboardMessage::SendInitiatePaste(format) => {
+            let sent = clip.initiate_paste(format);
+            if sent.is_err() {
+                clipboard.fail_paste();
+            }
+            sent
+        }
         ClipboardMessage::SendFileContentsRequest(request) => clip.request_file_contents(request),
         ClipboardMessage::SendFileContentsResponse(response) => clip.submit_file_contents(response),
         ClipboardMessage::Error(err) => {
@@ -839,7 +855,7 @@ fn clipboard_message(stage: &mut ActiveStage, message: ClipboardMessage) -> Vec<
     };
     let frame = messages
         .map_err(|e| chain(&e))
-        .and_then(|messages| stage.process_svc_processor_messages(messages).map_err(|e| chain(&e)));
+        .and_then(|messages| clipboard_frame(stage, messages).map_err(|e| chain(&e)));
     match frame {
         Ok(frame) if !frame.is_empty() => vec![ActiveStageOutput::ResponseFrame(frame)],
         Ok(_) => Vec::new(),
@@ -1113,6 +1129,89 @@ mod tests {
             if username.is_empty() && password.is_empty()));
     }
 
+    /// xrdp 0.9 and gateways like it declare a 512-bit licensing key whose modulus has 511
+    /// significant bits (issue #40). Shorter keys stay refused, also when zeros pad them to 64 bytes.
+    #[test]
+    fn legacy_security_accepts_511_bit_keys_but_not_shorter_ones() {
+        use ironrdp_connector::{LicenseExchangeSequence, LicenseRng, Sequence};
+        use ironrdp_pdu::mcs::{SendDataIndication, SendDataRequest};
+        use ironrdp_pdu::rdp::server_license::{cert::CertificateType, LicensePdu};
+        use ironrdp_pdu::x224::X224;
+
+        #[derive(Debug)]
+        struct Fixed;
+        impl LicenseRng for Fixed {
+            fn fill_secrets(&self, random: &mut [u8; 32], premaster: &mut [u8; 48]) {
+                random.fill(1);
+                *premaster = std::array::from_fn(|i| i as u8);
+            }
+        }
+        #[derive(Debug)]
+        struct NoCache;
+        impl ironrdp_connector::LicenseCache for NoCache {
+            fn get_license(&self, _: ironrdp_pdu::rdp::server_license::LicenseInformation) -> ConnectorResult<Option<Vec<u8>>> {
+                Ok(None)
+            }
+            fn store_license(&self, _: ironrdp_pdu::rdp::server_license::LicenseInformation) -> ConnectorResult<()> {
+                Ok(())
+            }
+        }
+        // The Server License Request of xrdp 0.9.24 (`g_lic1` in libxrdp/xrdp_sec.c).
+        let request = include_bytes!("rdp/xrdp_license_request.pdu");
+        let answer = |user_data: Vec<u8>| {
+            let input = ironrdp_core::encode_vec(&X224(SendDataIndication {
+                initiator_id: 1002, channel_id: 1003, user_data: user_data.into(),
+            })).unwrap();
+            let mut licensing = LicenseExchangeSequence::new(1003, String::new(), None, [0; 4], std::sync::Arc::new(NoCache));
+            licensing.rng = std::sync::Arc::new(Fixed);
+            let mut out = WriteBuf::new();
+            licensing.step(&input, None, &mut out).map_err(|e| chain(&e))?;
+            let sent: X224<SendDataRequest<'_>> = ironrdp_core::decode(out.filled()).unwrap();
+            match ironrdp_core::decode(&sent.0.user_data).unwrap() {
+                LicensePdu::ClientNewLicenseRequest(pdu) => Ok::<_, String>(pdu.encrypted_premaster_secret),
+                other => panic!("unexpected answer {other:?}"),
+            }
+        };
+
+        // Both ciphertexts are message^e mod n, computed outside this code. Licensing adds the padding itself.
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(&answer(request.to_vec()).unwrap()), concat!(
+            "b0a582a76bc64197fb26f81a139b26669d0c95da8ad0e80207c5224b0f22cb1c",
+            "ca70842616f5dd54ffd6a50d14d974cf20f24d2d1fcec613fdfca4cffa53fe44",
+            "0000000000000000",
+        ));
+        let with_key = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut pdu: LicensePdu = ironrdp_core::decode(request).unwrap();
+            let LicensePdu::ServerLicenseRequest(license) = &mut pdu else { panic!() };
+            let CertificateType::Proprietary(cert) = &mut license.server_certificate.as_mut().unwrap().certificate else { panic!() };
+            edit(&mut cert.public_key.modulus);
+            let key = cert.public_key.clone();
+            (ironrdp_core::encode_vec(&pdu).unwrap(), key)
+        };
+        // The Security Exchange encrypts the client random with the same kind of key.
+        let random: [u8; 32] = std::array::from_fn(|i| i as u8);
+        assert_eq!(hex(&with_key(&|_| ()).1.encrypt_client_random(&random).unwrap()), concat!(
+            "2de9aa4a7b7406a260712aa1b6e1cca456cefbab49093fe9001a3c0493099ed1",
+            "f3674484fcbb4256f8be90e96ecb65710f654578524699b45569f1cb7b97655d",
+        ));
+
+        // The width stays 64 bytes; only the top byte, and so the number of significant bits, changes.
+        for (top, accepted) in [(0xff, true), (0x7f, true), (0x3f, false), (0, false)] {
+            let (pdu, key) = with_key(&|modulus| {
+                modulus[..63].fill(0xff);
+                modulus[63] = top;
+            });
+            assert_eq!(key.encrypt_client_random(&random).is_ok(), accepted, "{top:#x}");
+            match answer(pdu) {
+                Ok(_) => assert!(accepted, "{top:#x}"),
+                Err(error) => {
+                    assert!(!accepted, "{error}");
+                    assert!(hint(&error).unwrap().contains("授权证书"), "{error}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn profile_controls_server_preferences_without_touching_depth_or_node_negotiation() {
         use ironrdp_pdu::gcc::ConnectionType;
@@ -1298,7 +1397,7 @@ mod tests {
         assert!(hint(wrong).unwrap().contains("密码错误"));
         assert!(hint("CredSSP").unwrap().contains("NLA"));
         assert!(hint("server only supports Standard RDP Security").unwrap().contains("安全模式"));
-        assert!(hint("[ClientNewLicenseRequest] IO error: RSA public key modulus is shorter than 512 bits")
+        assert!(hint("[ClientNewLicenseRequest] IO error: RSA public key modulus is shorter than 511 bits")
             .unwrap().contains("授权证书"));
         assert!(hint("read frame: connection reset").is_none());
         assert!(hint("CredSSP: InvalidToken: x; status is NSTATUS code 0x80090302").unwrap().contains("MicrosoftAccount"));
