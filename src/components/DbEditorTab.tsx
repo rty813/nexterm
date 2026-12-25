@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { AlignLeft, Download, FileInput, FolderOpen, History, Pin, Play, PlayCircle, Save, SaveAll, Square, Trash2, X } from "lucide-react";
 import { db } from "../services/db";
-import { fileName, savePath } from "../utils/dbFile";
+import { fileName, type Draft } from "../utils/dbFile";
+import { useDbFile } from "../services/useDbFile";
 import { backend } from "../services/backend";
 import type { DbInfo, QueryEvent, ResultSet, StmtInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
@@ -47,12 +48,12 @@ interface Props {
   databases: string[];
   initialDatabase: string;
   initialSchema: string;
-  initialSql: string;
+  initialDraft: Draft;
   visible: boolean;
   onToast: (msg: string) => void;
   /** Text or an open transaction (closing the tab asks). */
   onDirty: (dirty: boolean) => void;
-  onSqlChange: (sql: string) => void;
+  onDraftChange: (draft: Draft) => void;
   onTitle: (title: string) => void;
   /** A statement changed the schema (the object tree reloads). */
   onSchemaChange: () => void;
@@ -68,13 +69,20 @@ function editorLanguage(engine: DbEngine, variant: string): EditorLanguage {
 
 /** A SQL editor with its own connection: statements, results, history, transactions. */
 export const DbEditorTab: React.FC<Props> = ({
-  paneId, tabId, sessionId, info, databases, initialDatabase, initialSchema, initialSql, visible, onToast, onDirty, onSqlChange, onTitle, onSchemaChange, reloadKey, onOpenTable,
+  paneId, tabId, sessionId, info, databases, initialDatabase, initialSchema, initialDraft, visible, onToast, onDirty, onDraftChange, onTitle, onSchemaChange, reloadKey, onOpenTable,
 }) => {
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
-  const [sql, setSql] = useState(initialSql);
-  /** The file opened or last saved to; plain Save writes back to it without asking. */
-  const [filePath, setFilePath] = useState<string | null>(null);
+  const { text: sql, setText: setSql, filePath, openFile, saveFile, saveAsFile } = useDbFile({
+    initial: initialDraft,
+    onChange: onDraftChange,
+    onToast,
+    openTitle: t("db.file.open"),
+    openExtensions: ["sql", "txt"],
+    saveTitle: t("db.file.save"),
+    defaultName: "query.sql",
+    saveFilter: { name: "SQL", extensions: ["sql"] },
+  });
   const [database, setDatabase] = useState(initialDatabase || info.database);
   const [schema] = useState(initialSchema);
   /** Statements of the latest run (the "messages" tab). */
@@ -105,9 +113,6 @@ export const DbEditorTab: React.FC<Props> = ({
   useEffect(() => {
     onDirty(inTx);
   }, [inTx, onDirty]);
-  useEffect(() => {
-    onSqlChange(sql);
-  }, [sql, onSqlChange]);
   useEffect(() => {
     onTitle(filePath ? `${database} · ${fileName(filePath)}` : database);
   }, [database, filePath, onTitle]);
@@ -261,40 +266,6 @@ export const DbEditorTab: React.FC<Props> = ({
     } catch (e) {
       onToast(t("db.formatFailed", { error: String(e) }));
     }
-  };
-
-  const openFile = async () => {
-    const path = await backend.pickFile(t("db.file.open"), ["sql", "txt"]);
-    if (!path) return;
-    try {
-      setSql(await db.readText(path));
-      setFilePath(path);
-    } catch (e) {
-      onToast(String(e));
-    }
-  };
-
-  const writeTo = async (path: string) => {
-    try {
-      await backend.writeTextFile(path, sql);
-      onToast(t("db.file.saved", { path }));
-    } catch (e) {
-      onToast(String(e));
-    }
-  };
-
-  const saveFile = async () => {
-    const path = await savePath(filePath, () => backend.pickSavePath(t("db.file.save"), "query.sql", [{ name: "SQL", extensions: ["sql"] }]));
-    if (!path) return;
-    setFilePath(path);
-    await writeTo(path);
-  };
-
-  const saveAsFile = async () => {
-    const path = await backend.pickSavePath(t("db.file.saveAs"), filePath ?? "query.sql", [{ name: "SQL", extensions: ["sql"] }]);
-    if (!path) return;
-    setFilePath(path);
-    await writeTo(path);
   };
 
   const runFile = async () => {

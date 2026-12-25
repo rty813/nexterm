@@ -10,6 +10,7 @@ import type { DbInfo, TableRef } from "../types/db";
 import type { TerminalLeafNode } from "../types/domain";
 import { dbConfigOf, dbEngineLabel, dbTargetSummary } from "../utils/dbSession";
 import { confirmAsk } from "../utils/confirm";
+import { loadDraft, saveDraft, type Draft } from "../utils/dbFile";
 import { DbObjectTree } from "./DbObjectTree";
 import { DbObjectsTab } from "./DbObjectsTab";
 import { DbEditorTab } from "./DbEditorTab";
@@ -57,25 +58,6 @@ interface DbTab {
 const noop = () => {};
 let seq = 0;
 const newId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
-
-const DRAFT_KEY = "nexterm.db.drafts";
-function loadDraft(sessionId: string): string {
-  try {
-    return JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}")[sessionId] ?? "";
-  } catch {
-    return "";
-  }
-}
-function saveDraft(sessionId: string, sql: string): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}");
-    if (sql.trim()) all[sessionId] = sql.slice(0, 200_000);
-    else delete all[sessionId];
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(all));
-  } catch {
-    /* drafts are a convenience */
-  }
-}
 
 /**
  * A database session: object tree on the left, tabs (SQL editors, tables, collections) on
@@ -152,12 +134,16 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaf.status, leaf.reconnectCount]);
 
+  /** What each query tab holds now: a reconnect remounts the tabs, which must not go back to their first text. */
+  const drafts = useRef(new Map<string, Draft>());
   // A first query tab once connected (SQL editor, or the MongoDB shell), with the last draft.
   useEffect(() => {
     if (!info || tabs.length || info.engine === "redis") return;
     const id = newId();
     const kind = info.engine === "mongodb" ? "shell" : "editor";
-    setTabs([{ id, kind, title: "", database: info.database, schema: "", sql: loadDraft(session.id) }]);
+    const draft = loadDraft(session.id);
+    drafts.current.set(id, draft);
+    setTabs([{ id, kind, title: "", database: info.database, schema: "", sql: draft.text }]);
     setActive(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
@@ -289,6 +275,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     if (!tab) return;
     if (dirty[id] && !(await confirmAsk(t(tab.kind === "tools" ? "dbTools.closeBusy" : tab.kind === "editor" ? "db.confirm.closeTx" : "db.confirm.closeEdits")))) return;
     if (tab.kind === "editor") db.tabClose(paneId, id);
+    drafts.current.delete(id);
     setTabs((list) => {
       const i = list.findIndex((x) => x.id === id);
       const next = list.filter((x) => x.id !== id);
@@ -312,14 +299,15 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     }
     return f;
   };
-  const sqlSetters = useRef(new Map<string, (sql: string) => void>());
-  const sqlFor = (id: string, first: boolean) => {
-    let f = sqlSetters.current.get(id);
+  const draftSetters = useRef(new Map<string, (draft: Draft) => void>());
+  const draftFor = (id: string, first: boolean) => {
+    let f = draftSetters.current.get(id);
     if (!f) {
-      f = (sql: string) => {
-        if (first) saveDraft(session.id, sql);
+      f = (draft: Draft) => {
+        drafts.current.set(id, draft);
+        if (first) saveDraft(session.id, draft);
       };
-      sqlSetters.current.set(id, f);
+      draftSetters.current.set(id, f);
     }
     return f;
   };
@@ -523,11 +511,11 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           databases={databases}
                           initialDatabase={tab.database}
                           initialSchema={tab.schema}
-                          initialSql={tab.sql}
+                          initialDraft={drafts.current.get(tab.id) ?? { text: tab.sql, file: null }}
                           visible={shown}
                           onToast={extras.onToast}
                           onDirty={dirtyFor(tab.id)}
-                          onSqlChange={sqlFor(tab.id, tab.id === firstEditor)}
+                          onDraftChange={draftFor(tab.id, tab.id === firstEditor)}
                           onTitle={titleFor(tab.id)}
                           onSchemaChange={schemaChanged}
                           reloadKey={schemaVersion}
@@ -591,10 +579,10 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           info={info}
                           databases={databases}
                           initialDatabase={tab.database}
-                          initialText={tab.sql}
+                          initialDraft={drafts.current.get(tab.id) ?? { text: tab.sql, file: null }}
                           visible={shown}
                           onToast={extras.onToast}
-                          onTextChange={sqlFor(tab.id, tab.id === firstEditor)}
+                          onDraftChange={draftFor(tab.id, tab.id === firstEditor)}
                           onTitle={titleFor(tab.id)}
                           onSchemaChange={schemaChanged}
                         />

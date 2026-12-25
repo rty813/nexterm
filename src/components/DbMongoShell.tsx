@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { Braces, CircleHelp, FolderOpen, History, Play, PlayCircle, Save, SaveAll, Square, Table2, Trash2 } from "lucide-react";
 import { db } from "../services/db";
-import { backend } from "../services/backend";
-import { fileName, savePath } from "../utils/dbFile";
+import { useDbFile } from "../services/useDbFile";
+import { fileName, type Draft } from "../utils/dbFile";
 import type { DbInfo } from "../types/db";
 import { DbSqlEditor, type SqlEditorHandle } from "./DbSqlEditor";
 import { DbResultGrid } from "./DbResultGrid";
@@ -40,10 +40,10 @@ interface Props {
   info: DbInfo;
   databases: string[];
   initialDatabase: string;
-  initialText: string;
+  initialDraft: Draft;
   visible: boolean;
   onToast: (msg: string) => void;
-  onTextChange: (text: string) => void;
+  onDraftChange: (draft: Draft) => void;
   onTitle: (title: string) => void;
   /** A statement created, dropped or renamed something (the object tree reloads). */
   onSchemaChange: () => void;
@@ -82,11 +82,18 @@ async function runPlan(paneId: string, plan: Exclude<ShellPlan, { op: "use" }>, 
 }
 
 /** A mongosh-style editor: `db.users.find({…})`, `db.users.updateMany(…)`, `show collections`, `use db`. */
-export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, databases, initialDatabase, initialText, visible, onToast, onTextChange, onTitle, onSchemaChange }) => {
+export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, databases, initialDatabase, initialDraft, visible, onToast, onDraftChange, onTitle, onSchemaChange }) => {
   const { t } = useTranslation();
-  const [text, setText] = useState(initialText);
-  /** The file opened or last saved to; plain Save writes back to it without asking. */
-  const [filePath, setFilePath] = useState<string | null>(null);
+  const { text, setText, filePath, openFile, saveFile, saveAsFile } = useDbFile({
+    initial: initialDraft,
+    onChange: onDraftChange,
+    onToast,
+    openTitle: t("db.shell.open"),
+    openExtensions: ["js", "txt", "json"],
+    saveTitle: t("db.shell.save"),
+    defaultName: "query.js",
+    saveFilter: { name: "JavaScript", extensions: ["js"] },
+  });
   const [database, setDatabase] = useState(initialDatabase || info.database || "test");
   const [collections, setCollections] = useState<string[]>([]);
   const [results, setResults] = useState<ShellResult[]>([]);
@@ -106,7 +113,6 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
   const bodyRef = useRef<HTMLDivElement>(null);
   const cancelled = useRef(false);
 
-  useEffect(() => onTextChange(text), [text, onTextChange]);
   useEffect(() => onTitle(filePath ? `${database} · ${fileName(filePath)}` : database), [database, filePath, onTitle]);
 
   // Collection names for completion.
@@ -221,37 +227,6 @@ export const DbMongoShell: React.FC<Props> = ({ paneId, tabId, sessionId, info, 
     if (!running) return;
     cancelled.current = true;
     db.cancel(paneId, running);
-  };
-
-  const openFile = async () => {
-    const path = await backend.pickFile(t("db.shell.open"), ["js", "txt", "json"]);
-    if (!path) return;
-    try {
-      setText(await db.readText(path));
-      setFilePath(path);
-    } catch (e) {
-      onToast(String(e));
-    }
-  };
-  const writeTo = async (path: string) => {
-    try {
-      await backend.writeTextFile(path, text);
-      onToast(t("db.file.saved", { path }));
-    } catch (e) {
-      onToast(String(e));
-    }
-  };
-  const saveFile = async () => {
-    const path = await savePath(filePath, () => backend.pickSavePath(t("db.shell.save"), "query.js", [{ name: "JavaScript", extensions: ["js"] }]));
-    if (!path) return;
-    setFilePath(path);
-    await writeTo(path);
-  };
-  const saveAsFile = async () => {
-    const path = await backend.pickSavePath(t("db.file.saveAs"), filePath ?? "query.js", [{ name: "JavaScript", extensions: ["js"] }]);
-    if (!path) return;
-    setFilePath(path);
-    await writeTo(path);
   };
 
   // Splitter between editor and results.
