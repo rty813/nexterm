@@ -4822,7 +4822,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexterm"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "aes 0.9.4",
  "alacritty_terminal",
@@ -4908,7 +4908,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-api"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4964,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-clipboard"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "ironrdp-cliprdr",
@@ -4978,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-core"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-desktop-host"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5042,7 +5042,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "clap",
  "dirs 5.0.1",
@@ -5056,7 +5056,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node-desktop"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "nexterm-core",
@@ -5069,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-node-gui"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "dirs 5.0.1",
  "futures-util",
@@ -5089,7 +5089,7 @@ dependencies = [
 
 [[package]]
 name = "nexterm-video"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "anyhow",
  "ironrdp-core",

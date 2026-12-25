@@ -1,6 +1,6 @@
 [package]
 name = "nexterm-api"
-version = "0.7.2"
+version = "0.7.3"
 license = "MIT OR Apache-2.0"
 description = "Nexterm API workbench engine: OpenCollection collections, variables, HTTP / GraphQL / SSE / WebSocket / gRPC, scripts and the runner (no Tauri)"
 authors = ["Nexterm Contributors"]
