@@ -2,6 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "./backend";
+import type { ApkInstallProgress } from "../utils/adbInstall";
 import type {
   AdbAppAction,
   AdbAppInfo,
@@ -108,9 +109,11 @@ export const adb = {
     need();
     return invoke<string>("adb_app_action", { instanceId, package: pkg, action });
   },
-  async install(instanceId: string, path: string): Promise<string> {
+  /** Install one APK; `onProgress` gets the push (throttled) and the start of `pm install`. */
+  async install(instanceId: string, path: string, onProgress: (p: ApkInstallProgress) => void): Promise<string> {
     need();
-    return invoke<string>("adb_install", { instanceId, path });
+    const channel = new Channel<ApkInstallProgress>(onProgress);
+    return invoke<string>("adb_install", { instanceId, path, channel });
   },
   async exportApk(instanceId: string, pkg: string, dir: string): Promise<string[]> {
     need();

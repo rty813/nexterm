@@ -1,11 +1,13 @@
 import { DockHeader } from "./sidebar/DockHeader";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Package, Play, RefreshCw, Square, Trash2, Upload } from "lucide-react";
 import { adb } from "../services/adb";
+import { adbInstalls, useAdbInstalls, type ApkSource } from "../services/adbInstalls";
 import { backend } from "../services/backend";
 import type { AdbAppAction, AdbAppInfo, AdbProcessInfo } from "../types/domain";
 import { formatBytes } from "../utils/serverStats";
+import { AdbInstallCard } from "./AdbInstallCard";
 import type { ConfirmAnswer, ConfirmRequest } from "./ConfirmDialog";
 import { useContextMenu } from "./ContextMenu";
 
@@ -115,23 +117,42 @@ export const AdbDevicePanel: React.FC<{
     }
   };
 
-  const install = async (paths: string[]) => {
-    if (!current) return;
-    for (const path of paths.filter((p) => /\.apk$/i.test(p))) {
-      onToast(t("adbPanel.installing", { name: path.split(/[\\/]/).pop() }));
-      try {
-        await adb.install(current.paneId, path);
-        onToast(t("adbPanel.installed", { name: path.split(/[\\/]/).pop() }));
-      } catch (e) {
-        onToast(String(e));
-      }
-    }
-    void load("apps");
+  // The queue lives outside the panel, so it survives switching devices and hiding the panel.
+  const installs = useAdbInstalls(paneId);
+  useEffect(() => {
+    adbInstalls.setViewed(visible ? paneId : null);
+    return () => adbInstalls.setViewed(null);
+  }, [visible, paneId]);
+  const seenRuns = useRef({ paneId, runs: installs?.runs ?? 0 });
+  useEffect(() => {
+    const runs = installs?.runs ?? 0;
+    const finished = seenRuns.current.paneId === paneId && runs > seenRuns.current.runs;
+    seenRuns.current = { paneId, runs };
+    if (!finished) return;
+    // Hidden: the list is read again when the panel is next shown.
+    if (visible) void load("apps");
+    else setApps(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, installs?.runs]);
+
+  const install = (sources: ApkSource[]) => {
+    const apks = sources.filter((s) => /\.apk$/i.test(s.name));
+    if (!current || !apks.length) return;
+    // Told by a toast only when the card is not on screen at the end.
+    adbInstalls.add(current.paneId, current.title, apks, ({ device, done, failed, last }) =>
+      onToast(
+        done + failed > 1 || !last
+          ? t("adbPanel.installs.toastMany", { device, done, failed })
+          : last.stage === "failed"
+            ? t("adbPanel.installs.toastFailed", { device, name: last.name, error: last.error })
+            : t("adbPanel.installs.toastDone", { device, name: last.name })
+      )
+    );
   };
 
   const pickApk = async () => {
     const path = await backend.pickFile(t("adbPanel.install"), ["apk"]);
-    if (path) await install([path]);
+    if (path) install([{ name: path.split(/[\\/]/).pop() ?? path, path }]);
   };
 
   const kill = async (p: AdbProcessInfo, signal: number) => {
@@ -173,22 +194,11 @@ export const AdbDevicePanel: React.FC<{
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        // The webview gives dropped files' bytes, not paths: copy each APK to a staging
-        // folder first (the same one the file browser uses), then install from there.
-        const files = [...e.dataTransfer.files].filter((f) => /\.apk$/i.test(f.name));
-        if (!files.length) return;
-        void (async () => {
-          const paths: string[] = [];
-          for (const f of files) {
-            const token = `apk-${Math.random().toString(36).slice(2, 10)}`;
-            const base = await backend.sftpStage(token, f.name, f);
-            paths.push(`${base}\\${f.name}`);
-          }
-          await install(paths);
-        })().catch((err) => onToast(String(err)));
+        install([...e.dataTransfer.files].map((file) => ({ name: file.name, file })));
       }}
     >
       <DockHeader />
+      {installs && <AdbInstallCard queue={installs} onDismiss={(id) => adbInstalls.dismiss(paneId, id)} />}
       {!current ? (
         <div className="side-panel-empty">
           {targets.length === 0 ? t("mirror.noDevice") : (

@@ -230,11 +230,32 @@ pub async fn write_all(device: &AdbDevice, path: &str, mode: u32, data: &[u8]) -
     Ok(())
 }
 
-/// Push a local file without a meter (scrcpy server, APKs).
+/// Push a local file without a meter (scrcpy server).
 pub async fn push_file(device: &AdbDevice, local: &Path, remote: &str, mode: u32) -> Result<()> {
-    let mut src = tokio::fs::File::open(local).await.with_context(|| format!("无法读取 {}", local.display()))?;
+    push_file_with(device, local, remote, mode, |_, _| {}).await
+}
+
+/// `push_file` that calls `progress(sent, total)` before the first chunk and after each one.
+pub async fn push_file_with(device: &AdbDevice, local: &Path, remote: &str, mode: u32, progress: impl FnMut(u64, u64) + Send) -> Result<()> {
+    let src = tokio::fs::File::open(local).await.with_context(|| format!("无法读取 {}", local.display()))?;
+    let total = src.metadata().await.with_context(|| format!("无法读取 {}", local.display()))?.len();
     let mut c = SyncConn::open(device).await?;
+    send_reader(&mut c, src, total, remote, mode, progress).await?;
+    c.quit().await;
+    Ok(())
+}
+
+async fn send_reader(
+    c: &mut SyncConn,
+    mut src: impl tokio::io::AsyncRead + Unpin + Send,
+    total: u64,
+    remote: &str,
+    mode: u32,
+    mut progress: impl FnMut(u64, u64) + Send,
+) -> Result<()> {
     c.send_start(remote, mode).await?;
+    let mut sent = 0u64;
+    progress(sent, total);
     let mut buf = vec![0u8; MAX_DATA];
     loop {
         let n = src.read(&mut buf).await?;
@@ -242,10 +263,10 @@ pub async fn push_file(device: &AdbDevice, local: &Path, remote: &str, mode: u32
             break;
         }
         c.send_data(&buf[..n]).await?;
+        sent += n as u64;
+        progress(sent, total);
     }
-    c.send_finish(remote, now_secs()).await?;
-    c.quit().await;
-    Ok(())
+    c.send_finish(remote, now_secs()).await
 }
 
 /// Pull a file to a local path without a meter (APK export, local editing).
@@ -531,6 +552,49 @@ mod tests {
         }
         assert_eq!(got, b"hello");
         dev.await.unwrap();
+    }
+
+    /// Reads one SEND from the fake device side and answers with `reply`; returns the data.
+    async fn accept_send(mut server: tokio::io::DuplexStream, reply: Vec<u8>) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut h = [0u8; 8];
+        loop {
+            server.read_exact(&mut h).await.unwrap();
+            if &h[..4] == b"DONE" {
+                break;
+            }
+            let mut body = vec![0u8; le(&h[4..]) as usize];
+            server.read_exact(&mut body).await.unwrap();
+            if &h[..4] == b"DATA" {
+                data.extend(body);
+            }
+        }
+        server.write_all(&reply).await.unwrap();
+        data
+    }
+
+    #[tokio::test]
+    async fn push_reports_bytes_up_to_the_total() {
+        let (client, server) = tokio::io::duplex(1 << 12);
+        let mut c = SyncConn { s: Box::new(client) };
+        let dev = tokio::spawn(accept_send(server, encode_request(b"OKAY", b"")));
+        let data = vec![7u8; MAX_DATA * 2 + 5];
+        let mut seen = Vec::new();
+        send_reader(&mut c, &data[..], data.len() as u64, "/data/local/tmp/a.apk", 0o644, |sent, total| seen.push((sent, total)))
+            .await
+            .unwrap();
+        let (max, total) = (MAX_DATA as u64, data.len() as u64);
+        assert_eq!(seen, [(0, total), (max, total), (max * 2, total), (total, total)]);
+        assert_eq!(dev.await.unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn push_fails_with_the_device_message() {
+        let (client, server) = tokio::io::duplex(1 << 12);
+        let mut c = SyncConn { s: Box::new(client) };
+        tokio::spawn(accept_send(server, encode_request(b"FAIL", b"No space left on device")));
+        let err = send_reader(&mut c, &b"apk"[..], 3, "/data/local/tmp/a.apk", 0o644, |_, _| {}).await.unwrap_err();
+        assert!(format!("{err:#}").contains("No space left on device"), "{err:#}");
     }
 
     #[tokio::test]

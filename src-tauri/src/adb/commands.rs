@@ -186,9 +186,13 @@ pub async fn adb_app_action(ctx: State<'_, AppContext>, instance_id: String, pac
 }
 
 #[tauri::command]
-pub async fn adb_install(ctx: State<'_, AppContext>, instance_id: String, path: String) -> Result<String, String> {
+pub async fn adb_install(ctx: State<'_, AppContext>, instance_id: String, path: String, channel: Channel<ops::InstallProgress>) -> Result<String, String> {
     let d = device_of(&ctx, Some(&instance_id), None, None).await?;
-    ops::install(&d, &PathBuf::from(path)).await.map_err(err)
+    ops::install(&d, &PathBuf::from(path), |p| {
+        let _ = channel.send(p);
+    })
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]
