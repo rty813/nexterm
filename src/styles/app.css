@@ -7518,6 +7518,89 @@ html.ctxmenu-host #root {
   gap: 6px;
   min-height: 0;
 }
+/* APK installs: the running one with its bar, then the results and what waits. */
+.adb-install-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-size: 12px;
+}
+.adb-install-card.has-failed {
+  border-color: var(--danger);
+}
+.adb-install-card.all-done {
+  border-color: var(--success);
+}
+.adb-install-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.adb-install-head > svg {
+  flex: none;
+  color: var(--accent);
+}
+.adb-install-head > .adb-install-position {
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.adb-install-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adb-install-sub {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.adb-install-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+}
+.adb-install-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.adb-install-item > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--fg-muted);
+}
+.adb-install-item.done > svg {
+  color: var(--success);
+}
+.adb-install-item.failed > svg {
+  color: var(--danger);
+}
+.adb-install-item > div {
+  flex: 1;
+  min-width: 0;
+}
+.adb-install-error {
+  color: var(--danger);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .adb-panel-tools {
   display: flex;
   align-items: center;

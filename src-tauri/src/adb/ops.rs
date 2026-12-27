@@ -2,7 +2,7 @@
 //! for their output (kept pure for tests).
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -155,15 +155,72 @@ pub async fn app_action(device: &AdbDevice, package: &str, action: AppAction) ->
     check_pm(&out)
 }
 
+/// Where one install is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "camelCase")]
+pub enum InstallProgress {
+    Pushing { sent: u64, total: u64 },
+    /// `pm install` runs; it reports nothing until it ends.
+    Installing,
+}
+
+/// Lets the first and last report of a push through, and one per interval between them.
+#[derive(Default)]
+struct Throttle {
+    last: Option<Instant>,
+}
+
+impl Throttle {
+    const EVERY: Duration = Duration::from_millis(100);
+
+    fn pass(&mut self, now: Instant, last_one: bool) -> bool {
+        let due = last_one || self.last.is_none_or(|t| now.duration_since(t) >= Self::EVERY);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// `pm install` prints "Success" when it worked; anything else (a "Failure [...]" line, or
+/// the exception of a crashed pm) is the error to show.
+fn check_install(out: &str) -> Result<String> {
+    let t = check_pm(out)?;
+    if t.lines().any(|l| l.trim().starts_with("Success")) {
+        return Ok(t);
+    }
+    if t.is_empty() {
+        bail!("pm install 没有返回结果");
+    }
+    bail!("{}", t)
+}
+
 /// Push an APK to /data/local/tmp and install it (`-r` replace, `-g` grant permissions).
-pub async fn install(device: &AdbDevice, apk: &Path) -> Result<String> {
+/// The pushed copy is removed again however this ends.
+pub async fn install(device: &AdbDevice, apk: &Path, progress: impl Fn(InstallProgress) + Send + Sync) -> Result<String> {
     let name = format!("/data/local/tmp/nexterm-{}.apk", uuid::Uuid::new_v4().simple());
-    super::sync::push_file(device, apk, &name, 0o644).await?;
     let q = shell_quote(&name);
-    let out = super::shell::exec_output_timeout(device, &format!("pm install -r -g {q} 2>&1; rm -f {q}"), Duration::from_secs(300))
-        .await
-        .with_context(|| format!("无法安装 {}", apk.display()))?;
-    check_pm(&out)
+    let work = async {
+        let mut throttle = Throttle::default();
+        super::sync::push_file_with(device, apk, &name, 0o644, |sent, total| {
+            if throttle.pass(Instant::now(), sent >= total) {
+                progress(InstallProgress::Pushing { sent, total });
+            }
+        })
+        .await?;
+        progress(InstallProgress::Installing);
+        super::shell::exec_output_timeout(device, &format!("pm install -r -g {q} 2>&1; rm -f {q}"), Duration::from_secs(300))
+            .await
+            .with_context(|| format!("无法安装 {}", apk.display()))
+    };
+    match work.await {
+        Ok(out) => check_install(&out),
+        Err(e) => {
+            // A partly pushed file, or a pm whose connection was lost before its `rm`.
+            let _ = tokio::time::timeout(Duration::from_secs(5), device.exec_output(&format!("rm -f {q}"))).await;
+            Err(e)
+        }
+    }
 }
 
 /// Copy an app's APK (all splits for split APKs) to `dir`. Returns the written files.
@@ -324,6 +381,34 @@ pub async fn props(device: &AdbDevice) -> Result<DeviceProps> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_results() {
+        assert!(check_install("Success\n").is_ok());
+        assert!(check_install("\tpkg: /data/local/tmp/a.apk\nSuccess\n").is_ok());
+        let err = check_install("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\n").unwrap_err().to_string();
+        assert_eq!(err, "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]");
+        assert!(check_install("java.lang.SecurityException: not allowed").unwrap_err().to_string().contains("SecurityException"));
+        assert!(check_install("").is_err());
+    }
+
+    #[test]
+    fn install_progress_is_throttled_but_ends_at_the_total() {
+        let t0 = Instant::now();
+        let mut t = Throttle::default();
+        assert!(t.pass(t0, false));
+        assert!(!t.pass(t0 + Duration::from_millis(50), false));
+        assert!(t.pass(t0 + Duration::from_millis(100), false));
+        assert!(!t.pass(t0 + Duration::from_millis(150), false));
+        assert!(t.pass(t0 + Duration::from_millis(160), true));
+    }
+
+    #[test]
+    fn install_progress_wire_format() {
+        let json = |p| serde_json::to_value(p).unwrap();
+        assert_eq!(json(InstallProgress::Pushing { sent: 1, total: 2 }), serde_json::json!({ "stage": "pushing", "sent": 1, "total": 2 }));
+        assert_eq!(json(InstallProgress::Installing), serde_json::json!({ "stage": "installing" }));
+    }
 
     #[test]
     fn package_lines() {
