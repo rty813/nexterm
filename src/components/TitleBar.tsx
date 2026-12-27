@@ -1,17 +1,81 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Minus, Pin, Square, X } from "lucide-react";
 import { isTauriRuntime } from "../services/backend";
+import { isTitlebarDrag, titlebarHit } from "../utils/titlebarDrag";
 
 /** When the user last started dragging the window by our title bar (for docking). */
 let titleDragAt = 0;
 export const titleDragStartedRecently = (ms = 3000) => Date.now() - titleDragAt < ms;
 
-const INTERACTIVE = "button, input, select, textarea, a, [role='button'], .no-drag, .quick-connect-bar";
+/**
+ * Follow a press on a button or input of the title bar until the button is released: `onDrag`
+ * runs once if the pointer moves far enough, and the press then has no other effect (no click,
+ * focus and selection as before). Returns a function that stops following.
+ */
+function followPress(down: PointerEvent, onDrag: () => void): () => void {
+  const focused = document.activeElement;
+  const input = (down.target as Element).closest("input");
+  const selection = input && ([input.selectionStart, input.selectionEnd, input.selectionDirection ?? undefined] as const);
+  let dragging = false;
+
+  const undoPress = () => {
+    if (input && selection && selection[0] !== null) input.setSelectionRange(...selection);
+    const active = document.activeElement;
+    if (active === focused || !(active instanceof HTMLElement)) return;
+    if (focused instanceof HTMLElement && focused !== document.body && focused.isConnected) focused.focus({ preventScroll: true });
+    else active.blur();
+  };
+  const onMove = (e: PointerEvent) => {
+    // Released where we could not see it: outside the window, or while Windows moved it.
+    if (e.buttons !== 1) return stop();
+    if (dragging || !isTitlebarDrag({ x: down.clientX, y: down.clientY }, { x: e.clientX, y: e.clientY })) return;
+    dragging = true;
+    undoPress();
+    onDrag();
+  };
+  const onUp = () => {
+    if (!dragging) return stop();
+    // The click, if there is one, follows in the same task.
+    window.setTimeout(stop);
+  };
+  const onClick = (e: MouseEvent) => {
+    // detail 0: the keyboard or a script, not this press.
+    if (!dragging || e.detail === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    stop();
+  };
+  // Starting the move can blur the page while a click may still follow: once dragging, the next
+  // pointer event ends it instead.
+  const onBlur = () => {
+    if (!dragging) stop();
+  };
+  // Text left selected in the input would start a native drag of that text.
+  const onDragStart = (e: DragEvent) => e.preventDefault();
+
+  const stop = () => {
+    window.removeEventListener("pointermove", onMove, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", stop, true);
+    window.removeEventListener("pointerdown", stop, true);
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("dragstart", onDragStart, true);
+    window.removeEventListener("blur", onBlur);
+  };
+  window.addEventListener("pointermove", onMove, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", stop, true);
+  window.addEventListener("pointerdown", stop, true);
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("dragstart", onDragStart, true);
+  window.addEventListener("blur", onBlur);
+  return stop;
+}
 
 /**
- * Our own window title bar (the native frame is off): drag to move, double-click to
- * maximize, and pin (always on top) / minimize / maximize / close buttons. `children`
+ * Our own window title bar (the native frame is off): drag to move (also from its buttons and
+ * inputs, see utils/titlebarDrag.ts), double-click to maximize, and pin (always on top) / minimize / maximize / close buttons. `children`
  * (the toolbar) sit in it.
  */
 export const TitleBar: React.FC<{
@@ -63,25 +127,41 @@ export const TitleBar: React.FC<{
     });
   };
 
+  const startDragging = () => {
+    titleDragAt = Date.now();
+    withWindow((w) => w.startDragging());
+  };
+
+  const stopPress = useRef<() => void>();
+  useEffect(() => () => stopPress.current?.(), []);
+
+  /** null: the event came through a React portal, from outside the bar. */
+  const hitOf = (e: React.MouseEvent) =>
+    e.currentTarget.contains(e.target as Node) ? titlebarHit(e.target as Element, document.activeElement) : null;
+
+  // Buttons and inputs. Not mousedown: a disabled button does not get one.
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!desktop || e.button !== 0 || e.pointerType !== "mouse" || hitOf(e) !== "press") return;
+    stopPress.current?.();
+    stopPress.current = followPress(e.nativeEvent, startDragging);
+  };
+
   const onMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    const hit = hitOf(e);
     // Window control buttons: keep DOM focus where it is (in the terminal).
-    if ((e.target as HTMLElement).closest(".titlebar-controls")) {
-      e.preventDefault();
-      return;
-    }
-    if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+    if (hit === "controls") e.preventDefault();
+    if (hit !== "blank") return;
     e.preventDefault();
     if (e.detail === 2) {
       toggleMaximize();
       return;
     }
-    titleDragAt = Date.now();
-    withWindow((w) => w.startDragging());
+    startDragging();
   };
 
   return (
-    <div className="app-titlebar" onMouseDown={onMouseDown} onContextMenu={(e) => e.preventDefault()}>
+    <div className="app-titlebar" onPointerDown={onPointerDown} onMouseDown={onMouseDown} onContextMenu={(e) => e.preventDefault()}>
       <div className="titlebar-logo">&gt;_</div>
       <div className="titlebar-content">{children ?? <span className="titlebar-title">{title}</span>}</div>
       {status}
