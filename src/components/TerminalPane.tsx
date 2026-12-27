@@ -24,6 +24,7 @@ import {
   RotateCw,
   Rows2,
   Search,
+  Database,
   Upload,
   X,
   MonitorSmartphone,
@@ -222,6 +223,8 @@ export interface PaneExtras {
   /** Terminal file transfers started from the pane menu. */
   onModemTransfer: (leaf: TerminalLeafNode, protocol: "xmodem" | "ymodem" | "zmodem" | "trzsz", send: boolean) => void;
   onNodeDrop: (leaf: TerminalLeafNode, dt: DataTransfer, dir?: string) => void;
+  /** Open the SQLite files dropped at a point of the window; resolves to the other files. */
+  onDatabaseDrop: (files: File[], x: number, y: number) => Promise<File[]>;
   /** Open the file browser at the current directory when known. */
   onOpenFileBrowser: (paneId: string) => void;
   /** Quick commands, for auto completion. */
@@ -1846,6 +1849,7 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
     const dir = dropDir();
     return dir ? t("sftp.nodeDrop", { path: nativePath(dir) }) : t("sftp.nodeChoose");
   };
+  const localPane = LOCAL_SHELLS.has(leaf.session.protocol) && !leaf.session.node;
   const [fileOver, setFileOver] = useState(false);
   const dragDepth = useRef(0);
   const isFileDrag = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
@@ -1888,20 +1892,25 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
         extras.onToast(t("zmodem.dropNoFiles"));
         return;
       }
-      const term = xtermRef.current;
-      if (leaf.status !== "connected") {
-        extras.onToast(t("zmodem.dropNotConnected"));
-        return;
-      }
-      if (term?.buffer.active.type === "alternate") {
-        extras.onToast(t("zmodem.dropBusy"));
-        return;
-      }
-      zmodemDrop.queue(leaf.paneId, files, () => extras.onToast(t("zmodem.dropNoRz")));
-      // Straight to this terminal: never broadcast to synced panes.
-      void backend.writeTerminal(leaf.paneId, `${dropUploadCommand(settingsRef.current)}\r`);
-      term?.focus();
+      // A shell of this computer: database files open instead of being uploaded.
+      if (localPane) void extras.onDatabaseDrop(files, e.clientX, e.clientY).then((rest) => rest.length > 0 && upload(rest));
+      else upload(files);
     },
+  };
+  const upload = (files: File[]) => {
+    const term = xtermRef.current;
+    if (leaf.status !== "connected") {
+      extras.onToast(t("zmodem.dropNotConnected"));
+      return;
+    }
+    if (term?.buffer.active.type === "alternate") {
+      extras.onToast(t("zmodem.dropBusy"));
+      return;
+    }
+    zmodemDrop.queue(leaf.paneId, files, () => extras.onToast(t("zmodem.dropNoRz")));
+    // Straight to this terminal: never broadcast to synced panes.
+    void backend.writeTerminal(leaf.paneId, `${dropUploadCommand(settingsRef.current)}\r`);
+    term?.focus();
   };
 
   return (
@@ -1915,9 +1924,9 @@ const TerminalPaneImpl: React.FC<TerminalPaneProps> = ({
       {fileOver && (
         <div className="pane-drop-overlay">
           <div className="pane-drop-card">
-            <Upload size={22} />
-            <strong>{t("zmodem.dropTitle")}</strong>
-            <span>{dropHint()}</span>
+            {localPane ? <Database size={22} /> : <Upload size={22} />}
+            <strong>{t(localPane ? "fileDrop.title" : "zmodem.dropTitle")}</strong>
+            <span>{localPane ? t("fileDrop.othersUpload") : dropHint()}</span>
           </div>
         </div>
       )}

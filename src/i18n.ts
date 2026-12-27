@@ -20,6 +20,7 @@ import { apiSecurityResources } from "./i18n.apiSecurity";
 import { apiMoreResources } from "./i18n.apiMore";
 import { apiViewResources } from "./i18n.apiView";
 import { linkResources } from "./i18n.link";
+import { fileDropResources } from "./i18n.fileDrop";
 import { apiLinkResources } from "./i18n.apiLinks";
 import { apiUxResources } from "./i18n.apiUx";
 import { apiProxyResources } from "./i18n.apiProxy";
@@ -1505,6 +1506,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, apiMoreResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiViewResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, linkResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, fileDropResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiLinkResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiUxResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, apiProxyResources[lng]);

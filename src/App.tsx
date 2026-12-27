@@ -8,6 +8,8 @@ import { backend, currentWindowLabel, isTauriRuntime, type RemoteAuth, type Remo
 import { actionForCombo, comboFromEvent, requestTabShortcut, resolveKeymap } from "./utils/actions";
 import { terminalBus } from "./services/terminalBus";
 import { parseQuickConnectInput } from "./utils/quickConnect";
+import { sortDroppedFiles, sqliteSessionFor } from "./utils/sqliteDrop";
+import { droppedPaths } from "./services/dropPaths";
 import { apiQuickInput } from "./utils/apiLinks";
 import { apiSessionVia, makeServiceLinks } from "./services/serviceLinks";
 import {
@@ -90,6 +92,7 @@ import type { RunningCommand } from "./utils/runningCommand";
 import { useAgentHooks } from "./hooks/useAgentHooks";
 import { compactMenu, ContextMenuProvider, type MenuItem } from "./components/ContextMenu";
 import { useGitBashFound } from "./hooks/useGitBash";
+import { FileDropHint } from "./components/FileDropHint";
 import { HostKeyDialog, XmodemDestinationDialog, ZmodemDialog } from "./components/TransferDialogs";
 import { withCloseAction } from "./utils/closeAction";
 import { ConfirmDialog, PasteDialog, type ConfirmAnswer, type ConfirmRequest } from "./components/ConfirmDialog";
@@ -1452,6 +1455,22 @@ export const App: React.FC = () => {
     );
   };
 
+  /** Open the SQLite files among those dropped at a point, in the group there. Returns the others. */
+  const openDroppedDatabases = async (dropped: File[], x: number, y: number): Promise<File[]> => {
+    const groupId = hintAt(x, y, "tab")?.zone.groupId ?? undefined;
+    const { databases, invalid, rest } = await sortDroppedFiles(dropped);
+    const paths = await droppedPaths(databases);
+    for (const path of paths) if (path) openSessionInNewTab(sqliteSessionFor(path, sessionsRef.current, uid("db")), groupId);
+    const names = (files: File[]) => files.map((f) => f.name).join(", ");
+    const lost = databases.filter((_, i) => !paths[i]);
+    const problems = [
+      ...(invalid.length ? [t("fileDrop.invalid", { name: names(invalid) })] : []),
+      ...(lost.length ? [t("fileDrop.noPath", { name: names(lost) })] : []),
+    ];
+    if (problems.length) setToast(problems.join(" "));
+    return rest;
+  };
+
   const moveTabToNewWindow = async (paneId: string, at?: { x: number; y: number }) => {
     const pack = packPane(paneId);
     if (!pack) return;
@@ -2787,6 +2806,7 @@ export const App: React.FC = () => {
     },
     onModemTransfer: (leaf, protocol, send) => void modemTransfer(leaf, protocol, send),
     onOpenFileBrowser: (paneId) => openFileBrowser(paneId),
+    onDatabaseDrop: openDroppedDatabases,
     onNodeDrop: (leaf, dt, dir) => void nodeDrop(leaf, dt, dir),
     filesHost: {
       settings: sftpOf(settings),
@@ -4140,6 +4160,7 @@ export const App: React.FC = () => {
         connected={allLeaves(ws.root).filter((leaf) => leaf.session.protocol === "ssh" && leaf.status === "connected").map((leaf) => ({ paneId: leaf.paneId, session: leaf.session }))}
         onClose={() => setBatchTasksOpen(false)}
       />
+      <FileDropHint onDrop={(files, x, y) => void openDroppedDatabases(files, x, y)} />
       <HostKeyDialog
         labelFor={(id) => (findLeaf(ws.root, id) ? tabTitle(findLeaf(ws.root, id)!) : id)}
         owns={(id) => Boolean(findLeaf(wsRef.current.root, id))}
