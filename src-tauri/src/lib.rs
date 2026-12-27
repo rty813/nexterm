@@ -14,6 +14,7 @@ pub mod credentials;
 mod proxy_profiles;
 pub mod db;
 pub mod desktop;
+mod drop_paths;
 pub mod files;
 pub mod fonts;
 pub mod git_bash;
@@ -2414,6 +2415,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(drop_paths::init())
         // Main window size / position / maximized across runs. Not visibility (it may be
         // hidden in the tray when the app quits) and not fullscreen (focus mode).
         .plugin(
