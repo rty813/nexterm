@@ -665,7 +665,7 @@ export interface AppSettings {
   tabCommand?: boolean;
   /** Load shell integration (OSC 133 / 633 / 7) into SSH and WSL bash / zsh / fish and local PowerShell (default on; read by the backend from settings.extra). */
   shellIntegration?: boolean;
-  /** MCP agents get request_control without a confirmation dialog. */
+  /** MCP agents control panes, open sessions and change saved sessions without a confirmation dialog. */
   mcpAutoAllow?: boolean;
   /** Keep every pane's whole output in the backend and scroll back through all of it (default on; read by the backend from settings.extra). */
   fullHistory?: boolean;
@@ -1134,6 +1134,25 @@ export interface AiOpenResult {
   needsLogin?: boolean;
   error?: string;
   title?: string;
+}
+
+/** One line of an AiSessionRequest; `field` is the MCP argument name (`ai.session.field.*`). */
+export interface AiSessionRow {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** An agent asking to save, edit or delete a session (mcp_sessions.rs SessionRequest). */
+export interface AiSessionRequest {
+  requestId: string;
+  client: string;
+  reason: string;
+  action: "create" | "update" | "delete";
+  name: string;
+  target: string;
+  rows: AiSessionRow[];
+  warnings: { kind: "loginFollows" | "loginCleared" | "referrers" | "duplicate"; sessions?: string[] }[];
 }
 
 /** Agent CLIs the pane menu can copy a setup command for. */

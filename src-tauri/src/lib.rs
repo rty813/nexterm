@@ -35,6 +35,7 @@ pub mod local_pty;
 pub mod manager;
 pub mod mcp;
 pub mod mcp_files;
+pub mod mcp_sessions;
 pub mod mcp_db;
 pub mod mcp_api;
 pub mod mcp_desktop;
@@ -1877,6 +1878,12 @@ fn mcp_open_respond(request_id: String, result: mcp::OpenResult) -> bool {
     mcp::respond_open(&request_id, result)
 }
 
+/// The user allowed / refused an agent's change to the saved sessions. False: it had timed out.
+#[tauri::command]
+fn mcp_session_respond(app: AppHandle, ctx: State<'_, AppContext>, request_id: String, accept: bool) -> Result<bool, String> {
+    mcp_sessions::respond(&app, &ctx, &request_id, accept)
+}
+
 /// The user allowed / refused an agent's request_control.
 #[tauri::command]
 fn mcp_respond_request(request_id: String, accept: bool, title: String) {
@@ -2840,6 +2847,7 @@ pub fn run() {
             mcp_pending_requests,
             mcp_respond_request,
             mcp_open_respond,
+            mcp_session_respond,
             mcp_client_command,
             execute_import,
             read_windterm_quick_commands,

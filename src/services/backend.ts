@@ -14,6 +14,7 @@ import type {
   AiControl,
   AiControlRequest,
   AiOpenRequest,
+  AiSessionRequest,
   AiOpenResult,
   AiControlMode,
   AppSettings,
@@ -1661,6 +1662,29 @@ export const backend = {
   async mcpOpenRespond(requestId: string, result: AiOpenResult): Promise<boolean> {
     if (!isTauriRuntime()) return false;
     return invoke<boolean>("mcp_open_respond", { requestId, result });
+  },
+
+  /** An agent wants to save, edit or delete a session (MCP create_session ...). */
+  async onMcpSessionRequest(handler: (r: AiSessionRequest) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<AiSessionRequest>("mcp-session-request", (e) => handler(e.payload));
+  },
+
+  async onMcpSessionRequestDone(handler: (requestId: string) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<{ requestId: string }>("mcp-session-request-done", (e) => handler(e.payload.requestId));
+  },
+
+  /** An agent changed a session without a dialog (MCP approval is off in the settings). */
+  async onMcpSessionSaved(handler: (saved: Pick<AiSessionRequest, "action" | "name">) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<Pick<AiSessionRequest, "action" | "name">>("mcp-session-saved", (e) => handler(e.payload));
+  },
+
+  /** Accepting saves the change; false: the request had timed out and nothing was saved. */
+  async mcpSessionRespond(requestId: string, accept: boolean): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("mcp_session_respond", { requestId, accept });
   },
 
   /** The agent closes a pane it opened (MCP close_pane). */

@@ -57,6 +57,7 @@ RDP 的 linkedTerminal 是 RDP 会话中运行的 PowerShell 终端的独立标�
 能用快捷键（如 super+r、ctrl+l、alt+F4）就不要靠找按钮点击；登录界面、UAC 提示、Ctrl+Alt+Del 安全桌面等交给用户处理。\
 需要连接新的机器、数据库、远程桌面或开新的本地终端时，用 list_sessions 找已保存的会话，再用 open_session 打开（开启 MCP 免确认时自动打开，否则由用户确认）；\
 自己打开的窗格用完可以用 close_pane 关闭。\
+用户要求保存、修改或删除会话时，用 create_session / update_session / delete_session（开启 MCP 免确认时直接保存，否则由用户确认）：不接受密码（用 credential 引用已有凭据，或由用户在连接时输入）。\
 用户可以随时暂停或收回控制，此时工具会返回错误，请停止操作并等待用户。用户拒绝申请后不要反复申请。\
 不要执行破坏性命令（删除数据、重启、格式化等），除非用户明确要求。";
 /// Longest wait for the user's answer in one request_control call (Codex gives a tool 60 s).
@@ -171,11 +172,16 @@ fn registry() -> &'static Mutex<Registry> {
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
-/// settings.extra.mcpAutoAllow: MCP control requests and open_session skip the MCP approval dialog.
+/// settings.extra.mcpAutoAllow: MCP control requests, open_session and changes to the saved
+/// sessions skip the MCP approval dialog.
 static AUTO_ALLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_auto_allow(on: bool) {
     AUTO_ALLOW.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn auto_allow() -> bool {
+    AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn emit_control(id: &str, view: Option<ControlView>) {
@@ -438,7 +444,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "request_control",
-            "description": "申请控制一个窗格：设置开启“MCP 控制和打开会话无需确认”时自动允许（用户手动暂停的窗格仍需确认），否则由用户确认。获准后，终端窗格可以读屏和输入，数据库窗格可以查看结构和执行查询，RDP / VNC 窗格可以用 desktop_screenshot 截图，并在允许输入时用 desktop_action 操作键鼠。控制期间，终端或远程桌面窗格的本地输入被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
+            "description": "申请控制一个窗格：设置开启“MCP 操作无需确认”时自动允许（用户手动暂停的窗格仍需确认），否则由用户确认。获准后，终端窗格可以读屏和输入，数据库窗格可以查看结构和执行查询，RDP / VNC 窗格可以用 desktop_screenshot 截图，并在允许输入时用 desktop_action 操作键鼠。控制期间，终端或远程桌面窗格的本地输入被锁定。会等待用户回应（默认最多 50 秒）；超时后弹窗仍在，可再次调用继续等待。被拒绝后不要反复申请。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -451,7 +457,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_sessions",
-            "description": "列出 Nexterm 中已保存的会话（名称、分组、协议、主机、端口、用户名，不含密码）。可用 query 按名称 / 分组 / 主机 / 用户名过滤。",
+            "description": "列出 Nexterm 中已保存的会话：名称、分组、协议、主机、端口、用户名，以及已设置的认证方式、凭据名称、经由会话、跳板机等，字段名与 create_session / update_session 相同。不含密码；备注和启动命令只标明是否设置（hasNotes、hasStartupCommand）。可用 query 按名称 / 分组 / 主机 / 用户名过滤。",
             "inputSchema": {
                 "type": "object",
                 "properties": { "query": { "type": "string", "description": "过滤关键字，可选" } }
@@ -573,6 +579,7 @@ fn tool_defs() -> Value {
         }
     ]);
     if let Some(list) = tools.as_array_mut() {
+        list.extend(crate::mcp_sessions::tool_defs());
         list.extend(crate::mcp_files::tool_defs(&pane));
         list.extend(crate::mcp_db::tool_defs(&pane));
         list.extend(crate::mcp_api::tool_defs(&pane));
@@ -942,6 +949,8 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
 
     if name == "list_sessions" {
         let sessions = saved_sessions(&ctx)?;
+        // Only for the names of the credentials.
+        let credentials = ctx.storage.lock().map_err(|e| e.to_string())?.load_credentials().unwrap_or_default();
         let query = arg_str(args, "query").map(str::to_lowercase).filter(|q| !q.trim().is_empty());
         let list: Vec<Value> = sessions
             .iter()
@@ -950,17 +959,7 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
                     [&s.label, &s.group, &s.host, &s.username].iter().any(|f| f.to_lowercase().contains(q.as_str()))
                 })
             })
-            .map(|s| {
-                json!({
-                    "id": s.id,
-                    "name": s.label,
-                    "group": s.group,
-                    "protocol": serde_json::to_value(&s.protocol).unwrap_or_default(),
-                    "host": s.host,
-                    "port": s.port,
-                    "username": s.username,
-                })
-            })
+            .map(|s| crate::mcp_sessions::listed(s, &sessions, &credentials))
             .collect();
         if list.is_empty() {
             return Ok("没有匹配的已保存会话。".into());
@@ -972,6 +971,12 @@ fn call_tool(app: &AppHandle, name: &str, args: &Value, caller: &Caller) -> Resu
         let reason: String = arg_str(args, "reason").unwrap_or("").trim().chars().take(500).collect();
         let wait = Duration::from_secs(arg_u64(args, "timeout_sec", REQUEST_WAIT_DEFAULT, 600).max(1));
         return open_session(app, &ctx, args, &reason, caller, wait);
+    }
+
+    if crate::mcp_sessions::TOOL_NAMES.contains(&name) {
+        let wait = Duration::from_secs(arg_u64(args, "timeout_sec", REQUEST_WAIT_DEFAULT, 600).max(1));
+        let alert = |title, body| alert_user(app, title, body, "mcp-session".into());
+        return crate::mcp_sessions::call(app, &ctx, name, args, client_display(caller.client.as_deref()), wait, alert);
     }
 
     if name == "transfer_status" {
@@ -1216,7 +1221,7 @@ fn request_control(
     // A linked RDP terminal always asks, and is granted to this bridge only.
     let linked = ctx.connections.pane_runtime(pane).is_some_and(|r| r.rdp_link.is_some());
     let console_bridge = caller.bridge.filter(|_| linked);
-    let auto_allow = AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed) && !linked;
+    let auto_allow = auto_allow() && !linked;
     let granted = |r: &Registry| {
         r.controls.get(pane).is_some_and(|c| c.mode == ControlMode::Active)
             && (!linked || r.console_owners.get(pane).copied() == console_bridge)
@@ -1231,7 +1236,7 @@ fn request_control(
         if auto_allow && mode != Some(ControlMode::Paused) {
             drop(r);
             set_control(pane, Some(ControlMode::Active), &label);
-            return Ok(format!("已自动授权（设置中开启了“MCP 控制无需确认”），你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
+            return Ok(format!("已自动授权（设置中开启了“MCP 操作无需确认”），你现在控制窗格「{label}」。完成后请用 release_control 归还。"));
         }
         match r.pending.get(pane) {
             Some(p) if p.rejected_at.is_none() && p.console_bridge != console_bridge => {
@@ -1311,7 +1316,7 @@ fn saved_sessions(ctx: &crate::AppContext) -> Result<Vec<crate::models::SessionC
 }
 
 /// A saved session by id, exact name, name in any case, or a name part that only one has.
-fn find_session<'a>(sessions: &'a [crate::models::SessionConfig], key: &str) -> Result<&'a crate::models::SessionConfig, String> {
+pub(crate) fn find_session<'a>(sessions: &'a [crate::models::SessionConfig], key: &str) -> Result<&'a crate::models::SessionConfig, String> {
     let key = key.trim();
     let lower = key.to_lowercase();
     if let Some(s) = sessions.iter().find(|s| s.id == key) {
@@ -1341,7 +1346,7 @@ fn find_session<'a>(sessions: &'a [crate::models::SessionConfig], key: &str) -> 
     Err(format!("没有找到会话「{key}」。用 list_sessions 查看已保存的会话。"))
 }
 
-fn session_summary(s: &crate::models::SessionConfig) -> String {
+pub(crate) fn session_summary(s: &crate::models::SessionConfig) -> String {
     let user = if s.username.is_empty() { String::new() } else { format!("{}@", s.username) };
     if let Some(db) = s.db.as_ref().filter(|_| s.protocol == crate::models::ProtocolType::Database) {
         let place = if db.engine == "sqlite" {
@@ -1380,7 +1385,7 @@ fn open_session(app: &AppHandle, ctx: &crate::AppContext, args: &Value, reason: 
         request_id: uuid::Uuid::new_v4().to_string(),
         client: client_display(caller.client.as_deref()),
         reason: reason.to_string(),
-        auto_allow: AUTO_ALLOW.load(std::sync::atomic::Ordering::Relaxed),
+        auto_allow: auto_allow(),
         session_id: None,
         target: None,
         label: String::new(),
@@ -2311,10 +2316,10 @@ mod tests {
         let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
         let response = local_response(&list).unwrap().unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 29);
         let open = tools.iter().find(|tool| tool["name"] == "open_session").unwrap();
         assert!(open["inputSchema"]["properties"].get("rdp_pane").is_some());
-        for name in ["desktop_screenshot", "desktop_action", "api_list_requests", "api_send", "api_run", "api_save_request"] {
+        for name in ["desktop_screenshot", "desktop_action", "api_list_requests", "api_send", "api_run", "api_save_request", "create_session", "update_session", "delete_session"] {
             assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
         }
         assert!(local_response(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap().is_none());

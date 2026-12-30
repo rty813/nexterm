@@ -111,8 +111,9 @@ import { commandHistory, historyKeyOf } from "./utils/commandHistory";
 import { autoSyncInterval, syncErrorKey, syncReady } from "./utils/configSync";
 import { DEFAULT_LOG_FILE_PATTERN, OLD_LOG_FILE_PATTERN, historyOf, modemOf, remoteOf, sftpOf, syncOf } from "./utils/settingsDefaults";
 import { hostKeyOf } from "./utils/sftpBookmarks";
-import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, McpClient, SenderItem, UpdateInfo, UpdateProgress } from "./types/domain";
+import type { AiControl, AiControlMode, AiControlRequest, AiOpenRequest, AiSessionRequest, McpClient, SenderItem, UpdateInfo, UpdateProgress } from "./types/domain";
 import { AiRequestDialog } from "./components/AiRequestDialog";
+import { AiSessionDialog } from "./components/AiSessionDialog";
 import { PortForwardPanel, type ForwardTarget } from "./components/PortForwardPanel";
 import { ServerMonitorPanel } from "./components/ServerMonitor";
 import { nodeFileAccess, nodeShell, withDropLock, sameDropSession, retainPendingDrops } from "./utils/nodeFiles";
@@ -2487,6 +2488,33 @@ export const App: React.FC = () => {
     void answerAiOpen(req, accept).catch((err) => setToast(backendErrorText(err)));
   };
 
+  /** Agents asking to save, edit or delete a session, answered in the main window. The backend saves. */
+  const [aiSessionRequests, setAiSessionRequests] = useState<AiSessionRequest[]>([]);
+  useEffect(() => {
+    if (currentWindowLabel() !== "main") return;
+    const unReq = backend.onMcpSessionRequest((req) => {
+      setAiSessionRequests((prev) => (prev.some((p) => p.requestId === req.requestId) ? prev : [...prev, req]));
+      flashTaskbar();
+    });
+    const unDone = backend.onMcpSessionRequestDone((id) => setAiSessionRequests((prev) => prev.filter((r) => r.requestId !== id)));
+    const unSaved = backend.onMcpSessionSaved(({ action, name }) => setToast(t(`ai.session.saved.${action}`, { name })));
+    return () => {
+      void unReq.then((f) => f());
+      void unSaved.then((f) => f());
+      void unDone.then((f) => f());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const answerAiSession = async (req: AiSessionRequest, accept: boolean) => {
+    setAiSessionRequests((prev) => prev.filter((r) => r.requestId !== req.requestId));
+    try {
+      const answered = await backend.mcpSessionRespond(req.requestId, accept);
+      if (accept) setToast(answered ? t(`ai.session.saved.${req.action}`, { name: req.name }) : t("ai.session.expired"));
+    } catch (err) {
+      setToast(backendErrorText(err));
+    }
+  };
+
   // A phone closes a tab (locked ones are skipped; the phone already asked).
   useEffect(() => {
     const un = backend.onRemoteClosePane((id) => {
@@ -4128,7 +4156,7 @@ export const App: React.FC = () => {
               reason={req.reason}
               note={t(isDb ? "ai.requestDbNote" : isDesktop ? "ai.requestDesktopNote" : "ai.requestNote")}
               allowLabel={t("ai.requestAllow")}
-              more={myAiRequests.length - 1 + aiOpenRequests.length}
+              more={myAiRequests.length - 1 + aiOpenRequests.length + aiSessionRequests.length}
               onAnswer={(accept) => answerAiRequest(req, accept)}
             />
           );
@@ -4151,8 +4179,16 @@ export const App: React.FC = () => {
             return protocol === "database" ? t("ai.openDbNote") : isDesktopProtocol(protocol) ? t("ai.openDesktopNote") : t("ai.openNote");
           })()}
           allowLabel={t("ai.openAllow")}
-          more={aiOpenRequests.length - 1}
+          more={aiOpenRequests.length - 1 + aiSessionRequests.length}
           onAnswer={(accept) => answerAiOpenRef.current(aiOpenRequests[0], accept)}
+        />
+      )}
+      {myAiRequests.length === 0 && aiOpenRequests.length === 0 && aiSessionRequests.length > 0 && (
+        <AiSessionDialog
+          key={aiSessionRequests[0].requestId}
+          request={aiSessionRequests[0]}
+          more={aiSessionRequests.length - 1}
+          onAnswer={(accept) => void answerAiSession(aiSessionRequests[0], accept)}
         />
       )}
 

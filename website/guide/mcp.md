@@ -66,7 +66,8 @@
 
 - **暂停**会把键盘暂时交还给你。操作完后点「继续」让工具接着处理。
 - **收回控制**会结束本次授权，并尝试用 `Ctrl+C` 中断正在运行的终端命令。已经完成的修改不会自动撤销。
-- 在「设置 → 常规」开启「MCP 控制无需确认」后，工具申请控制普通窗格时会自动获准。手动暂停的窗格仍需确认。只在信任的环境中使用该选项。
+- 在「设置 → 常规」开启「MCP 操作无需确认」后，工具控制普通窗格、打开会话和更改已保存的会话时会自动获准。手动暂停的窗格仍需确认。只在信任的环境中使用该选项。
+- 新建、修改和删除已保存的会话时，确认弹窗会列出具体内容。工具不能读取或填写密码，只能引用凭据管理器中已有的凭据。
 
 <VideoDemo src="/media/ai-mcp.mp4" poster="/media/ai-mcp.jpg" caption="Claude Code 取得已有 SSH 会话的控制权，检查 502 错误的日志与配置，随后归还窗格。" width="1124" height="680" />
 
@@ -92,6 +93,7 @@ RDP 窗格启动[远程 PowerShell](/guide/protocols#rdp-powershell) 后，`list
 | --- | --- |
 | 列出会话和窗格 | `list_sessions`、`list_panes` |
 | 打开会话、关闭自己打开的窗格 | `open_session`、`close_pane` |
+| 新建、修改和删除已保存的会话 | `create_session`、`update_session`、`delete_session` |
 | 申请和归还控制 | `request_control`、`release_control` |
 | 运行命令、操作交互程序、等待结果 | `run_command`、`send_keys`、`wait_for` |
 | 查看当前屏幕或历史记录 | `read_screen`、`read_history`、`search_history` |

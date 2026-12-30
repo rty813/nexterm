@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Bot, X } from "lucide-react";
 
 /**
- * An agent asks for something through MCP (operate a pane, open a session). Nothing has
+ * An agent asks for something through MCP (operate a pane, open or change a session). Nothing has
  * focus on purpose: the dialog can pop up while the user types in a terminal, and a stray
  * Enter must not answer it. Esc refuses.
  */
@@ -16,10 +16,14 @@ export const AiRequestDialog: React.FC<{
   reason?: string;
   note: string;
   allowLabel: string;
+  /** Allowing deletes something. */
+  danger?: boolean;
+  /** Details between the message and the note. */
+  children?: React.ReactNode;
   /** More requests waiting after this one. */
   more: number;
   onAnswer: (accept: boolean) => void;
-}> = ({ requestKey, title, message, reason, note, allowLabel, more, onAnswer }) => {
+}> = ({ requestKey, title, message, reason, note, allowLabel, danger, children, more, onAnswer }) => {
   const { t } = useTranslation();
   const panelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => panelRef.current?.focus(), [requestKey]);
@@ -42,6 +46,7 @@ export const AiRequestDialog: React.FC<{
         </div>
         <div className="modal-body">
           <p className="confirm-message">{message}</p>
+          {children}
           {reason && (
             <>
               <div className="ai-request-label">{t("ai.requestReason")}</div>
@@ -55,7 +60,7 @@ export const AiRequestDialog: React.FC<{
           <button type="button" className="btn-ghost" onClick={() => onAnswer(false)}>
             {t("ai.requestDeny")}
           </button>
-          <button type="button" className="btn-primary" onClick={() => onAnswer(true)}>
+          <button type="button" className={danger ? "btn-danger" : "btn-primary"} onClick={() => onAnswer(true)}>
             {allowLabel}
           </button>
         </div>

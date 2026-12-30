@@ -66,7 +66,8 @@ By default, a tool can list panes. Nexterm asks you to approve a request to cont
 
 - **Pause** restores keyboard input temporarily. Resume when the tool can continue.
 - **Take back** ends access and attempts to interrupt a running command with `Ctrl+C`. It does not undo earlier changes.
-- **Allow MCP control without asking** under Settings → General grants ordinary requests automatically. A pane you paused manually still requires approval. Use this option only in a trusted environment.
+- **Allow MCP actions without asking** under Settings → General automatically approves controlling ordinary panes, opening sessions and changing saved sessions. A pane you paused manually still requires approval. Use this option only in a trusted environment.
+- When a tool creates, edits or deletes a saved session, the approval dialog lists exactly what will change. Tools cannot read or set passwords; they can only refer to logins already in the credential manager.
 
 <VideoDemo src="/media/ai-mcp.mp4" poster="/media/ai-mcp.jpg" caption="Claude Code inspects logs and configuration in an open SSH pane to investigate HTTP 502 errors." width="1124" height="680" />
 
@@ -90,6 +91,7 @@ When an RDP pane has started [PowerShell over RDP](/en/guide/protocols#rdp-power
 | --- | --- |
 | List sessions and panes | `list_sessions`, `list_panes` |
 | Open sessions and close agent-opened panes | `open_session`, `close_pane` |
+| Create, edit and delete saved sessions | `create_session`, `update_session`, `delete_session` |
 | Request or release control | `request_control`, `release_control` |
 | Run commands, send input and wait | `run_command`, `send_keys`, `wait_for` |
 | Read the screen and search scrollback | `read_screen`, `read_history`, `search_history` |

@@ -5532,6 +5532,9 @@ html.ctxmenu-host #root {
 .ai-request-panel .modal-header h3 {
   color: #b794ff;
 }
+.ai-request-panel > .modal-footer {
+  padding: 12px 18px 16px;
+}
 .ai-request-label {
   font-size: 11px;
   color: var(--fg-muted);
@@ -5545,6 +5548,46 @@ html.ctxmenu-host #root {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--fg-muted);
+  line-height: 1.5;
+}
+
+.ai-session-rows {
+  padding: 4px 8px;
+}
+.ai-session-rows table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ai-session-rows th,
+.ai-session-rows td {
+  padding: 3px 0;
+  text-align: left;
+  vertical-align: top;
+}
+.ai-session-rows th {
+  width: 1%;
+  padding-right: 14px;
+  font-weight: normal;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.ai-session-rows td {
+  overflow-wrap: anywhere;
+}
+.ai-session-rows del {
+  color: var(--fg-muted);
+}
+.ai-session-rows ins {
+  text-decoration: none;
+  font-weight: 600;
+}
+.ai-session-warning {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  font-size: 12px;
   line-height: 1.5;
 }
 

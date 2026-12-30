@@ -10,6 +10,7 @@ import { onekeyResources } from "./i18n.onekey";
 import { nodeResources } from "./i18n.nodes";
 import { filesResources } from "./i18n.files";
 import { hubResources } from "./i18n.agentHub";
+import { mcpSessionResources } from "./i18n.mcpSessions";
 import { batchResources } from "./i18n.batch";
 import { sftpSyncResources } from "./i18n.sftpSync";
 import { viaResources } from "./i18n.via";
@@ -388,8 +389,8 @@ export const resources = {
         testNotify: "发送测试通知",
         testNotifyBody: "这是一条测试通知。看到它说明系统通知正常。",
         notifySetting: "Agent 完成、等待确认或出错时发送系统通知（正在查看该标签时不发）",
-        notify: {
         barSetting: "在终端下方显示 Agent 状态栏（状态、模型和上下文用量）",
+        notify: {
           blocked: "{{app}} 需要你确认",
           done: "{{app}} 已完成",
           error: "{{app}} 出错了",
@@ -1117,8 +1118,8 @@ export const resources = {
         testNotify: "Send a test notification",
         testNotifyBody: "Test notification: system notifications work.",
         notifySetting: "System notification when an agent finishes, needs approval or fails (not while you are viewing its tab)",
-        notify: {
         barSetting: "Show the agent status bar below the terminal (state, model and context usage)",
+        notify: {
           blocked: "{{app}} needs your approval",
           done: "{{app}} finished",
           error: "{{app}} hit an error",
@@ -1498,6 +1499,7 @@ for (const lng of ["zh-CN", "en-US"] as const) {
   deepMerge(resources[lng].translation as Record<string, unknown>, nodeResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, filesResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, hubResources[lng]);
+  deepMerge(resources[lng].translation as Record<string, unknown>, mcpSessionResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, batchResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, sftpSyncResources[lng]);
   deepMerge(resources[lng].translation as Record<string, unknown>, viaResources[lng]);
