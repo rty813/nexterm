@@ -24,6 +24,7 @@ import {
   rowsJson,
   saveGridLayout,
   searchCells,
+  selectRows,
   selectionBounds,
   selectionTsv,
   visibleRange,
@@ -95,6 +96,8 @@ interface DbResultGridProps {
   onOpenCell?: (row: number, col: number) => void;
   /** Extra items for the cell menu. */
   extraMenu?: (row: number, col: number, selectedRows: number[]) => MenuItem[];
+  /** Whole-row commands for the row number's menu (the selected rows). */
+  rowMenu?: (rows: number[]) => MenuItem[];
   /** Number shown in the row header (offset of the page). */
   rowBase?: number;
   nullText?: string;
@@ -134,7 +137,7 @@ function renderIndexes([start, end]: [number, number], count: number, active?: n
 
 /** A virtualized grid of query results: only the visible rows and columns are rendered. */
 export const DbResultGrid: React.FC<DbResultGridProps> = ({
-  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, onEditBatch, sqlClipboard, onToast, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource, columnInfo, showNotes = false, onShowNotes,
+  columns, rowCount, rowAt, rowState, keyColumns = [], hidden, onEdit, onEditBatch, sqlClipboard, onToast, sort = [], onSortSet, onHeaderDoubleClick, headerMenu, onCellDoubleClick, rawEdit, onOpenCell, extraMenu, rowMenu, rowBase = 0, nullText = "NULL", emptyText, onOpenRow, resetKey, reveal, layoutKey, searchSource, columnInfo, showNotes = false, onShowNotes,
 }) => {
   const { t } = useTranslation();
   const openMenu = useContextMenu();
@@ -258,6 +261,11 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     setPinnedRow(null);
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [resetKey]);
+
+  // New rows can be removed: a selection reaching past the last row is dropped.
+  useEffect(() => {
+    setSel((s) => (s && selectionBounds(s).r1 >= rowCount ? null : s));
+  }, [rowCount]);
 
   const range = visibleRange(vp.top, vp.height - head, rowCount, vp.left, Math.max(0, vp.width - gutter - frozenWidth), scrollOffsets);
   const total = offsets[offsets.length - 1];
@@ -602,23 +610,30 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     down.current = p;
     setSel(e.shiftKey && sel ? { anchor: sel.anchor, focus: p } : { anchor: p, focus: p });
   };
+  /** The drag started on a row number: it selects whole rows. */
+  const rowDrag = useRef(false);
+  const onRowDown = (e: React.MouseEvent, r: number) => {
+    if (!shownCols.length) return;
+    scroll.current?.focus({ preventScroll: true });
+    if (e.button === 0) rowDrag.current = true;
+    setSel(selectRows(sel, r, shownCols.length - 1, e.button !== 0 ? "menu" : e.shiftKey ? "extend" : "click"));
+  };
+  const onRowEnter = (r: number) => {
+    if (rowDrag.current) setSel((s) => selectRows(s, r, shownCols.length - 1, "extend"));
+  };
   const onCellEnter = (p: CellPos) => {
-    if (down.current) setSel((s) => (s ? { anchor: s.anchor, focus: p } : s));
+    if (rowDrag.current) onRowEnter(p.row);
+    else if (down.current) setSel((s) => (s ? { anchor: s.anchor, focus: p } : s));
   };
 
+  const copyRowsJson = (rows: number[]) => void backend.writeClipboard(rowsJson(columns, rows.map((r) => rowAt(r))));
   const menu = (e: React.MouseEvent, p: CellPos) => {
     e.preventDefault();
     const col = colAt(p.col);
     const items: MenuItem[] = [
       { label: t("db.grid.copy"), onClick: () => copy(false) },
       { label: t("db.grid.copyWithHeader"), onClick: () => copy(true) },
-      {
-        label: t("db.grid.copyJson"),
-        onClick: () => {
-          const rows = selectedRows();
-          void backend.writeClipboard(rowsJson(columns, rows.map((r) => rowAt(r))));
-        },
-      },
+      { label: t("db.grid.copyJson"), onClick: () => copyRowsJson(selectedRows()) },
       { label: t("db.grid.viewCell"), onClick: () => onOpenCell?.(p.row, col) },
       { label: pinned === p.row ? t("db.grid.unfreezeRow") : t("db.grid.freezeRow"), onClick: () => togglePinnedRow(p.row) },
       { label: t("db.grid.find"), shortcut: "Ctrl+F", onClick: openSearch },
@@ -642,7 +657,16 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
   const togglePinnedRow = (r: number) => setPinnedRow((cur) => (cur === r ? null : r));
   const openRowMenu = (e: React.MouseEvent, r: number) => {
     e.preventDefault();
-    openMenu(e, [{ label: pinned === r ? t("db.grid.unfreezeRow") : t("db.grid.freezeRow"), onClick: () => togglePinnedRow(r) }]);
+    const rows = selectedRows();
+    const extra = rowMenu?.(rows) ?? [];
+    openMenu(e, [
+      { label: t("db.grid.copyRows", { count: rows.length }), shortcut: "Ctrl+C", onClick: () => copy(false) },
+      { label: t("db.grid.copyWithHeader"), onClick: () => copy(true) },
+      { label: t("db.grid.copyJson"), onClick: () => copyRowsJson(rows) },
+      ...(extra.length ? [{ type: "separator" } as MenuItem, ...extra] : []),
+      { type: "separator" },
+      { label: pinned === r ? t("db.grid.unfreezeRow") : t("db.grid.freezeRow"), onClick: () => togglePinnedRow(r) },
+    ]);
   };
   const setHidden = (name: string, hide: boolean) => {
     changeLayout((l) => {
@@ -793,6 +817,7 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
         }
       }
       down.current = null;
+      rowDrag.current = false;
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -809,7 +834,8 @@ export const DbResultGrid: React.FC<DbResultGridProps> = ({
     <div
       className="db-rownum"
       style={{ width: gutter }}
-      onMouseDown={() => shownCols.length && setSel({ anchor: { row: r, col: 0 }, focus: { row: r, col: shownCols.length - 1 } })}
+      onMouseDown={(e) => onRowDown(e, r)}
+      onMouseEnter={() => onRowEnter(r)}
       onContextMenu={(e) => openRowMenu(e, r)}
     >
       {onOpenRow && (

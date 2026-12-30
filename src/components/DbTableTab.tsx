@@ -4,7 +4,7 @@ import { Columns3, Download, FileCode2, ListFilter, MessageSquareText, Play, Plu
 import { db } from "../services/db";
 import type { Cell, DbInfo, HeaderColumnInfo, ResultSet, TableInfo, TableRef } from "../types/db";
 import type { DbEngine } from "../types/domain";
-import { addInsert, editCount, emptyEdits, removeInsert, setCell, setCells, setInsertCell, shownCell, toRowEdits, toggleDelete, type PendingEdits } from "../utils/dbEdits";
+import { addInsert, deletePlan, deleteRows, duplicatedKeys, duplicateRows, editCount, emptyEdits, setCell, setCells, setInsertCell, shownCell, toRowEdits, type PendingEdits } from "../utils/dbEdits";
 import {
   activeRules,
   defaultValueType,
@@ -304,12 +304,39 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
       { label: t("db.grid.sortAscBy", { column: col.name }), onClick: () => sortBy(col.name, "asc", false) },
       { label: t("db.grid.sortDescBy", { column: col.name }), onClick: () => sortBy(col.name, "desc", false) },
     ];
-    if (editable) {
-      const dataRows = rows.filter((x) => x < loaded);
-      items.push({ label: t("db.edit.deleteRows", { count: dataRows.length || 1 }), danger: true, onClick: () => setEdits((e) => toggleDelete(e, dataRows.length ? dataRows : [r])) });
-      if (r >= loaded) items.push({ label: t("db.edit.removeNew"), onClick: () => setEdits((e) => removeInsert(e, r - loaded)) });
-    }
-    return items;
+    const record = rowMenu(rows.length ? rows : [r]);
+    return record.length ? [...items, { type: "separator" }, ...record] : items;
+  };
+
+  /** New rows are added after the last one; the grid shows the first of them. */
+  const appendRows = (rows: Record<string, Cell>[]) => {
+    const p = pageCount(rowCount + 1, pageSize) - 1;
+    setEdits((e) => rows.reduce(addInsert, e));
+    setPageIdx(p);
+    setReveal({ row: rowCount - p * pageSize, key: Date.now() });
+  };
+
+  const duplicate = (rows: number[]) => {
+    const source = rows.map((r) => {
+      if (r >= loaded) return edits.inserts[r - loaded] ?? {};
+      const cells = rowAt(r);
+      return Object.fromEntries(columns.map((c, i) => [c.name, cells[i]]));
+    });
+    const copies = duplicateRows(meta!, source);
+    if (!copies) return onToast(t("db.edit.duplicateCut"));
+    appendRows(copies);
+    const keys = duplicatedKeys(meta!, copies);
+    if (keys.length) onToast(t("db.edit.duplicateKeys", { columns: keys.join(", ") }));
+  };
+
+  /** Whole-row commands (row and cell menus); they take effect when the changes are saved. */
+  const rowMenu = (rows: number[]): MenuItem[] => {
+    if (!editable || loading || !rows.length) return [];
+    const plan = deletePlan(edits, rows, loaded);
+    return [
+      { label: t("db.edit.duplicateRows", { count: rows.length }), onClick: () => duplicate(rows) },
+      { label: t(`db.edit.${plan.kind}Rows`, { count: plan.count }), danger: plan.kind !== "undelete", onClick: () => setEdits((e) => deleteRows(e, rows, loaded)) },
+    ];
   };
 
   /** Runs the WHERE and ORDER BY boxes (the editor's sort follows the ORDER BY typed). */
@@ -378,12 +405,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
               type="button"
               className="btn-ghost btn-xs"
               title={t("db.edit.addRow")}
-              onClick={() => {
-                const last = pageCount(rowCount + 1, pageSize) - 1;
-                setEdits((e) => addInsert(e));
-                setPageIdx(last);
-                setReveal({ row: rowCount - last * pageSize, key: Date.now() });
-              }}
+              onClick={() => appendRows([{}])}
             >
               <Plus size={13} /> {t("db.edit.addShort")}
             </button>
@@ -507,6 +529,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
                 onOpenCell={(row, col) => setViewer({ row: abs(row), col })}
                 onOpenRow={(r) => setRowView(abs(r))}
                 extraMenu={(r, c, rows) => cellMenu(abs(r), c, rows.map(abs))}
+                rowMenu={(rows) => rowMenu(rows.map(abs))}
                 rowState={(rr) => {
                   const r = abs(rr);
                   return r >= loaded

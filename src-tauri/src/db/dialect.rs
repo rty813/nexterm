@@ -244,7 +244,7 @@ pub fn list_columns(engine: Engine, t: &TableRef) -> String {
     let lit = |s: &str| string(engine, s);
     match engine {
         Engine::Mysql => format!(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, COLUMN_KEY = 'PRI', EXTRA LIKE '%auto_increment%', COLUMN_COMMENT \
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, COLUMN_KEY = 'PRI', EXTRA LIKE '%auto_increment%' OR EXTRA LIKE '% GENERATED%', COLUMN_COMMENT \
              FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} ORDER BY ORDINAL_POSITION",
             lit(&t.database),
             lit(&t.name)
@@ -271,17 +271,20 @@ pub fn list_columns(engine: Engine, t: &TableRef) -> String {
                  c.is_nullable, dc.definition, \
                  CAST(CASE WHEN EXISTS (SELECT 1 FROM {d}.sys.index_columns ic JOIN {d}.sys.indexes i ON i.object_id = ic.object_id AND i.index_id = ic.index_id \
                    WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), \
-                 CAST(c.is_identity | c.is_computed AS bit), CAST(ep.value AS nvarchar(4000)) \
+                 CAST(CASE WHEN c.is_identity = 1 OR c.is_computed = 1 OR ty.name = 'timestamp' THEN 1 ELSE 0 END AS bit), CAST(ep.value AS nvarchar(4000)) \
                  FROM {d}.sys.columns c JOIN {d}.sys.types ty ON ty.user_type_id = c.user_type_id \
                  LEFT JOIN {d}.sys.default_constraints dc ON dc.object_id = c.default_object_id \
                  LEFT JOIN {d}.sys.extended_properties ep ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description' \
                  WHERE c.object_id = OBJECT_ID({obj}) ORDER BY c.column_id"
             )
         }
+        // A primary key without an index of its own is an alias of the rowid (INTEGER PRIMARY KEY).
         Engine::Sqlite => format!(
-            "SELECT name, type, \"notnull\" = 0, dflt_value, pk > 0, 0, NULL FROM pragma_table_info({}, {}) ORDER BY cid",
-            lit(&t.name),
-            lit(&t.database)
+            "SELECT name, type, \"notnull\" = 0, dflt_value, pk > 0, \
+             pk > 0 AND NOT EXISTS (SELECT 1 FROM pragma_index_list({t}, {d}) WHERE origin = 'pk'), NULL \
+             FROM pragma_table_info({t}, {d}) ORDER BY cid",
+            t = lit(&t.name),
+            d = lit(&t.database)
         ),
         Engine::Clickhouse => format!(
             "SELECT name, type, startsWith(type, 'Nullable('), default_expression, is_in_primary_key, default_kind IN ('MATERIALIZED', 'ALIAS'), comment \
@@ -291,6 +294,19 @@ pub fn list_columns(engine: Engine, t: &TableRef) -> String {
         ),
         _ => String::new(),
     }
+}
+
+/// Names of the identity and generated columns, where `list_columns` can't tell them on every
+/// server version (PostgreSQL: the catalog columns came with 10 and 12). It may fail.
+pub fn list_generated(engine: Engine, t: &TableRef) -> Option<String> {
+    (engine == Engine::Postgres).then(|| {
+        format!(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = {} AND table_name = {} \
+             AND (is_identity = 'YES' OR is_generated = 'ALWAYS')",
+            string(engine, if t.schema.is_empty() { "public" } else { &t.schema }),
+            string(engine, &t.name)
+        )
+    })
 }
 
 /// Indexes: rows of (index, unique, primary, column), ordered by index and position.
@@ -666,6 +682,26 @@ mod tests {
         assert!(object_list(Engine::Postgres, "d", "").unwrap().contains(r"NOT LIKE 'pg\_%'"));
         assert!(object_list(Engine::Postgres, "d", "s").unwrap().contains("n.nspname = 's'"));
         assert!(object_list(Engine::Redis, "0", "").is_none());
+    }
+
+    #[test]
+    fn sqlite_columns_filled_in_by_the_server() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE a (id INTEGER PRIMARY KEY, v TEXT, g TEXT AS (v || 'x')); CREATE TABLE b (id INT PRIMARY KEY, v TEXT);
+             CREATE TABLE c (x INTEGER, y INTEGER, PRIMARY KEY (x, y)); CREATE TABLE d (id INTEGER PRIMARY KEY, v TEXT) WITHOUT ROWID;",
+        )
+        .unwrap();
+        let auto = |name: &str| -> Vec<(String, bool)> {
+            let mut st = c.prepare(&list_columns(Engine::Sqlite, &t("main", "", name))).unwrap();
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(5)?))).unwrap().map(Result::unwrap).collect();
+            rows
+        };
+        // Generated columns are not listed at all.
+        assert_eq!(auto("a"), [("id".into(), true), ("v".into(), false)]);
+        assert_eq!(auto("b"), [("id".into(), false), ("v".into(), false)]);
+        assert_eq!(auto("c"), [("x".into(), false), ("y".into(), false)]);
+        assert_eq!(auto("d"), [("id".into(), false), ("v".into(), false)]);
     }
 
     #[test]

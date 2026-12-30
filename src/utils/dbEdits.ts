@@ -1,6 +1,6 @@
 // Pending grid edits of a table page, and the change list sent to `db_edit_apply`.
-import type { Cell, ResultSet, RowEdit } from "../types/db";
-import { sameCell } from "./dbCell";
+import type { Cell, ResultSet, RowEdit, TableInfo } from "../types/db";
+import { isCut, sameCell } from "./dbCell";
 import type { GridBatch } from "./dbGrid";
 
 export interface PendingEdits {
@@ -72,10 +72,6 @@ export function addInsert(e: PendingEdits, defaults: Record<string, Cell> = {}):
   return { ...e, inserts: [...e.inserts, { ...defaults }] };
 }
 
-export function removeInsert(e: PendingEdits, index: number): PendingEdits {
-  return { ...e, inserts: e.inserts.filter((_, i) => i !== index) };
-}
-
 export function toggleDelete(e: PendingEdits, rows: number[]): PendingEdits {
   const deletes = new Set(e.deletes);
   const all = rows.every((r) => deletes.has(r));
@@ -84,6 +80,40 @@ export function toggleDelete(e: PendingEdits, rows: number[]): PendingEdits {
     else deletes.add(r);
   }
   return { ...e, deletes };
+}
+
+/** What deleting `rows` does: new rows are dropped, loaded ones marked (or unmarked when all of them already are). */
+export function deletePlan(e: PendingEdits, rows: number[], loaded: number): { kind: "delete" | "undelete" | "removeNew"; count: number } {
+  const saved = rows.filter((r) => r < loaded);
+  if (!saved.length) return { kind: "removeNew", count: rows.length };
+  return { kind: saved.length === rows.length && saved.every((r) => e.deletes.has(r)) ? "undelete" : "delete", count: rows.length };
+}
+
+export function deleteRows(e: PendingEdits, rows: number[], loaded: number): PendingEdits {
+  if (deletePlan(e, rows, loaded).kind === "undelete") return toggleDelete(e, rows);
+  const dropped = new Set(rows.filter((r) => r >= loaded).map((r) => r - loaded));
+  return {
+    ...e,
+    deletes: new Set([...e.deletes, ...rows.filter((r) => r < loaded)]),
+    inserts: dropped.size ? e.inserts.filter((_, i) => !dropped.has(i)) : e.inserts,
+  };
+}
+
+/**
+ * New rows with the values of existing ones (column → value). Columns the server fills in are left
+ * out, so are ones the table doesn't list (rowid). Null when a value is only partly loaded.
+ */
+export function duplicateRows(meta: Pick<TableInfo, "columns">, rows: Record<string, Cell>[]): Record<string, Cell>[] | null {
+  const names = meta.columns.filter((c) => !c.auto).map((c) => c.name);
+  const out = rows.map((row) => Object.fromEntries(names.filter((n) => n in row).map((n) => [n, row[n]])));
+  return out.some((row) => Object.values(row).some(isCut)) ? null : out;
+}
+
+/** Key columns the duplicates share with their originals: saving fails until those are changed. */
+export function duplicatedKeys(meta: Pick<TableInfo, "columns" | "indexes" | "rowKey">, copies: Record<string, Cell>[]): string[] {
+  const unique = [meta.columns.filter((c) => c.key).map((c) => c.name), meta.rowKey, ...meta.indexes.filter((i) => i.unique).map((i) => i.columns)];
+  const clash = unique.filter((key) => key.length && copies.some((row) => key.every((c) => row[c] !== undefined && row[c] !== null)));
+  return [...new Set(clash.flat())];
 }
 
 /** The value shown for a loaded row's cell (pending edit or original). */

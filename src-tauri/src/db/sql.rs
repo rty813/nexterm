@@ -166,7 +166,7 @@ pub async fn table_info(conn: &mut SqlConn, engine: Engine, variant: &str, t: &T
     if cols.rows.is_empty() {
         bail!("找不到表 {}", t.name);
     }
-    let columns: Vec<ColumnInfo> = cols
+    let mut columns: Vec<ColumnInfo> = cols
         .rows
         .iter()
         .map(|r| ColumnInfo {
@@ -179,6 +179,14 @@ pub async fn table_info(conn: &mut SqlConn, engine: Engine, variant: &str, t: &T
             comment: Some(text(r.get(6))).filter(|d| !d.is_empty()),
         })
         .collect();
+    if let Some(sql) = dialect::list_generated(engine, t) {
+        if let Ok(set) = conn.query(&sql).await {
+            let names = set.texts(0);
+            for c in columns.iter_mut().filter(|c| names.contains(&c.name)) {
+                c.auto = true;
+            }
+        }
+    }
     let mut indexes: Vec<IndexInfo> = Vec::new();
     let sql = dialect::list_indexes(engine, t);
     if !sql.is_empty() {

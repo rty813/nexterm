@@ -115,7 +115,7 @@ pub struct ColumnInfo {
     pub default: Option<String>,
     /// Part of the primary key.
     pub key: bool,
-    /// Filled in by the server (auto increment, identity, serial).
+    /// Filled in by the server (auto increment, identity, serial, generated / computed columns).
     pub auto: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,

@@ -427,6 +427,24 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
     },
     [paneId, collection]
   );
+  /** Marks documents of the grid for deletion (or takes the mark back). */
+  const deleteMenu = (rows: number[]): MenuItem[] => {
+    const picked = rows.map((r) => slice.start + r).filter((at) => docs[at]?._id !== undefined);
+    if (!editable || !picked.length) return [];
+    const undo = picked.every((at) => removals.has(at));
+    return [
+      {
+        label: undo ? t("db.mongo.undeleteDocs", { count: picked.length }) : t("db.mongo.deleteDocs", { count: picked.length }),
+        danger: !undo,
+        onClick: () =>
+          setRemovals((cur) => {
+            const next = new Set(cur);
+            for (const at of picked) undo ? next.delete(at) : next.add(at);
+            return next;
+          }),
+      },
+    ];
+  };
   const setView = (table: boolean) => {
     setShowIndexes(false);
     setAsTable(table);
@@ -662,25 +680,10 @@ export const DbMongoTab: React.FC<Props> = ({ paneId, info, collection, visible,
               if (!col) return [];
               const v = getPath(shownDoc(slice.start + r), col.name);
               const items = [...columnMenu(col.name, v), ...(mode === "find" ? fieldMenu(col.name, v) : [])];
-              if (editable) {
-                const picked = (rows.length ? rows : [r]).map((x) => slice.start + x).filter((at) => docs[at]?._id !== undefined);
-                const undo = picked.every((at) => removals.has(at));
-                items.push(
-                  { type: "separator" },
-                  {
-                    label: undo ? t("db.mongo.undeleteDocs", { count: picked.length }) : t("db.mongo.deleteDocs", { count: picked.length }),
-                    danger: !undo,
-                    onClick: () =>
-                      setRemovals((cur) => {
-                        const next = new Set(cur);
-                        for (const at of picked) undo ? next.delete(at) : next.add(at);
-                        return next;
-                      }),
-                  }
-                );
-              }
-              return items;
+              const del = deleteMenu(rows.length ? rows : [r]);
+              return del.length ? [...items, { type: "separator" }, ...del] : items;
             }}
+            rowMenu={deleteMenu}
             emptyText={loading ? t("db.loading") : t("db.mongo.noDocs")}
           />
         ) : (

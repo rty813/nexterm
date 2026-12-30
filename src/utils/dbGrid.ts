@@ -67,6 +67,18 @@ export function selectionBounds(s: Selection): { r0: number; r1: number; c0: num
   };
 }
 
+/** Whole rows from the row numbers: a click takes one, Shift or dragging extends from the anchor's
+ * row, and a right click inside the selected rows keeps them all. */
+export function selectRows(s: Selection | null, row: number, lastCol: number, mode: "click" | "extend" | "menu"): Selection {
+  let [from, to] = [row, row];
+  if (s && mode === "extend") from = s.anchor.row;
+  else if (s && mode === "menu") {
+    const { r0, r1 } = selectionBounds(s);
+    if (row >= r0 && row <= r1) [from, to] = [r0, r1];
+  }
+  return { anchor: { row: from, col: 0 }, focus: { row: to, col: lastCol } };
+}
+
 export function inSelection(s: Selection | null, row: number, col: number): boolean {
   if (!s) return false;
   const b = selectionBounds(s);

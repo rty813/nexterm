@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { dbFallbackLabel, dbSessionFromUrl, dbTargetSummary, parseDbUrl, redactUri } from "../utils/dbSession";
 import { cellCopyText, cellText, parseEditInput, sameCell } from "../utils/dbCell";
-import { autoWidths, columnOffsets, dropIndex, frozenFirst, loadGridLayout, mergeOrder, moveFocus, moveItem, nearestMatch, reorderShown, saveGridLayout, searchCells, selectionTsv, visibleRange, ROW_HEIGHT, MIN_COL_SHRINK } from "../utils/dbGrid";
-import { addInsert, editCount, emptyEdits, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete } from "../utils/dbEdits";
+import { autoWidths, columnOffsets, dropIndex, frozenFirst, loadGridLayout, mergeOrder, moveFocus, moveItem, nearestMatch, reorderShown, saveGridLayout, searchCells, selectionTsv, selectRows, visibleRange, ROW_HEIGHT, MIN_COL_SHRINK } from "../utils/dbGrid";
+import { addInsert, deletePlan, deleteRows, duplicatedKeys, duplicateRows, editCount, emptyEdits, setCell, setInsertCell, shownCell, toRowEdits, toggleDelete } from "../utils/dbEdits";
 import { filterHistory, loadHistory, pushHistory, saveHistory } from "../utils/dbHistory";
 import { completionSchema, formatterLanguage, quoteIdent, quoteString } from "../utils/dbDialect";
 import {
@@ -23,7 +23,7 @@ import { cellKind, commonKind, extJsonKind } from "../utils/dbCell";
 import { jsonTokens } from "../utils/jsonTokens";
 import { formatReply, keyTree, quoteArg, ttlText } from "../utils/redisKeys";
 import { isTerminalSession } from "../types/domain";
-import type { DbColumn } from "../types/db";
+import type { ColumnInfo, DbColumn } from "../types/db";
 
 describe("database connection URLs", () => {
   it("parses SQL engine URLs", () => {
@@ -122,6 +122,49 @@ describe("pending grid edits", () => {
       { op: "insert", values: { id: null, name: "new" } },
     ]);
     expect(editCount(toggleDelete(e, [2, 3]))).toBe(2);
+  });
+});
+
+describe("deleting and duplicating rows", () => {
+  const column = (name: string, extra: Partial<ColumnInfo> = {}): ColumnInfo => ({ name, dbType: "int", nullable: true, key: false, auto: false, ...extra });
+
+  it("marks loaded rows and drops new ones", () => {
+    let e = addInsert(addInsert(emptyEdits(), { a: 1 }), { a: 2 });
+    // Rows 0-2 are loaded, 3 and 4 are new.
+    expect(deletePlan(e, [3, 4], 3)).toEqual({ kind: "removeNew", count: 2 });
+    expect(deleteRows(e, [3], 3)).toMatchObject({ inserts: [{ a: 2 }] });
+    expect(deleteRows(e, [3], 3).deletes.size).toBe(0);
+    expect(deletePlan(e, [1, 2, 3], 3)).toEqual({ kind: "delete", count: 3 });
+    e = deleteRows(e, [1, 2, 3], 3);
+    expect([...e.deletes]).toEqual([1, 2]);
+    expect(e.inserts).toEqual([{ a: 2 }]);
+    // Partly marked rows are all marked; only a fully marked selection is taken back.
+    e = deleteRows(e, [0, 1], 3);
+    expect([...e.deletes].sort()).toEqual([0, 1, 2]);
+    expect(deletePlan(e, [0, 1], 3).kind).toBe("undelete");
+    expect([...deleteRows(e, [0, 1], 3).deletes]).toEqual([2]);
+  });
+
+  it("copies the values the server does not fill in", () => {
+    const meta = { columns: [column("id", { key: true, auto: true }), column("name"), column("code")], rowKey: ["id"], indexes: [{ name: "u", columns: ["code"], unique: true, primary: false }] };
+    const copies = duplicateRows(meta, [{ __rowid__: 7, id: 1, name: null, code: 5 }, { name: "new" }])!;
+    expect(copies).toEqual([{ name: null, code: 5 }, { name: "new" }]);
+    expect(duplicatedKeys(meta, copies)).toEqual(["code"]);
+    // NULL never clashes in a unique index.
+    expect(duplicatedKeys(meta, [{ name: "a", code: null }])).toEqual([]);
+    expect(duplicateRows(meta, [{ name: { $text: "abc", cut: true } }])).toBeNull();
+    const typed = { columns: [column("a", { key: true }), column("b", { key: true })], rowKey: ["a", "b"], indexes: [] };
+    expect(duplicatedKeys(typed, duplicateRows(typed, [{ a: 1, b: 2 }])!)).toEqual(["a", "b"]);
+  });
+
+  it("selects whole rows from the row numbers", () => {
+    const rows = (a: number, b: number) => ({ anchor: { row: a, col: 0 }, focus: { row: b, col: 4 } });
+    const cells = { anchor: { row: 5, col: 2 }, focus: { row: 3, col: 1 } };
+    expect(selectRows(cells, 4, 4, "click")).toEqual(rows(4, 4));
+    expect(selectRows(cells, 1, 4, "extend")).toEqual(rows(5, 1));
+    expect(selectRows(cells, 4, 4, "menu")).toEqual(rows(3, 5));
+    expect(selectRows(cells, 6, 4, "menu")).toEqual(rows(6, 6));
+    expect(selectRows(null, 2, 4, "extend")).toEqual(rows(2, 2));
   });
 });
 
