@@ -77,6 +77,36 @@ export interface TableInfo {
   readOnlyReason?: string;
 }
 
+/** A table as the designer edits it (Rust `db/tools/design.rs`). */
+export interface DesignPart {
+  name: string;
+  /** MySQL prefix length. */
+  length?: number;
+  desc: boolean;
+}
+
+export interface TableDesign {
+  /** Identifies the structure read; saving is refused when it changed since. */
+  stamp: string;
+  name: string;
+  comment: string;
+  /** `default` is SQL text; for a generated column its expression. */
+  columns: { name: string; type: string; nullable: boolean; default: string | null; auto: boolean; comment: string; generated: boolean }[];
+  primary: string[];
+  primaryLocked: boolean;
+  /** `fixed`: only the name can change; `locked`: nothing can; `constraint`: a UNIQUE constraint, never descending. */
+  indexes: { name: string; unique: boolean; parts: DesignPart[]; fixed: boolean; locked: boolean; constraint: boolean; definition: string }[];
+}
+
+/** The table as it should become. `orig`: the current name, none for something new. */
+export interface DesignWanted {
+  name: string;
+  comment: string;
+  columns: { orig?: string; name: string; type: string; nullable: boolean; default?: string; auto: boolean; comment: string }[];
+  primary: string[];
+  indexes: { orig?: string; name: string; unique: boolean; parts: DesignPart[] }[];
+}
+
 export interface DbInfo {
   engine: string;
   variant: string;

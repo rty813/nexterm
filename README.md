@@ -32,7 +32,7 @@
 ## What it covers
 
 - **Terminals and remote desktops**. SSH, WSL, PowerShell, CMD, serial, Telnet, raw TCP, ADB, RDP and VNC in the same workspace, with nested panes, session search, quick commands and port forwarding.
-- **Database work**. SQL editing, table browsing and editing, visual filters, import/export, Redis keys, MongoDB documents, TLS, proxies and SSH jump hosts.
+- **Database work**. SQL editing, table browsing and editing, visual table structure editing, visual filters, import/export, Redis keys, MongoDB documents, TLS, proxies and SSH jump hosts.
 - **[Test APIs](https://rty813.github.io/nexterm/en/guide/api)** over HTTP, GraphQL, WebSocket and gRPC. Switch environments, reach private endpoints through SSH and exchange requests with Reqable.
 - **Remote files**. SFTP, SCP, FTP, FTPS, WebDAV and S3 with an Explorer-style file manager, previews, concurrent transfers and local editing with automatic upload on save.
 - **Agents and MCP**. Find Claude Code, Codex, Antigravity CLI and OpenCode conversations by project, and review tasks across windows. The built-in MCP server provides approval-based access to terminals, files, databases and remote desktops. See the [guide](https://rty813.github.io/nexterm/en/guide/mcp#agent-workbench).

@@ -35,6 +35,7 @@ import { confirmAsk } from "../utils/confirm";
 import { quoteAlways } from "../utils/dbDialect";
 import { DbResultGrid } from "./DbResultGrid";
 import { columnIndexes, loadHeaderNotes, saveHeaderNotes, type GridBatch } from "../utils/dbGrid";
+import { DbStructure } from "./DbStructure";
 import { DbCellViewer, DbExportDialog, DbImportDialog, DbModal, DbSqlPreviewDialog } from "./DbDialogs";
 import type { MenuItem } from "./ContextMenu";
 
@@ -50,6 +51,8 @@ interface Props {
   /** Unsaved edits (closing the tab asks). */
   onDirty: (dirty: boolean) => void;
   onQuery: (sql: string) => void;
+  /** The structure was changed here; `name` is the table's name now. */
+  onStructureSaved: (name: string) => void;
   /** Where the grid's column layout is remembered (the session; the table is added here). */
   layoutBase?: string;
   /** Another tool has committed writes to this table. */
@@ -57,12 +60,20 @@ interface Props {
 }
 
 /** A table's rows (paged, filtered, sorted, editable) and its structure. */
-export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery, layoutBase, changeVersion = 0 }) => {
+export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, visible, onToast, onDirty, onQuery, onStructureSaved, layoutBase, changeVersion = 0 }) => {
   const { t } = useTranslation();
   const engine = info.engine as DbEngine;
   const [view, setView] = useState(initialView);
   const [meta, setMeta] = useState<TableInfo | null>(null);
   const [metaError, setMetaError] = useState("");
+  const [metaKey, setMetaKey] = useState(0);
+  /** The newest structure read; `meta` follows it once no cell is being edited. */
+  const [newestMeta, setNewestMeta] = useState<TableInfo | null>(null);
+  /** The structure was saved here and the new one is not known yet: no cells can be edited. */
+  const [metaOutdated, setMetaOutdated] = useState(false);
+  /** The structure view stays mounted once opened, with its unsaved changes. */
+  const [structureSeen, setStructureSeen] = useState(initialView === "structure");
+  const [designDirty, setDesignDirty] = useState(false);
   const [page, setPage] = useState<ResultSet | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -100,6 +111,9 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
   };
 
   const pending = editCount(edits);
+  const pendingNow = useRef(0);
+  pendingNow.current = pending;
+  const metaWaiting = useRef(false);
   const seenVersion = useRef(changeVersion);
   useEffect(() => {
     if (changeVersion === seenVersion.current || pending || !visible || loading || view !== "data") return;
@@ -108,21 +122,59 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
     setReloadKey(v => v + 1);
   }, [changeVersion, pending, visible, loading, view]);
   useEffect(() => {
-    onDirty(pending > 0);
-  }, [pending, onDirty]);
+    onDirty(pending > 0 || designDirty);
+  }, [pending, designDirty, onDirty]);
 
   useEffect(() => {
     let alive = true;
     void db
       .tableInfo(paneId, table)
-      .then((m) => alive && setMeta(m))
-      .catch((e) => alive && setMetaError(String(e)));
+      .then((m) => {
+        if (!alive) return;
+        setNewestMeta(m);
+        setMetaError("");
+        setMetaOutdated(false);
+        // Another `meta` loads the rows again, which would throw away unsaved cells.
+        if (pendingNow.current) metaWaiting.current = true;
+        else setMeta(m);
+      })
+      // A failed refresh keeps what is shown (with its unsaved changes).
+      .catch((e) => {
+        if (!alive) return;
+        setMetaOutdated(false);
+        if (meta) onToast(String(e));
+        else setMetaError(String(e));
+      });
     return () => {
       alive = false;
     };
-  }, [paneId, table]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneId, table, metaKey]);
 
-  const editable = Boolean(meta && info.editable && meta.rowKey.length && !meta.readOnlyReason);
+  useEffect(() => {
+    if (pending || !metaWaiting.current) return;
+    metaWaiting.current = false;
+    setMetaKey((k) => k + 1);
+  }, [pending]);
+
+  /** The columns may be other ones now: the data view starts over when it is shown next. */
+  const structureSaved = (name: string) => {
+    setPage(null);
+    setCount(null);
+    setError("");
+    setEdits(emptyEdits());
+    setWhereText("");
+    setWhere("");
+    setRules([]);
+    setSorts([]);
+    setApplied({ rules: [], sorts: [] });
+    setOffset(0);
+    setMetaOutdated(true);
+    setMetaKey((k) => k + 1);
+    onStructureSaved(name);
+  };
+
+  const editable = Boolean(meta && !metaOutdated && info.editable && meta.rowKey.length && !meta.readOnlyReason);
   const filterSql = useMemo(() => rulesSql(engine, applied.rules, where), [engine, applied.rules, where]);
   const order = useMemo(() => sortOrder(applied.sorts), [applied.sorts]);
   const applyPanel = (next = { rules, sorts }) => {
@@ -389,7 +441,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           <button type="button" className={`btn-ghost btn-xs ${view === "data" ? "active" : ""}`} onClick={() => setView("data")}>
             <Table2 size={13} /> {t("db.table.data")}
           </button>
-          <button type="button" className={`btn-ghost btn-xs ${view === "structure" ? "active" : ""}`} onClick={() => setView("structure")}>
+          <button type="button" className={`btn-ghost btn-xs ${view === "structure" ? "active" : ""}`} onClick={() => (setView("structure"), setStructureSeen(true))}>
             <Columns3 size={13} /> {t("db.table.structure")}
           </button>
         </div>
@@ -491,7 +543,7 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
         />
       )}
 
-      {view === "data" ? (
+      {view === "data" && (
         <>
           {error ? (
             <div className="db-tab-error">{error}</div>
@@ -567,8 +619,20 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
             />
           </div>
         </>
-      ) : (
-        <DbStructure meta={meta} />
+      )}
+      {structureSeen && (
+        <DbStructure
+          paneId={paneId}
+          info={info}
+          table={table}
+          meta={newestMeta ?? meta}
+          visible={view === "structure"}
+          gridDirty={pending > 0}
+          onToast={onToast}
+          onDirty={setDesignDirty}
+          onSaved={structureSaved}
+          onRefresh={() => setMetaKey((k) => k + 1)}
+        />
       )}
 
       {viewer && viewerCol && (
@@ -608,68 +672,6 @@ export const DbTableTab: React.FC<Props> = ({ paneId, info, table, initialView, 
           onClose={() => setImporting(false)}
           onDone={(m) => (onToast(m), setReloadKey((k) => k + 1))}
         />
-      )}
-    </div>
-  );
-};
-
-const DbStructure: React.FC<{ meta: TableInfo }> = ({ meta }) => {
-  const { t } = useTranslation();
-  return (
-    <div className="db-structure">
-      <h4>{t("db.table.columns")}</h4>
-      <table className="manager-table db-structure-table">
-        <thead>
-          <tr>
-            <th>{t("db.table.colName")}</th>
-            <th>{t("db.table.colType")}</th>
-            <th>{t("db.table.colNull")}</th>
-            <th>{t("db.table.colDefault")}</th>
-            <th>{t("db.table.colKey")}</th>
-            <th>{t("db.table.colComment")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {meta.columns.map((c) => (
-            <tr key={c.name}>
-              <td className="db-mono">{c.name}</td>
-              <td className="db-mono">{c.dbType}</td>
-              <td>{c.nullable ? "✓" : ""}</td>
-              <td className="db-mono">{c.default ?? ""}</td>
-              <td>{[c.key ? "PK" : "", c.auto ? "AUTO" : ""].filter(Boolean).join(" ")}</td>
-              <td>{c.comment ?? ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {meta.indexes.length > 0 && (
-        <>
-          <h4>{t("db.table.indexes")}</h4>
-          <table className="manager-table db-structure-table">
-            <thead>
-              <tr>
-                <th>{t("db.table.colName")}</th>
-                <th>{t("db.table.indexColumns")}</th>
-                <th>{t("db.table.unique")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {meta.indexes.map((i) => (
-                <tr key={i.name}>
-                  <td className="db-mono">{i.name}</td>
-                  <td className="db-mono">{i.columns.join(", ")}</td>
-                  <td>{i.primary ? "PRIMARY" : i.unique ? "UNIQUE" : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      )}
-      {meta.ddl && (
-        <>
-          <h4>DDL</h4>
-          <pre className="db-sql-preview">{meta.ddl}</pre>
-        </>
       )}
     </div>
   );

@@ -82,7 +82,7 @@ fn column_comment(e: Engine, table: &str, c: &Column) -> String {
     format!("COMMENT ON COLUMN {table}.{} IS {}", ident(e, &c.name), comment_value(e, &c.comment))
 }
 
-fn comment_value(e: Engine, s: &str) -> String {
+pub(super) fn comment_value(e: Engine, s: &str) -> String {
     if s.is_empty() {
         "NULL".into()
     } else {
@@ -107,7 +107,7 @@ fn index_def(ix: &Index) -> String {
 
 /// Secondary index identifiers are schema-scoped in PostgreSQL and SQLite.
 /// Qualify SQLite's *index*, never the table after ON.
-fn create_index(e: Engine, t: &TableRef, ix: &Index, rename: bool) -> String {
+pub(super) fn create_index(e: Engine, t: &TableRef, ix: &Index, rename: bool) -> String {
     let table = qualified(e, t);
     let independent = matches!(e, Engine::Postgres | Engine::Sqlite) || (e == Engine::Sqlserver && ix.constraint);
     let name = if rename && independent { format!("{}_{}", t.name, ix.name) } else { ix.name.clone() };
@@ -243,7 +243,7 @@ fn modify(e: Engine, t: &str, src: &Column, dst: &Column) -> Vec<String> {
     vec![]
 }
 
-fn drop_index(e: Engine, t: &TableRef, ix: &Index) -> Option<String> {
+pub(super) fn drop_index(e: Engine, t: &TableRef, ix: &Index) -> Option<String> {
     let table = qualified(e, t);
     let name = ident(e, &ix.name);
     if e == Engine::Sqlite && (ix.primary || ix.constraint) {

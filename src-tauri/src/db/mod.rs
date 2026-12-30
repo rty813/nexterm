@@ -178,6 +178,23 @@ impl PaneDb {
         lock(&self.running).remove(exec_id);
     }
 
+    /// Ask the server to stop what a connection is running right now (nothing when it is idle).
+    pub async fn interrupt(&self, cancel: &Cancel) {
+        match cancel {
+            Cancel::Sqlite(h) => h.interrupt(),
+            Cancel::Postgres(t) => {
+                let _ = postgres::cancel(&self.ctx.opts, &self.ctx.dialer, t).await;
+            }
+            Cancel::Mysql(id) => {
+                if let Ok(mut c) = SqlConn::open(&self.ctx, "").await {
+                    let _ = c.run(&format!("KILL QUERY {id}"), 0).await;
+                }
+            }
+            Cancel::Clickhouse(c) => c.kill().await,
+            Cancel::None => {}
+        }
+    }
+
     /// Stop what `exec_id` runs: ask the server where the engine can, and stop waiting.
     pub fn cancel(self: &Arc<Self>, exec_id: &str) {
         let Some(r) = lock(&self.running).remove(exec_id) else { return };
@@ -189,18 +206,8 @@ impl PaneDb {
         let me = Arc::clone(self);
         // Called from a synchronous command too: not `tokio::spawn`.
         tauri::async_runtime::spawn(async move {
-            match r.cancel {
-                Some(Cancel::Sqlite(h)) => h.interrupt(),
-                Some(Cancel::Postgres(t)) => {
-                    let _ = postgres::cancel(&me.ctx.opts, &me.ctx.dialer, &t).await;
-                }
-                Some(Cancel::Mysql(id)) => {
-                    if let Ok(mut c) = SqlConn::open(&me.ctx, "").await {
-                        let _ = c.run(&format!("KILL QUERY {id}"), 0).await;
-                    }
-                }
-                Some(Cancel::Clickhouse(c)) => c.kill().await,
-                Some(Cancel::None) | None => {}
+            if let Some(c) = &r.cancel {
+                me.interrupt(c).await;
             }
             // Give the server a moment to stop the statement before the runner gives up on it.
             tokio::time::sleep(Duration::from_millis(300)).await;

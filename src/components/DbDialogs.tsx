@@ -84,8 +84,8 @@ export const DbCellViewer: React.FC<{
 };
 
 /** The statements a save will run, to confirm. */
-export const DbSqlPreviewDialog: React.FC<{ statements: string[]; busy: boolean; error?: string; hint?: string; onConfirm: () => void; onClose: () => void }> = ({
-  statements, busy, error, hint, onConfirm, onClose,
+export const DbSqlPreviewDialog: React.FC<{ statements: string[]; busy: boolean; error?: string; hint?: string; warnings?: string[]; onStop?: () => void; onConfirm: () => void; onClose: () => void }> = ({
+  statements, busy, error, hint, warnings, onStop, onConfirm, onClose,
 }) => {
   const { t } = useTranslation();
   const text = statements.map((s) => `${s};`).join("\n");
@@ -100,9 +100,15 @@ export const DbSqlPreviewDialog: React.FC<{ statements: string[]; busy: boolean;
           <button type="button" className="btn-ghost" onClick={() => void backend.writeClipboard(text)}>
             <Copy size={13} /> {t("db.grid.copy")}
           </button>
-          <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
-            {t("db.cancel")}
-          </button>
+          {busy && onStop ? (
+            <button type="button" className="btn-ghost" onClick={onStop}>
+              {t("db.stop")}
+            </button>
+          ) : (
+            <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
+              {t("db.cancel")}
+            </button>
+          )}
           <button type="button" className="btn-primary" onClick={onConfirm} disabled={busy}>
             {busy ? t("db.edit.saving") : t("db.edit.commit")}
           </button>
@@ -110,6 +116,11 @@ export const DbSqlPreviewDialog: React.FC<{ statements: string[]; busy: boolean;
       }
     >
       <p className="adv-hint">{hint ?? t("db.edit.previewHint")}</p>
+      {warnings?.map((w) => (
+        <p key={w} className="db-ds-warning">
+          {w}
+        </p>
+      ))}
       <pre className="db-sql-preview">{text}</pre>
     </Modal>
   );

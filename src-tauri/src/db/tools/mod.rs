@@ -4,6 +4,7 @@
 
 mod catalog;
 mod data;
+pub mod design;
 mod dictionary;
 mod relations;
 mod rows;
@@ -30,8 +31,9 @@ use crate::AppContext;
 use catalog::Table;
 
 // mysql_async reads the server's text protocol. Keep quoting consistent
-// with dialect::string and preserve explicit zero-valued auto-increment IDs.
-const MYSQL_MODE: &str = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(@@session.sql_mode,'NO_BACKSLASH_ESCAPES',''),',,',',')), ''), 'STRICT_ALL_TABLES','NO_AUTO_VALUE_ON_ZERO')";
+// with dialect::string and preserve explicit zero-valued auto-increment IDs. With ANSI_QUOTES
+// (also part of ANSI) SHOW CREATE TABLE quotes names in a way the catalog does not read.
+const MYSQL_MODE: &str = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(TRIM(BOTH ',' FROM REPLACE(REPLACE(REPLACE(CONCAT(',',@@session.sql_mode,','),',NO_BACKSLASH_ESCAPES,',','),',ANSI_QUOTES,',','),',ANSI,',',')), ''), 'STRICT_ALL_TABLES','NO_AUTO_VALUE_ON_ZERO')";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

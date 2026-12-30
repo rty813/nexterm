@@ -227,6 +227,15 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
     }));
   };
 
+  /** A table's structure was saved in its tab: other tabs on it follow a new name. */
+  const structureSaved = useCallback((table: TableRef, name: string) => {
+    if (name !== table.name) {
+      const same = (x: TableRef) => x.database === table.database && x.schema === table.schema && x.name === table.name;
+      setTabs((list) => list.map((x) => (x.kind === "table" && x.table && same(x.table) ? { ...x, title: name, table: { ...x.table, name } } : x)));
+    }
+    schemaChanged();
+  }, [schemaChanged]);
+
   const dropTable = useCallback(async (table: TableRef) => {
     if (!info || info.readOnly) return;
     const label = table.schema ? `${table.schema}.${table.name}` : table.name;
@@ -535,6 +544,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                           onToast={extras.onToast}
                           onDirty={dirtyFor(tab.id)}
                           onQuery={(sql) => newQuery(tab.table!.database, tab.table!.schema, sql)}
+                          onStructureSaved={(name) => structureSaved(tab.table!, name)}
                           layoutBase={session.id}
                         />
                       );

@@ -33,6 +33,10 @@ impl ForeignKey {
         self.namespace.is_empty()
     }
 
+    pub fn uses(&self, column: &str) -> bool {
+        self.fields.iter().any(|f| f == column)
+    }
+
     pub fn definition(&self, e: Engine, destination: &TableRef) -> String {
         let mut target = destination.clone();
         target.name.clone_from(&self.parent);

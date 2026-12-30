@@ -104,6 +104,12 @@ fn field(row: &[Value], n: usize) -> Option<String> {
 /// Find the outer column list without mistaking parentheses/commas in
 /// identifiers, strings, functions, DECIMAL(p,s), enum definitions, etc.
 pub(super) fn body(e: Engine, sql: &str) -> Result<(&str, Vec<&str>)> {
+    let (first, entries, _) = parts(e, sql)?;
+    Ok((first, entries))
+}
+
+/// `body`, and what follows the closing parenthesis.
+pub(super) fn parts(e: Engine, sql: &str) -> Result<(&str, Vec<&str>, &str)> {
     let mut lex = Lexer::new(sql, e);
     let mut depth = 0usize;
     let mut first = 0;
@@ -120,7 +126,7 @@ pub(super) fn body(e: Engine, sql: &str) -> Result<(&str, Vec<&str>)> {
             }
             Tok::Punct(b')') if depth == 1 => {
                 entries.push(sql[start..i].trim());
-                return Ok((&sql[first..], entries));
+                return Ok((&sql[first..], entries, sql[end..].trim()));
             }
             Tok::Punct(b')') if depth > 1 => depth -= 1,
             Tok::Punct(b',') if depth == 1 => {
@@ -133,7 +139,7 @@ pub(super) fn body(e: Engine, sql: &str) -> Result<(&str, Vec<&str>)> {
     bail!("tools:catalog")
 }
 
-fn column_definition<'a>(e: Engine, entry: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn column_definition<'a>(e: Engine, entry: &'a str, name: &str) -> Option<&'a str> {
     let mut lex = Lexer::new(entry, e);
     while let Some((tok, a, b)) = lex.next() {
         if matches!(tok, Tok::Space | Tok::Comment) {

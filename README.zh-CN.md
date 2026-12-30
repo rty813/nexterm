@@ -32,7 +32,7 @@
 ## 主要能力
 
 - **终端与远程桌面**：SSH、WSL、PowerShell、CMD、串口、Telnet、Raw TCP、ADB、RDP 和 VNC 共用一个工作区，支持嵌套分屏、会话搜索、快捷命令和端口转发。
-- **数据库工作流**：SQL 编辑、表浏览与编辑、可视化筛选、导入导出、Redis 键管理、MongoDB 文档、TLS、代理和 SSH 跳板机。
+- **数据库工作流**：SQL 编辑、表浏览与编辑、可视化修改表结构、可视化筛选、导入导出、Redis 键管理、MongoDB 文档、TLS、代理和 SSH 跳板机。
 - **[API 调试](https://rty813.github.io/nexterm/guide/api)** 支持 HTTP、GraphQL、WebSocket 和 gRPC。在同一会话里切换环境、经由 SSH 访问内网接口，也可以导入和导出 Reqable 请求。
 - **远程文件**：SFTP、SCP、FTP、FTPS、WebDAV 和 S3，提供资源管理器式文件管理器、预览、并发传输，以及本地编辑后自动回传。
 - **Agent 与 MCP** 支持按项目查找 Claude Code、Codex、Antigravity CLI 和 OpenCode 会话，并集中查看跨窗口任务。内置 MCP 服务器可在审批后操作终端、文件、数据库和远程桌面，详见[使用指南](https://rty813.github.io/nexterm/guide/mcp#agent-工作台)。

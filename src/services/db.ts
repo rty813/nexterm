@@ -10,6 +10,7 @@ import type {
   Cell,
   CsvPreview,
   DbInfo,
+  DesignWanted,
   ExportOptions,
   ExportSource,
   MongoDocs,
@@ -24,6 +25,7 @@ import type {
   RowEdit,
   ScriptResult,
   StmtInfo,
+  TableDesign,
   TableInfo,
   TableRef,
   TreeNode,
@@ -123,6 +125,19 @@ export const db = {
   editApply(instanceId: string, table: TableRef, edits: RowEdit[]): Promise<number> {
     need();
     return invoke("db_edit_apply", { instanceId, table, edits });
+  },
+  /** The structure of a table for the designer; fails when it cannot be edited. `execId` stops it and the calls below (`cancel`). */
+  designLoad(instanceId: string, table: TableRef, execId: string): Promise<TableDesign> {
+    need();
+    return invoke("db_design_load", { instanceId, table, execId });
+  },
+  designPreview(instanceId: string, table: TableRef, wanted: DesignWanted, stamp: string, execId: string): Promise<string[]> {
+    need();
+    return invoke("db_design_preview", { instanceId, table, wanted, stamp, execId });
+  },
+  designApply(instanceId: string, table: TableRef, wanted: DesignWanted, stamp: string, execId: string): Promise<void> {
+    need();
+    return invoke("db_design_apply", { instanceId, table, wanted, stamp, execId });
   },
   exportData(
     instanceId: string,

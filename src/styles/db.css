@@ -879,6 +879,194 @@
 .db-mono {
   font-family: var(--font-mono);
 }
+
+/* ---------- table designer (DbStructure.tsx) ---------- */
+.db-structure-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+/* Only locks its fields; the layout is the wrapper's. */
+.db-ds-form {
+  display: contents;
+}
+.db-ds-status {
+  margin-left: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.db-ds-status.bad,
+.db-ds-warning {
+  color: var(--danger, #e06c75);
+}
+.db-ds-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.db-ds-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.db-ds-table {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 4px 0;
+}
+.db-ds-table label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 280px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.db-ds-table label.wide {
+  flex: 1 1 320px;
+}
+.db-ds-table .db-ds-input {
+  border-color: var(--border-subtle);
+}
+.db-ds-grid td {
+  padding: 3px 4px;
+  max-width: none;
+}
+.db-ds-grid th.narrow,
+.db-ds-grid td.narrow {
+  width: 1px;
+}
+.db-ds-grid th {
+  cursor: default;
+}
+/* Cells look like text until pointed at or edited. */
+.db-ds-input {
+  width: 100%;
+  min-width: 70px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs, 3px);
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 12px;
+  outline: none;
+}
+.db-ds-input::placeholder {
+  color: var(--fg-muted);
+  opacity: 0.55;
+}
+.db-ds-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.db-ds-input:focus {
+  border-color: var(--accent-line);
+  background: var(--bg-app);
+}
+.db-ds-input:disabled {
+  color: var(--fg-muted);
+}
+.db-ds-input.changed {
+  background: color-mix(in srgb, var(--warning, #d19a66) 22%, transparent);
+}
+.db-ds-grid input[type="checkbox"].changed {
+  outline: 2px solid color-mix(in srgb, var(--warning, #d19a66) 55%, transparent);
+}
+select.db-ds-input {
+  width: auto;
+  cursor: pointer;
+}
+select.db-ds-input option {
+  background: var(--bg-panel);
+  color: var(--fg-strong);
+}
+.db-ds-grid tr.added {
+  background: color-mix(in srgb, var(--success, #3fa66b) 12%, transparent);
+}
+.db-ds-grid tr.removed {
+  background: color-mix(in srgb, var(--danger, #e06c75) 10%, transparent);
+}
+.db-ds-grid tr.removed input,
+.db-ds-grid tr.removed .db-ds-fixed,
+.db-ds-grid tr.removed .db-ds-part {
+  text-decoration: line-through;
+}
+.db-ds-key,
+.db-ds-actions,
+.db-ds-auto,
+.db-ds-parts,
+.db-ds-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.db-ds-key .btn-xs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.45;
+}
+.db-ds-key .btn-xs.active {
+  opacity: 1;
+  color: var(--warning, #d19a66);
+}
+.db-ds-auto {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.db-ds-actions {
+  gap: 0;
+}
+.db-ds-parts {
+  flex-wrap: wrap;
+}
+.db-ds-part {
+  gap: 0;
+  height: 22px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs, 3px);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.db-ds-part button {
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.db-ds-part button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.db-ds-part button:disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.db-ds-part input {
+  width: 44px;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 11px;
+  outline: none;
+}
+.db-ds-fixed {
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
 .db-sql-preview {
   font-family: var(--font-mono);
   font-size: 12px;
