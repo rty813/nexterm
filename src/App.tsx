@@ -2233,7 +2233,9 @@ export const App: React.FC = () => {
   const agentLeaves = useMemo(() => allLeaves(ws.root), [ws.root]);
   const sources = useMemo(() => historySources(agentLeaves, nodeList, t("hub.here")), [agentLeaves, nodeList, t]);
   const currentSource = activeLeaf && sources.find(s => s.key === sourceKey(activeLeaf.session));
-  const live = useAgentLive(agentLeaves,sources,agentStates,activeLeaf?.paneId,locked);
+  const agentBar = settings.agentBar !== false;
+  // Only the status bar and the workbench need the active pane's usage at the fast rate.
+  const live = useAgentLive(agentLeaves,sources,agentStates,agentBar || agentVisible ? activeLeaf?.paneId : undefined,locked);
   const activeAgent = activeLeaf && live.tasks[activeLeaf.paneId];
   const jumpAgent = (id: string) => {
     setZoomedGroupId(null);
@@ -3801,7 +3803,7 @@ export const App: React.FC = () => {
               onManage={(target) => setQuickManager(target ?? {})}
             />
           )}
-          {!locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
+          {agentBar && !locked && !nativeFullscreen && activeAgent && activeLeaf && !plugins.active.tab &&
             <AgentStatusBar key={activeLeaf.paneId} status={activeAgent} record={live.active} retry={live.canRetry?live.retry:undefined}
               unlink={()=>setAgentStates(prev=>{
                 const s=prev[activeLeaf.paneId];

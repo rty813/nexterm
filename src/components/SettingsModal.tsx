@@ -561,6 +561,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
             <span>{t("agent.notifySetting")}</span>
           </label>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={draft.agentBar !== false}
+              onChange={(e) => setDraft({ ...draft, agentBar: e.target.checked })}
+            />
+            <span>{t("agent.barSetting")}</span>
+          </label>
           <AgentHookStatusLine status={hookStatus} />
           <div className="agent-hooks-row">
             <button

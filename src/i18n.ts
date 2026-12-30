@@ -389,6 +389,7 @@ export const resources = {
         testNotifyBody: "这是一条测试通知。看到它说明系统通知正常。",
         notifySetting: "Agent 完成、等待确认或出错时发送系统通知（正在查看该标签时不发）",
         notify: {
+        barSetting: "在终端下方显示 Agent 状态栏（状态、模型和上下文用量）",
           blocked: "{{app}} 需要你确认",
           done: "{{app}} 已完成",
           error: "{{app}} 出错了",
@@ -1117,6 +1118,7 @@ export const resources = {
         testNotifyBody: "Test notification: system notifications work.",
         notifySetting: "System notification when an agent finishes, needs approval or fails (not while you are viewing its tab)",
         notify: {
+        barSetting: "Show the agent status bar below the terminal (state, model and context usage)",
           blocked: "{{app}} needs your approval",
           done: "{{app}} finished",
           error: "{{app}} hit an error",

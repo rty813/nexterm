@@ -679,6 +679,8 @@ export interface AppSettings {
   agentScreenDetect?: boolean;
   /** Windows notification when an agent finishes, needs approval or fails (default on). */
   agentNotify?: boolean;
+  /** Show the agent's state, model and context usage in a bar below the terminal (default on). */
+  agentBar?: boolean;
   /** Check GitHub for a newer release at startup (default on). */
   checkUpdates?: boolean;
   /** API workbench: record sent requests in this computer's history (default on; read by the backend from settings.extra). */

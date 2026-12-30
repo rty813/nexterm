@@ -56,6 +56,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     "tabbar.shellIntegration",
     "agent.screenDetect",
     "agent.notifySetting",
+    "agent.barSetting",
     "settingsModal.closeAction",
     "update.section",
     "update.checkAtStartup",
