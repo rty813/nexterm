@@ -14,13 +14,15 @@ interface Props {
   target: string[];
   showTarget: boolean;
   create: boolean;
+  /** Existing targets are dropped and created again. */
+  replace: boolean;
   picked: Set<string>;
   setPicked: (s: Set<string>) => void;
   map: Map<string, string>;
   setMap: (map: Map<string, string>) => void;
 }
 
-export function TableSelection({ tool, names, source, target, showTarget, create, picked, setPicked, map, setMap }: Props) {
+export function TableSelection({ tool, names, source, target, showTarget, create, replace, picked, setPicked, map, setMap }: Props) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -129,7 +131,7 @@ export function TableSelection({ tool, names, source, target, showTarget, create
                   {has && picked.has(name) ? (
                     <input
                       className="text-input"
-                      list={create && tool === "transfer" ? undefined : choices}
+                      list={create && !replace && tool === "transfer" ? undefined : choices}
                       placeholder={t("dbTools.targetTable")}
                       aria-label={`${t("dbTools.targetTable")} · ${name}`}
                       value={match}
@@ -139,14 +141,16 @@ export function TableSelection({ tool, names, source, target, showTarget, create
                   ) : (
                     <span className="dbt-ellipsis">{exists ? match : "—"}</span>
                   )}
-                  <small className={(!has && !mapped) || !exists ? "dbt-risk" : ""}>
+                  <small className={(!has && !mapped) || !exists || (replace && picked.has(name)) ? "dbt-risk" : ""}>
                     {t(
                       mapped
                         ? "dbTools.mapped"
                         : !has
                           ? "dbTools.targetOnly"
                           : exists
-                            ? "dbTools.existing"
+                            ? replace && picked.has(name)
+                              ? "dbTools.replaced"
+                              : "dbTools.existing"
                             : create
                               ? "dbTools.newTable"
                               : "dbTools.sourceOnly"

@@ -7,6 +7,7 @@ mod data;
 pub mod design;
 mod dictionary;
 mod relations;
+mod replace;
 mod rows;
 mod schema;
 mod transfer;
@@ -69,6 +70,8 @@ pub enum Action {
     Apply { pair: Pair, options: data::Options, stamp: String, selected: Vec<usize>, allow_delete: bool },
     CopyPlan { pairs: Vec<Pair>, options: transfer::CopyOptions },
     Copy { pair: Pair, options: transfer::CopyOptions, stamp: String },
+    /// Every table of a plan made with `options.replace`, in one go.
+    Replace { pairs: Vec<Pair>, options: transfer::CopyOptions, stamps: Vec<String> },
     Export { names: Vec<String>, path: String, options: transfer::ExportOptions },
 }
 
@@ -293,6 +296,10 @@ async fn run(job: &Job, from: &PaneDb, to: Option<&PaneDb>, request: Request) ->
             let apply = data::Apply { stamp, selected, allow_delete };
             data::compare(job, &mut src, &mut dst, pair, options, data::Mode::Apply(apply)).await
         }
+        Action::CopyPlan { pairs, options } if options.replace => {
+            let list = replace::plan(job, &mut src, &mut dst, &pairs, &options).await?;
+            Ok(Output::Plans(list.into_iter().map(|p| p.plan).collect()))
+        }
         Action::CopyPlan { pairs, options } => {
             let mut plans = Vec::with_capacity(pairs.len());
             let mut names = HashSet::new();
@@ -306,6 +313,7 @@ async fn run(job: &Job, from: &PaneDb, to: Option<&PaneDb>, request: Request) ->
             Ok(Output::Plans(plans))
         }
         Action::Copy { pair, options, stamp } => transfer::copy(job, &mut src, &mut dst, pair, options, stamp).await,
+        Action::Replace { pairs, options, stamps } => replace::run(job, &mut src, &mut dst, pairs, options, stamps).await,
         Action::Export { .. } => unreachable!(),
     }
 }

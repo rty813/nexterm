@@ -17,6 +17,9 @@ use crate::db::{dialect, sql::SqlConn, sqltext};
 pub struct CopyOptions {
     pub create: bool,
     pub data: bool,
+    /// With `create`: an existing target is dropped first (`replace.rs`).
+    #[serde(default)]
+    pub replace: bool,
     #[serde(default)]
     pub filters: Vec<Filter>,
 }
@@ -46,13 +49,19 @@ pub struct ExportOptions {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
-    stamp: String,
-    ddl: Vec<String>,
+    pub(super) stamp: String,
+    /// The target's own name (MySQL fills a replacement under a temporary one).
+    #[serde(skip)]
+    name: String,
+    /// Replacing an existing target: the statement that drops it, and the rows it holds.
+    pub(super) drop: Option<String>,
+    discarded: usize,
+    pub(super) ddl: Vec<String>,
     query: String,
     columns: Vec<String>,
     rows: usize,
     identity: bool,
-    parents: Vec<String>,
+    pub(super) parents: Vec<String>,
 }
 
 fn writable_columns(t: &Table) -> Vec<String> {
@@ -122,7 +131,14 @@ fn reset_new_sequences(t: &Table) -> Vec<String> {
         .collect()
 }
 
-async fn pipe(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, table: &Table, plan: &Plan, create: bool) -> Result<usize> {
+pub(super) async fn pipe(
+    job: &Job,
+    src: &mut Site<'_>,
+    dst: &mut Site<'_>,
+    table: &Table,
+    plan: &Plan,
+    options: &CopyOptions,
+) -> Result<usize> {
     let e = dst.engine;
     let columns = &plan.columns;
     ensure!(!columns.is_empty(), "tools:column");
@@ -147,8 +163,8 @@ async fn pipe(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, table: &Table, 
             if batch.len() >= batch_size || bytes >= 2 * 1024 * 1024 {
                 job.check()?;
                 count += batch.len();
-                insert(to, e, table, columns, &mut batch).await.with_context(|| format!("{} · #{count}", table.at.name))?;
-                job.report(&table.at.name, count, "copy")?;
+                insert(to, e, table, columns, &mut batch).await.with_context(|| format!("{} · #{count}", plan.name))?;
+                job.report(&plan.name, count, "copy")?;
                 bytes = 0;
             }
         }
@@ -159,26 +175,31 @@ async fn pipe(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, table: &Table, 
         Ok(count)
     })
     .await?;
-    ensure!(rows == plan.rows, "tools:stale");
+    // A replaced table is whatever the source held when it was read, even if rows arrived since.
+    ensure!(options.replace || rows == plan.rows, "tools:stale");
     if e == Engine::Sqlserver && plan.identity {
         dst.db.run(&format!("SET IDENTITY_INSERT {name} OFF"), 0).await?;
     }
-    if e == Engine::Postgres && create && rows > 0 {
+    if e == Engine::Postgres && options.create && rows > 0 {
         for sql in reset_new_sequences(table) {
             dst.db.run(&sql, 0).await?;
         }
     }
-    job.report(&table.at.name, rows, "copy")?;
+    job.report(&plan.name, rows, "copy")?;
     Ok(rows)
 }
 
-async fn create_table(job: &Job, dst: &mut Site<'_>, plan: &Plan) -> Result<()> {
-    for sql in &plan.ddl {
+/// Definitions are obtained from the catalog, never from the client.
+/// Refuse multiple statements even for an untrusted source server.
+pub(super) fn single_ddl(e: Engine, sql: &str) -> Result<()> {
+    ensure!(sqltext::split(sql, e).len() == 1 && sqltext::classify(sql, e).kind == sqltext::Kind::Ddl, "tools:catalog");
+    Ok(())
+}
+
+pub(super) async fn run_ddl(job: &Job, dst: &mut Site<'_>, statements: &[String]) -> Result<()> {
+    for sql in statements {
         job.check()?;
-        // Definitions are obtained from the catalog, never from the client.
-        // Refuse multiple statements even for an untrusted source server.
-        let parts = sqltext::split(sql, dst.engine);
-        ensure!(parts.len() == 1 && sqltext::classify(sql, dst.engine).kind == sqltext::Kind::Ddl, "tools:catalog");
+        single_ddl(dst.engine, sql)?;
         dst.db.run(sql, 0).await?;
     }
     Ok(())
@@ -186,7 +207,7 @@ async fn create_table(job: &Job, dst: &mut Site<'_>, plan: &Plan) -> Result<()> 
 
 /// Open the table in the write transaction before relying on its engine
 /// or columns. Keep a metadata lock until commit (SQLite uses IMMEDIATE).
-async fn verify_target(job: &Job, dst: &mut Site<'_>, expected: &Table, created: bool) -> Result<()> {
+pub(super) async fn verify_target(job: &Job, dst: &mut Site<'_>, expected: &Table, created: bool) -> Result<()> {
     let e = dst.engine;
     let name = qualified(e, &expected.at);
     let hint = if e == Engine::Sqlserver { " WITH (UPDLOCK, HOLDLOCK)" } else { "" };
@@ -210,7 +231,14 @@ async fn verify_target(job: &Job, dst: &mut Site<'_>, expected: &Table, created:
 
 pub(super) struct Prepared {
     pub plan: Plan,
-    target: Table,
+    pub target: Table,
+    /// Replacing: the selected tables whose foreign keys reference the old target.
+    pub children: Vec<String>,
+}
+
+async fn count(job: &Job, db: &mut SqlConn, sql: &str) -> Result<usize> {
+    let set = job.read(db.query(sql)).await?;
+    Ok(set.texts(0).first().context("tools:catalog")?.parse()?)
 }
 
 pub(super) async fn prepare(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, pair: &Pair, options: &CopyOptions) -> Result<Prepared> {
@@ -221,14 +249,14 @@ pub(super) async fn prepare(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, p
     let a = job.read(src.table(&pair.name)).await?;
     let b = job.read(dst.maybe_table(&pair.target)).await?;
     if options.create {
-        ensure!(b.is_none(), "tools:exists · {}", pair.target);
+        ensure!(b.is_none() || options.replace, "tools:exists · {}", pair.target);
     } else {
         ensure!(b.is_some(), "tools:missing · {}", pair.target);
     }
     let at = dst.at.table(&pair.target);
     let mut new_table = a.clone();
     new_table.at = at.clone();
-    let target = b.as_ref().unwrap_or(&new_table);
+    let target = b.as_ref().filter(|_| !options.create).unwrap_or(&new_table);
     let columns = writable_columns(&a);
     if options.data {
         compatible(&a, target, &columns)?;
@@ -236,17 +264,24 @@ pub(super) async fn prepare(job: &Job, src: &mut Site<'_>, dst: &mut Site<'_>, p
     }
     let ddl = if options.create { schema::create(e, &a, &at)? } else { vec![] };
     let mut query = String::new();
-    let mut count = 0usize;
+    let mut rows = 0usize;
     if options.data {
         query = rows::select(e, &a, &columns, &options.filters, false, None)?;
-        let count_sql = format!("SELECT COUNT(*) FROM ({query}) AS nexterm_rows");
-        let set = job.read(src.db.query(&count_sql)).await?;
-        count = set.texts(0).first().context("tools:catalog")?.parse()?;
+        rows = count(job, &mut src.db, &format!("SELECT COUNT(*) FROM ({query}) AS nexterm_rows")).await?;
     }
-    let proof = fingerprint(src, dst, (&a, &b, &pair, &options, &ddl, count))?;
+    let mut drop = None;
+    let mut discarded = 0;
+    if b.is_some() && options.replace {
+        let name = qualified(e, &at);
+        discarded = count(job, &mut dst.db, &format!("SELECT COUNT(*) FROM {name}")).await?;
+        drop = Some(format!("DROP TABLE {name}"));
+    }
+    // A busy source keeps growing. That only matters when the result is added to other rows.
+    let proof = fingerprint(src, dst, (&a, &b, &pair, &options, &ddl, (!options.replace).then_some(rows)))?;
     let parents = target.parents().map(str::to_owned).collect();
-    let plan = Plan { stamp: proof, ddl, query, columns, rows: count, identity: has_identity(target), parents };
-    Ok(Prepared { plan, target: b.unwrap_or(new_table) })
+    let target = target.clone();
+    let plan = Plan { stamp: proof, name: pair.target.clone(), drop, discarded, ddl, query, columns, rows, identity: has_identity(&target), parents };
+    Ok(Prepared { plan, target, children: vec![] })
 }
 
 pub(super) async fn copy(
@@ -257,7 +292,9 @@ pub(super) async fn copy(
     options: CopyOptions,
     stamp: String,
 ) -> Result<Output> {
-    let Prepared { plan, target } = prepare(job, src, dst, &pair, &options).await?;
+    // Dropping goes through `replace::run`, which checks the whole selection first.
+    ensure!(!options.replace, "tools:content");
+    let Prepared { plan, target, .. } = prepare(job, src, dst, &pair, &options).await?;
     let e = dst.engine;
     ensure!(stamp == plan.stamp, "tools:stale");
     job.check()?;
@@ -265,19 +302,19 @@ pub(super) async fn copy(
     // undoes it or drop a newly visible object on behalf of a user.
     let mysql_create = e == Engine::Mysql && options.create;
     if mysql_create {
-        create_table(job, dst, &plan).await?;
+        run_ddl(job, dst, &plan.ddl).await?;
     }
     let result = async {
         dst.begin().await?;
         let work = async {
             if options.create && !mysql_create {
-                create_table(job, dst, &plan).await?;
+                run_ddl(job, dst, &plan.ddl).await?;
             }
             if !options.data {
                 return Ok(0);
             }
             verify_target(job, dst, &target, options.create).await?;
-            pipe(job, src, dst, &target, &plan, options.create).await
+            pipe(job, src, dst, &target, &plan, &options).await
         }
         .await;
         dst.finish(job, work).await

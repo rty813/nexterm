@@ -38,8 +38,13 @@ impl ForeignKey {
     }
 
     pub fn definition(&self, e: Engine, destination: &TableRef) -> String {
+        self.definition_to(e, destination, &self.parent)
+    }
+
+    /// `definition`, with the referenced table under another name.
+    pub fn definition_to(&self, e: Engine, destination: &TableRef, parent: &str) -> String {
         let mut target = destination.clone();
-        target.name.clone_from(&self.parent);
+        parent.clone_into(&mut target.name);
         if !self.local() {
             if e == Engine::Mysql {
                 target.database.clone_from(&self.namespace);
@@ -150,6 +155,36 @@ pub(super) async fn read(db: &mut SqlConn, e: Engine, t: &TableRef) -> Result<Ve
         }
     }
     Ok(keys)
+}
+
+/// The tables whose foreign keys reference `t`, as (schema or MySQL database, name).
+pub(super) async fn inbound(db: &mut SqlConn, e: Engine, t: &TableRef) -> Result<Vec<(String, String)>> {
+    let d = string(e, &t.database);
+    let schema = string(e, &t.schema);
+    let table = string(e, &t.name);
+    let sql = match e {
+        Engine::Sqlite => format!(
+            "SELECT DISTINCT '', m.name FROM {}.sqlite_master m JOIN pragma_foreign_key_list(m.name,{d}) f \
+             WHERE m.type='table' AND f.\"table\"={table} COLLATE NOCASE",
+            ident(e, &t.database)
+        ),
+        Engine::Mysql => format!(
+            "SELECT DISTINCT TABLE_SCHEMA,TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE REFERENCED_TABLE_SCHEMA={d} AND REFERENCED_TABLE_NAME={table}"
+        ),
+        Engine::Postgres => format!(
+            "SELECT DISTINCT n.nspname,c.relname FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid \
+             JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_class r ON r.oid=k.confrelid JOIN pg_namespace m ON m.oid=r.relnamespace \
+             WHERE k.contype='f' AND m.nspname={schema} AND r.relname={table}"
+        ),
+        Engine::Sqlserver => format!(
+            "SELECT DISTINCT SCHEMA_NAME(c.schema_id),c.name FROM sys.foreign_keys k JOIN sys.tables c ON c.object_id=k.parent_object_id \
+             WHERE k.referenced_object_id=OBJECT_ID({})",
+            string(e, &qualified(e, t))
+        ),
+        _ => anyhow::bail!("tools:engine"),
+    };
+    Ok(catalog::query(db, &sql).await?.iter().map(|r| (text(r.first()), text(r.get(1)))).collect())
 }
 
 /// Stable parent-before-child order. Cycles between selected tables require

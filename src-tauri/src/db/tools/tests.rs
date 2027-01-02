@@ -682,3 +682,233 @@ async fn sqlite_cancel_after_first_write_batch_rolls_back() {
     assert!(result.err().unwrap().to_string().contains("cancelled"));
     assert_eq!(sql(&b, "SELECT * FROM batch_test").await, vec![vec![json!(-1)]]);
 }
+
+async fn replace_plan(a: &PaneDb, b: &PaneDb, names: &[&str]) -> Result<(Value, Value)> {
+    let pairs = json!(names.iter().map(|n| json!({"name":n,"target":n})).collect::<Vec<_>>());
+    let options = json!({"create":true,"data":true,"replace":true});
+    let plans = execute(a, b, json!({"action":"copyPlan","pairs":pairs,"options":options})).await?;
+    let stamps = plans.as_array().unwrap().iter().map(|p| p["stamp"].clone()).collect::<Vec<_>>();
+    Ok((plans, json!({"action":"replace","pairs":pairs,"options":options,"stamps":stamps})))
+}
+
+async fn replace(a: &PaneDb, b: &PaneDb, names: &[&str]) -> Result<Value> {
+    let (_, request) = replace_plan(a, b, names).await?;
+    execute(a, b, request).await
+}
+
+#[tokio::test]
+async fn sqlite_replace_leaves_nothing_of_the_old_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sqlite(dir.path(), "a.db", false).await;
+    let b = sqlite(dir.path(), "b.db", false).await;
+    sql(&a, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").await;
+    sql(&a, "CREATE INDEX ix ON t(name)").await;
+    sql(&a, "INSERT INTO t VALUES (1,'one'),(2,'two')").await;
+    sql(&b, "CREATE TABLE t (id INTEGER PRIMARY KEY, junk TEXT NOT NULL)").await;
+    sql(&b, "CREATE INDEX ix ON t(junk)").await;
+    sql(&b, "INSERT INTO t VALUES (1,'x'),(7,'y'),(8,'z')").await;
+    let (plans, request) = replace_plan(&a, &b, &["t"]).await.unwrap();
+    assert_eq!(plans[0]["drop"], "DROP TABLE \"main\".\"t\"");
+    assert_eq!((&plans[0]["discarded"], &plans[0]["rows"]), (&json!(3), &json!(2)));
+    // The per-table copy never drops anything.
+    let single = json!({"action":"copy","pair":{"name":"t","target":"t"},"options":request["options"],"stamp":plans[0]["stamp"]});
+    assert!(execute(&a, &b, single).await.is_err());
+    // Rows that arrive in a busy source after the preview are copied too.
+    sql(&a, "INSERT INTO t VALUES (3,'three')").await;
+    assert_eq!(execute(&a, &b, request.clone()).await.unwrap()["rows"], 3);
+    assert_eq!(execute(&a, &b, compare("t", "t")).await.unwrap()["equal"], 3);
+    let diff = execute(&a, &b, json!({"action":"schema","pairs":[{"name":"t","target":"t"}]})).await.unwrap();
+    assert_eq!(diff[0]["changes"], json!([]));
+    // A target whose structure changed since the preview is not dropped.
+    assert!(execute(&a, &b, request).await.unwrap_err().to_string().contains("stale"));
+    // A target that does not exist yet is just created.
+    sql(&a, "CREATE TABLE fresh (id INTEGER)").await;
+    let (plans, request) = replace_plan(&a, &b, &["fresh"]).await.unwrap();
+    assert_eq!(plans[0]["drop"], Value::Null);
+    execute(&a, &b, request).await.unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_replace_never_drops_its_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sqlite(dir.path(), "a.db", false).await;
+    let same = sqlite(dir.path(), "a.db", false).await;
+    sql(&a, "CREATE TABLE t (id INTEGER PRIMARY KEY)").await;
+    sql(&a, "CREATE TABLE u (id INTEGER PRIMARY KEY)").await;
+    sql(&a, "INSERT INTO t VALUES (1)").await;
+    assert!(replace(&a, &same, &["t"]).await.unwrap_err().to_string().contains("same"));
+    // Not even as the target of another pair.
+    let pairs = json!([{"name":"t","target":"u"},{"name":"u","target":"v"}]);
+    let req = json!({"action":"copyPlan","pairs":pairs,"options":{"create":true,"data":true,"replace":true}});
+    assert!(execute(&a, &same, req).await.unwrap_err().to_string().contains("same"));
+    assert_eq!(sql(&a, "SELECT COUNT(*) FROM t").await[0][0], 1);
+}
+
+#[tokio::test]
+async fn sqlite_replace_related_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sqlite(dir.path(), "a.db", false).await;
+    let b = sqlite(dir.path(), "b.db", false).await;
+    for p in [&a, &b] {
+        sql(p, "CREATE TABLE parent (id INTEGER PRIMARY KEY)").await;
+        sql(p, "CREATE TABLE child (id INTEGER PRIMARY KEY, p INTEGER NOT NULL REFERENCES parent(id) ON DELETE CASCADE)").await;
+    }
+    sql(&a, "INSERT INTO parent VALUES (1)").await;
+    sql(&a, "INSERT INTO child VALUES (10,1)").await;
+    sql(&b, "INSERT INTO parent VALUES (5)").await;
+    sql(&b, "INSERT INTO child VALUES (50,5)").await;
+    // Dropping only the parent would cascade into a table that was not selected.
+    let error = replace(&a, &b, &["parent"]).await.unwrap_err().to_string();
+    assert!(error.contains("referenced") && error.contains("child"), "{error}");
+    assert!(replace(&a, &b, &["child", "parent"]).await.unwrap_err().to_string().contains("cycle"));
+    assert_eq!(sql(&b, "SELECT id FROM child").await, vec![vec![json!(50)]]);
+    assert_eq!(replace(&a, &b, &["parent", "child"]).await.unwrap()["rows"], 2);
+    assert_eq!(sql(&b, "SELECT c.id,p.id FROM child c JOIN parent p ON p.id=c.p").await, vec![vec![json!(10), json!(1)]]);
+    // A new table needs the parent it references.
+    sql(&b, "DROP TABLE child").await;
+    sql(&b, "DROP TABLE parent").await;
+    assert!(replace(&a, &b, &["child"]).await.unwrap_err().to_string().contains("parentMissing"));
+}
+
+#[tokio::test]
+async fn sqlite_replace_rolls_back_every_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = sqlite(dir.path(), "a.db", false).await;
+    let b = sqlite(dir.path(), "b.db", false).await;
+    for p in [&a, &b] {
+        sql(p, "CREATE TABLE ok (id INTEGER PRIMARY KEY)").await;
+    }
+    sql(&a, "INSERT INTO ok VALUES (1)").await;
+    sql(&a, "CREATE TABLE bad (id INTEGER PRIMARY KEY, n INTEGER CHECK (n > 0))").await;
+    sql(&a, "PRAGMA ignore_check_constraints = ON").await;
+    sql(&a, "INSERT INTO bad VALUES (1,-1)").await;
+    sql(&b, "CREATE TABLE bad (old TEXT)").await;
+    sql(&b, "INSERT INTO ok VALUES (9)").await;
+    sql(&b, "INSERT INTO bad VALUES ('keep')").await;
+    assert!(replace(&a, &b, &["ok", "bad"]).await.is_err());
+    assert_eq!(sql(&b, "SELECT id FROM ok").await, vec![vec![json!(9)]]);
+    assert_eq!(sql(&b, "SELECT old FROM bad").await, vec![vec![json!("keep")]]);
+    let ro = sqlite(dir.path(), "b.db", true).await;
+    assert!(replace(&a, &ro, &["ok"]).await.unwrap_err().to_string().contains("readOnly"));
+}
+
+/// Replaces related tables in the second scratch database and checks that a failure keeps
+/// the old ones. Only randomly named tables created here are touched.
+async fn replace_live(var: &str) {
+    let (Ok(source), Ok(target)) = (std::env::var(var), std::env::var(format!("{var}_COPY"))) else { return };
+    let a = connect(crate::db::live_tests::session_from(&source)).await;
+    let b = connect(crate::db::live_tests::session_from(&target)).await;
+    let pg = a.engine() == Engine::Postgres;
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..12];
+    let (parent, child, bad) = (format!("nt_p_{tag}"), format!("nt_c_{tag}"), format!("nt_x_{tag}"));
+    let serial = if pg { "BIGSERIAL" } else { "BIGINT AUTO_INCREMENT" };
+    for p in [&a, &b] {
+        sql(p, &format!("CREATE TABLE {parent} (id {serial} PRIMARY KEY, up BIGINT, tag INTEGER, CONSTRAINT k_{tag} CHECK (tag > 0), CONSTRAINT s_{tag} FOREIGN KEY (up) REFERENCES {parent}(id))")).await;
+        sql(p, &format!("CREATE TABLE {child} (id INT PRIMARY KEY, parent_id BIGINT NOT NULL, CONSTRAINT f_{tag} FOREIGN KEY (parent_id) REFERENCES {parent}(id) ON DELETE CASCADE)")).await;
+    }
+    sql(&a, &format!("INSERT INTO {parent}(tag) VALUES (1),(2)")).await;
+    sql(&a, &format!("INSERT INTO {child} VALUES (1,2)")).await;
+    sql(&b, &format!("INSERT INTO {parent}(id,tag) VALUES (70,7),(80,8)")).await;
+    sql(&b, &format!("INSERT INTO {child} VALUES (5,80)")).await;
+    assert!(replace(&a, &b, &[&parent]).await.unwrap_err().to_string().contains("referenced"));
+    assert!(replace(&a, &a, &[&parent, &child]).await.unwrap_err().to_string().contains("same"));
+    // A second connection to the source's server is recognised whatever its address.
+    let again = connect(crate::db::live_tests::session_from(&source.replace("127.0.0.1", "localhost"))).await;
+    assert!(replace(&a, &again, &[&parent, &child]).await.unwrap_err().to_string().contains("same"));
+
+    // A stale stamp on any table stops the whole run.
+    sql(&a, &format!("CREATE TABLE {bad} (id INT PRIMARY KEY, parent_id BIGINT, n INT)")).await;
+    sql(&a, &format!("INSERT INTO {bad} VALUES (1,1,1)")).await;
+    let (_, mut request) = replace_plan(&a, &b, &[&parent, &child, &bad]).await.unwrap();
+    request["stamps"][2] = json!("other");
+    assert!(execute(&a, &b, request.clone()).await.unwrap_err().to_string().contains("stale"));
+    let before = sql(&b, &format!("SELECT id FROM {parent} ORDER BY id")).await;
+    assert_eq!(before, vec![vec![json!(70)], vec![json!(80)]]);
+
+    let (plans, request) = replace_plan(&a, &b, &[&parent, &child, &bad]).await.unwrap();
+    assert_eq!((&plans[0]["discarded"], &plans[2]["drop"]), (&json!(2), &Value::Null));
+    assert_eq!(execute(&a, &b, request).await.unwrap()["rows"], 4);
+    for name in [&parent, &child, &bad] {
+        assert_eq!(execute(&a, &b, compare(name, name)).await.unwrap()["rows"], json!([]), "{name}");
+        let diff = execute(&a, &b, json!({"action":"schema","pairs":[{"name":name,"target":name}]})).await.unwrap();
+        assert_eq!(diff[0]["changes"], json!([]), "{diff}");
+    }
+    // Twice in a row, with the constraint names of the first run in place.
+    assert_eq!(replace(&a, &b, &[&parent, &child]).await.unwrap()["rows"], 3);
+    sql(&b, &format!("INSERT INTO {parent}(tag) VALUES (3)")).await;
+    assert_eq!(sql(&b, &format!("SELECT MAX(id) FROM {parent}")).await[0][0], 3);
+
+    // Only the child, with a row whose parent the target does not have: nothing is replaced.
+    sql(&b, &format!("DELETE FROM {parent} WHERE id=2")).await;
+    sql(&b, &format!("INSERT INTO {child} VALUES (77,1)")).await;
+    replace(&a, &b, &[&child]).await.unwrap_err();
+    assert_eq!(sql(&b, &format!("SELECT id FROM {child}")).await, vec![vec![json!(77)]]);
+    assert_eq!(replace(&a, &b, &[&parent, &child]).await.unwrap()["rows"], 3);
+
+    // Cancelled while the rows are copied: the old rows stay.
+    let batch = (10..1200).map(|i| format!("({i},1)")).collect::<Vec<_>>().join(",");
+    sql(&a, &format!("INSERT INTO {parent}(id,tag) VALUES {batch}")).await;
+    let (_, mut request) = replace_plan(&a, &b, &[&parent, &child]).await.unwrap();
+    request["source"] = at(&a, "a");
+    request["target"] = at(&b, "b");
+    let token = a.register("replace");
+    let pane = a.clone();
+    let channel = Channel::new(move |event| {
+        if let tauri::ipc::InvokeResponseBody::Json(msg) = event {
+            let progress: Value = serde_json::from_str(&msg).unwrap();
+            if progress["side"] == "copy" && progress["rows"] == 250 {
+                pane.cancel("replace");
+            }
+        }
+        Ok(())
+    });
+    let job = Job { token, channel: Some(channel) };
+    let error = run(&job, &a, Some(&b), serde_json::from_value(request).unwrap()).await.err().unwrap();
+    assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
+    assert_eq!(sql(&b, &format!("SELECT COUNT(*) FROM {parent}")).await[0][0], 2);
+    let left = if pg {
+        "SELECT relname FROM pg_class WHERE relname LIKE '%nexterm%'"
+    } else {
+        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE '%nexterm%'"
+    };
+    assert_eq!(sql(&b, left).await, Vec::<Vec<Value>>::new());
+    for p in [&a, &b] {
+        for name in [&bad, &child, &parent] {
+            sql(p, &format!("DROP TABLE {name}")).await;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires NEXTERM_TEST_PG and NEXTERM_TEST_PG_COPY"]
+async fn postgres_replace() {
+    replace_live("NEXTERM_TEST_PG").await;
+}
+
+#[tokio::test]
+#[ignore = "requires NEXTERM_TEST_MYSQL and NEXTERM_TEST_MYSQL_COPY"]
+async fn mysql_replace() {
+    replace_live("NEXTERM_TEST_MYSQL").await;
+}
+
+#[test]
+fn mysql_stage_keeps_the_options_and_renames_constraints() {
+    let native = "CREATE TABLE `t` (\n  `id` int NOT NULL,\n  `s` varchar(9) DEFAULT 'a),CONSTRAINT ',\n  PRIMARY KEY (`id`),\n  CONSTRAINT `c``1` CHECK ((`id` > 0))\n) ENGINE=InnoDB COMMENT='x'\nPARTITION BY HASH (`id`)";
+    let table = Table {
+        at: TableRef { database: "d".into(), schema: String::new(), name: "t".into(), kind: "table".into() },
+        columns: vec![],
+        indexes: vec![],
+        comment: String::new(),
+        foreign_keys: vec![],
+        checks: Default::default(),
+        storage: "InnoDB".into(),
+        native: Some(native.into()),
+    };
+    let expected = |check: &str| {
+        format!("CREATE TABLE `d`.`n` (\n  `id` int NOT NULL,\n  `s` varchar(9) DEFAULT 'a),CONSTRAINT ',\n  PRIMARY KEY (`id`),\n  CONSTRAINT {check} CHECK ((`id` > 0))\n) ENGINE=InnoDB COMMENT='x'\nPARTITION BY HASH (`id`)")
+    };
+    let (sql, rename) = replace::stage_sql(&table, "n", false);
+    assert_eq!(sql, expected("`n_c0`"));
+    assert_eq!(rename, ["ALTER TABLE `d`.`t` DROP CHECK `n_c0`, ADD CONSTRAINT `c``1` CHECK ((`id` > 0))"]);
+    assert_eq!(replace::stage_sql(&table, "n", true), (expected("`c``1`"), vec![]));
+}

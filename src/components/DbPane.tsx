@@ -3,9 +3,9 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Copy, Database, FileCode2, GitCompareArrows, KeyRound, Loader2, Plus, Route, RotateCw, Table2, Terminal, X } from "lucide-react";
 import { db } from "../services/db";
 import { setDbPaneDirty } from "../services/dbPanes";
-import { registerToolPane } from "../services/dbTools";
+import { registerToolPane, setToolPaneState } from "../services/dbTools";
 import type { Tool, ToolStart } from "../types/dbTools";
-import { supportsDbTools } from "../utils/dbTools";
+import { connectionLabel, supportsDbTools } from "../utils/dbTools";
 import type { DbInfo, TableRef } from "../types/db";
 import type { TerminalLeafNode } from "../types/domain";
 import { dbConfigOf, dbEngineLabel, dbTargetSummary } from "../utils/dbSession";
@@ -201,12 +201,16 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
   );
 
   const summary = useMemo(() => dbTargetSummary(session), [session]);
+  useEffect(() => {
+    setToolPaneState(paneId, { label: connectionLabel(session.label, summary), status: leaf.status });
+  }, [paneId, session.label, summary, leaf.status]);
+  useEffect(() => () => setToolPaneState(paneId, null), [paneId]);
   const pendingDbWork = useRef(false);
   pendingDbWork.current = tabs.some(tab => tab.kind !== "tools" && dirty[tab.id]);
   useEffect(() => {
     if (!info || !supportsDbTools(info) || leaf.status !== "connected") return;
     return registerToolPane({
-      id: paneId, label: session.label, summary, info,
+      id: paneId, sessionId: session.id, label: session.label, summary, info,
       query: (database, schema, sql) => {
         newQuery(database, schema, sql);
         onActivate(paneId);
@@ -214,7 +218,7 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
       refresh: dataChanged,
       hasEdits: () => pendingDbWork.current,
     });
-  }, [info, leaf.status, newQuery, onActivate, paneId, dataChanged, session.label, summary]);
+  }, [info, leaf.status, newQuery, onActivate, paneId, dataChanged, session.id, session.label, summary]);
 
   const toolMenu = (database: string, schema: string, table?: string): MenuItem[] => {
     if (!info || !supportsDbTools(info)) return [];
@@ -503,6 +507,8 @@ export const DbPane: React.FC<DbPaneProps> = ({ leaf, visible, isActive, extras,
                             ownerId={paneId}
                             info={info}
                             start={tab.tools!}
+                            host={extras.dbHost}
+                            onShowPane={onActivate}
                             visible={shown}
                             onDirty={dirtyFor(tab.id)}
                             onToast={extras.onToast}

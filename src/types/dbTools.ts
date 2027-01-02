@@ -35,6 +35,8 @@ export interface DataOptions {
 export interface CopyOptions {
   create: boolean;
   data: boolean;
+  /** With `create`: drop existing targets first. Runs as `replace`, not `copy`. */
+  replace?: boolean;
   filters?: Filter[];
 }
 
@@ -99,6 +101,9 @@ export interface DataSummary {
 
 export interface CopyPlan {
   stamp: string;
+  /** Replacing an existing target: the statement that drops it, and the rows it holds. */
+  drop: string | null;
+  discarded: number;
   ddl: string[];
   query: string;
   columns: string[];
@@ -126,6 +131,7 @@ export type ToolRequest =
   | (PairRequest & { action: "apply"; options: DataOptions; stamp: string; selected: number[]; allowDelete: boolean })
   | { action: "copyPlan"; source: Endpoint; target: Endpoint; pairs: Pair[]; options: CopyOptions }
   | (PairRequest & { action: "copy"; options: CopyOptions; stamp: string })
+  | { action: "replace"; source: Endpoint; target: Endpoint; pairs: Pair[]; options: CopyOptions; stamps: string[] }
   | { action: "export"; source: Endpoint; names: string[]; path: string; options: FileOptions };
 
 export interface Results {
@@ -136,5 +142,6 @@ export interface Results {
   apply: { rows: number };
   copyPlan: CopyPlan[];
   copy: { rows: number };
+  replace: { rows: number };
   export: { rows: number };
 }

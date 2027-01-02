@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { FilesPaneHost } from "./FilesPane";
+import type { DbHost } from "../services/dbTools";
 import type { ApiPaneHost } from "./api/context";
 import { useTranslation } from "react-i18next";
 import { Terminal, type IMarker } from "@xterm/xterm";
@@ -237,6 +238,8 @@ export interface PaneExtras {
   filesHost?: FilesPaneHost;
   /** API panes (protocol "api"): saved sessions for the route picker, dialogs, saving a route. */
   apiHost?: ApiPaneHost;
+  /** Database panes: saved sessions for the transfer and compare tools. */
+  dbHost?: DbHost;
 }
 
 export interface TabMark {

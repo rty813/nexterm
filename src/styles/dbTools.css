@@ -66,6 +66,10 @@
 .dbt-label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .dbt-label::before { content: ""; width: 3px; height: 12px; background: var(--accent); border-radius: 2px; }
 .dbt-target .dbt-label::before { background: var(--dbt-caution); }
+.dbt-opening { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); }
+.dbt-opening > svg { flex: none; }
+.dbt-opening > span { min-width: 0; overflow-wrap: anywhere; }
+.dbt-opening > button { flex: none; margin-left: auto; }
 .dbt-swap { align-self: center; }
 .dbt-direction { padding: 8px 10px; background: var(--bg-panel); flex: none; font-size: 12px; }
 .dbt-direction strong { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 76px; overflow: auto; user-select: text; }

@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Plus, X } from "lucide-react";
 import { db } from "../../services/db";
-import type { ToolPane } from "../../services/dbTools";
+import { useToolPaneStates, type ToolPane } from "../../services/dbTools";
 import type { Endpoint, Filter } from "../../types/dbTools";
+import type { SessionConfig } from "../../types/domain";
+import { connectionLabel, type savedConnections } from "../../utils/dbTools";
 
-export const labelOf = (p: ToolPane) => (p.label && p.label !== p.summary ? `${p.label} · ${p.summary}` : p.summary);
+export const labelOf = (p: ToolPane) => connectionLabel(p.label, p.summary);
+const SAVED = "saved:";
 
 export function endpointText(pane: ToolPane | undefined, end: Endpoint, table?: string): string {
   return [pane && labelOf(pane), end.database, end.schema, table].filter(Boolean).join(" / ");
@@ -17,15 +20,24 @@ export function EndpointPicker({
   panes,
   side,
   reload,
+  saved,
+  onOpen,
+  onShowPane,
 }: {
   end: Endpoint;
   set: (end: Endpoint) => void;
   panes: ToolPane[];
+  /** Saved sessions without a connected pane; picking one connects it in a background tab. */
+  saved: ReturnType<typeof savedConnections>;
+  onOpen: (session: SessionConfig) => string;
+  onShowPane: (paneId: string) => void;
   side: "source" | "target";
   reload: number;
 }) {
   const { t } = useTranslation();
   const pane = panes.find((p) => p.id === end.paneId);
+  const states = useToolPaneStates();
+  const opening = pane ? undefined : states.get(end.paneId);
   const [databases, setDatabases] = useState<string[]>([]);
   const [schemas, setSchemas] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -69,15 +81,39 @@ export function EndpointPicker({
         aria-label={label("pane")}
         value={end.paneId}
         title={pane && labelOf(pane)}
-        onChange={(e) => set({ paneId: e.target.value, database: "", schema: "" })}
+        onChange={(e) => {
+          const pick = e.target.value;
+          const found = pick.startsWith(SAVED) && saved.find((s) => s.session.id === pick.slice(SAVED.length));
+          set({ paneId: found ? onOpen(found.session) : pick, database: "", schema: "" });
+        }}
       >
-        {!pane && <option value={end.paneId}>{t("dbTools.choose")}</option>}
-        {panes.map((p, i) => (
-          <option key={p.id} value={p.id}>
-            {i + 1} · {labelOf(p)}
-          </option>
-        ))}
+        {!pane && <option value={end.paneId}>{opening?.label ?? t("dbTools.choose")}</option>}
+        <optgroup label={t("dbTools.openConnections")}>
+          {panes.map((p, i) => (
+            <option key={p.id} value={p.id}>
+              {i + 1} · {labelOf(p)}
+            </option>
+          ))}
+        </optgroup>
+        {saved.length > 0 && (
+          <optgroup label={t("dbTools.savedConnections")}>
+            {saved.map(({ session, label }) => (
+              <option key={session.id} value={SAVED + session.id}>
+                {label}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
+      {opening && (
+        <div className="dbt-opening" role="status">
+          {opening.status === "connecting" || opening.status === "connected" ? <Loader2 size={13} className="spin" /> : <AlertTriangle size={13} />}
+          <span>{t(opening.status === "connecting" || opening.status === "connected" ? "dbTools.connecting" : "dbTools.connectFailed")}</span>
+          <button type="button" className="btn-ghost btn-xs" onClick={() => onShowPane(end.paneId)}>
+            {t("dbTools.showPane")}
+          </button>
+        </div>
+      )}
       <div className="dbt-line">
         <select
           className="text-input"

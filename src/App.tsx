@@ -652,8 +652,8 @@ export const App: React.FC = () => {
     activeTabId: leaf.paneId,
   });
 
-  /** Insert a prepared tab in a group (default: the active group). */
-  const insertSessionTab = useCallback((leaf: TerminalLeafNode, groupId?: string) => {
+  /** Insert a prepared tab in a group (default: the active group); `background` keeps the current tab in front. */
+  const insertSessionTab = useCallback((leaf: TerminalLeafNode, groupId?: string, background = false) => {
     noteSessionUse(leaf.session);
     setWs((prev) => {
       if (!prev.root) {
@@ -667,9 +667,9 @@ export const App: React.FC = () => {
         groups[0];
       return {
         root: mapGroups(prev.root, (g) =>
-          g.id === target.id ? { ...g, tabs: [...g.tabs, leaf], activeTabId: leaf.paneId } : g
+          g.id === target.id ? { ...g, tabs: [...g.tabs, leaf], activeTabId: background ? g.activeTabId : leaf.paneId } : g
         ),
-        activeGroupId: target.id,
+        activeGroupId: background ? prev.activeGroupId : target.id,
       };
     });
   }, []);
@@ -2878,6 +2878,16 @@ export const App: React.FC = () => {
           }));
         }
         return saved;
+      },
+    },
+    dbHost: {
+      sessions,
+      openInBackground: (session) => {
+        const open = allLeaves(wsRef.current.root).find((l) => l.session.protocol === "database" && l.session.id === session.id);
+        if (open) return open.paneId;
+        const leaf = makeLeaf(session);
+        insertSessionTab(leaf, undefined, true);
+        return leaf.paneId;
       },
     },
     commandWatches,

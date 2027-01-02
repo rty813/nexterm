@@ -1,8 +1,27 @@
 import type { DbInfo } from "../types/db";
 import type { DataComparison, Pair, SchemaComparison, Tool } from "../types/dbTools";
+import type { SessionConfig } from "../types/domain";
+import { dbConfigOf, dbTargetSummary } from "./dbSession";
 
 export function supportsDbTools(info: Pick<DbInfo, "engine" | "variant">): boolean {
   return ["mysql", "postgres", "sqlite", "sqlserver"].includes(info.engine) && !["doris", "starrocks"].includes(info.variant);
+}
+
+/** How a connection is named in the pickers. */
+export function connectionLabel(label: string, summary: string): string {
+  return label && label !== summary ? `${label} · ${summary}` : summary;
+}
+
+/** The saved sessions a tool can use with a connection of `engine`, without the ones in `open`. */
+export function savedConnections(sessions: SessionConfig[], engine: string, open: string[]): { session: SessionConfig; label: string }[] {
+  const connected = new Set(open);
+  return sessions
+    .filter((s) => {
+      const cfg = dbConfigOf(s);
+      return s.protocol === "database" && cfg.engine === engine && supportsDbTools({ engine, variant: cfg.variant ?? "" }) && !connected.has(s.id);
+    })
+    .map((session) => ({ session, label: connectionLabel(session.label.trim(), dbTargetSummary(session)) }))
+    .sort((a, b) => (a.session.group || "").localeCompare(b.session.group || "", "zh") || a.label.localeCompare(b.label, "zh"));
 }
 
 export function availableTables(tool: Tool, source: string[], target: string[]): string[] {

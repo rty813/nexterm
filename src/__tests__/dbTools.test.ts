@@ -6,6 +6,7 @@ import {
   outputName,
   rowKey,
   safeChanges,
+  savedConnections,
   schemaScript,
   selectedOps,
   selectRows,
@@ -15,6 +16,7 @@ import {
 } from "../utils/dbTools";
 import type { DataComparison, SchemaComparison } from "../types/dbTools";
 import { dbToolResources } from "../i18n.dbTools";
+import type { DbConfig, SessionConfig } from "../types/domain";
 
 describe("scope of database tools", () => {
   it("excludes other protocols and nontransactional MySQL variants", () => {
@@ -25,6 +27,23 @@ describe("scope of database tools", () => {
       expect(supportsDbTools({ engine, variant: "" })).toBe(false);
     }
     for (const variant of ["doris", "starrocks"]) expect(supportsDbTools({ engine: "mysql", variant })).toBe(false);
+  });
+
+  it("offers saved sessions of the same engine that are not connected yet", () => {
+    const session = (id: string, db: Partial<DbConfig>, rest: Partial<SessionConfig> = {}) =>
+      ({ id, label: id, group: "", protocol: "database", host: "h", port: 3306, username: "u", db, ...rest }) as SessionConfig;
+    const list = [
+      session("b", { engine: "mysql" }, { group: "z" }),
+      session("a", { engine: "mysql", variant: "mariadb", database: "shop" }),
+      session("open", { engine: "mysql" }),
+      session("doris", { engine: "mysql", variant: "doris" }),
+      session("pg", { engine: "postgres" }),
+      session("ssh", {}, { protocol: "ssh", db: null }),
+    ];
+    const found = savedConnections(list, "mysql", ["open"]);
+    expect(found.map((s) => s.session.id)).toEqual(["a", "b"]);
+    expect(found[0].label).toBe("a · MariaDB u@h/shop");
+    expect(savedConnections(list, "redis", [])).toEqual([]);
   });
 
   it("adds target-only tables only to schema comparisons", () => {

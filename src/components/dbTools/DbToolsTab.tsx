@@ -4,8 +4,9 @@ import { ArrowLeft, ArrowRight, ArrowRightLeft, CheckCircle2, Database, FileDown
 import { backend } from "../../services/backend";
 import { db } from "../../services/db";
 import { dbPaneDirty } from "../../services/dbPanes";
-import { runDbTool, useToolPanes } from "../../services/dbTools";
+import { runDbTool, useToolPanes, useToolPaneStates, type DbHost } from "../../services/dbTools";
 import type { DbInfo } from "../../types/db";
+import type { SessionConfig } from "../../types/domain";
 import type {
   Columns,
   CopyOptions,
@@ -23,7 +24,7 @@ import type {
   ToolRequest,
   ToolStart,
 } from "../../types/dbTools";
-import { availableTables, dependencyOrder, diffReport, outputName, selectedOps, tablePairs, toggle } from "../../utils/dbTools";
+import { availableTables, dependencyOrder, diffReport, outputName, savedConnections, selectedOps, tablePairs, toggle } from "../../utils/dbTools";
 import { confirmAsk } from "../../utils/confirm";
 import { EndpointPicker, endpointText, Filters, Notice, useTables } from "./Controls";
 import { SchemaReview } from "./SchemaReview";
@@ -36,9 +37,14 @@ interface Props {
   info: DbInfo;
   start: ToolStart;
   visible: boolean;
+  host?: DbHost;
+  onShowPane: (paneId: string) => void;
   onDirty: (busy: boolean) => void;
   onToast: (s: string) => void;
 }
+
+/** What happens in a target database: new tables only, the targets recreated, or rows added. */
+type CopyMode = "create" | "replace" | "append";
 
 type Stage =
   | { kind: "schema"; tables: SchemaComparison[]; pairs: Pair[] }
@@ -51,22 +57,34 @@ function valid(end: Endpoint, info: DbInfo) {
   return !!end.database && (!info.schemas || !!end.schema);
 }
 
-export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onToast }: Props) {
+export default function DbToolsTab({ ownerId, info, start, visible, host, onShowPane, onDirty, onToast }: Props) {
   const { t, i18n } = useTranslation();
   const { tool } = start;
   const all = useToolPanes();
   const panes = useMemo(() => all.filter((p) => p.info.engine === info.engine), [all, info.engine]);
+  const saved = useMemo(
+    () =>
+      savedConnections(
+        host?.sessions ?? [],
+        info.engine,
+        panes.map((p) => p.sessionId)
+      ),
+    [host?.sessions, info.engine, panes]
+  );
+  const states = useToolPaneStates();
   const [source, setSource] = useState<Endpoint>({ paneId: ownerId, database: start.database, schema: start.schema });
   const [target, setTarget] = useState<Endpoint>(() => {
     const other = panes.find((p) => p.id !== ownerId);
     return { paneId: other?.id ?? ownerId, database: other?.info.database ?? start.database, schema: start.schema };
   });
   const [reload, setReload] = useState(0);
-  const [file, setFile] = useState(() => tool === "dictionary" || (tool === "transfer" && panes.length < 2));
+  const [file, setFile] = useState(() => tool === "dictionary" || (tool === "transfer" && panes.length < 2 && !saved.length));
   const [format, setFormat] = useState<FileFormat>(tool === "dictionary" ? "markdown" : "sql");
   const [structure, setStructure] = useState(true);
   const [withData, setWithData] = useState(true);
-  const [create, setCreate] = useState(true);
+  const [mode, setMode] = useState<CopyMode>("create");
+  const create = mode !== "append";
+  const replace = mode === "replace";
   const [selection, setSelection] = useState<Set<string> | null>(() => (start.table ? new Set([start.table]) : null));
   const [mapping, setMapping] = useState<Map<string, string>>(new Map());
   const [columns, setColumns] = useState<Columns | null>(null);
@@ -167,7 +185,10 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
   }, [source, target, src, dst, sourceName, targetName, data, needsColumns, invalidScope, targetNames, message, reload]);
 
   const validate = () => {
-    if (missing) return "missingPane";
+    if (missing) {
+      const state = states.get((src ? target : source).paneId)?.status;
+      return !state ? "missingPane" : state === "error" || state === "disconnected" ? "connectFailed" : "connecting";
+    }
     if (pending) return "loading";
     if (invalidScope) return "error.scope";
     if (!pairs.length) return "noTableSelected";
@@ -184,7 +205,7 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
     if ((data && single) || (transfer && !file && !create)) {
       if (pairs.some((p) => !targetNames.has(p.target))) return "noTarget";
     }
-    if (transfer && !file && create && pairs.some((p) => targetNames.has(p.target))) return "error.exists";
+    if (transfer && !file && mode === "create" && pairs.some((p) => targetNames.has(p.target))) return "error.exists";
     if (transfer && !file && !dst?.info.editable) return "error.readOnly";
     if (transfer && !withData && (file ? !structure : !create)) return "error.content";
     if (data && single && !key) return columns ? "error.noKey" : "loading";
@@ -288,7 +309,7 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
         setOverview(current);
         setStage(current);
       } else if (transfer) {
-        const options = { create, data: withData, filters: single && withData ? filters : [] };
+        const options: CopyOptions = { create, replace, data: withData, filters: single && withData ? filters : [] };
         const previews = await task({ action: "copyPlan", source, target, pairs, options });
         const plans = previews.map((plan, i) => ({ pair: pairs[i], plan, target: pairs[i].target, parents: plan.parents }));
         if (create) {
@@ -330,6 +351,29 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
     void work(async (task) => {
       const rows = stage.plans.reduce((n, it) => n + it.plan.rows, 0);
       checkTarget();
+      if (stage.options.replace) {
+        const dropped = stage.plans.filter((it) => it.plan.drop);
+        const counts = { tables: stage.plans.length, rows, dropped: dropped.length, discarded: dropped.reduce((n, it) => n + it.plan.discarded, 0) };
+        const names = dropped.slice(0, 10).map((it) => it.pair.target).join(", ") + (dropped.length > 10 ? " …" : "");
+        const question = t(dropped.length ? "dbTools.replaceConfirm" : "dbTools.copyConfirm", { source: atSource, target: atTarget, names, ...counts });
+        if (!(await confirmAsk(question))) return;
+        checkTarget();
+        try {
+          const result = await task({
+            action: "replace",
+            source,
+            target,
+            pairs: stage.plans.map((it) => it.pair),
+            options: stage.options,
+            stamps: stage.plans.map((it) => it.plan.stamp),
+          });
+          setStage({ kind: "done", message: t("dbTools.copyDone", { tables: counts.tables, rows: result.rows }) });
+        } finally {
+          // A MySQL run can fail after the new tables are in place.
+          for (const { pair } of stage.plans) dst.refresh(target.database, target.schema, pair.target);
+        }
+        return;
+      }
       if (!(await confirmAsk(t("dbTools.copyConfirm", { source: atSource, target: atTarget, tables: stage.plans.length, rows })))) return;
       let total = 0;
       let count = 0;
@@ -362,7 +406,8 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
     } else setSelection(null);
   };
   const errorText = error || (!stage && (a.error || b.error || columnError));
-  const hint = schema ? "schemaScope" : data ? "dataScope" : !transfer ? "dictionaryHint" : file ? "exportHint" : "copyHint";
+  const hint = schema ? "schemaScope" : data ? "dataScope" : !transfer ? "dictionaryHint" : file ? "exportHint" : replace ? "replaceHint" : "copyHint";
+  const picker = { panes, saved, reload, onShowPane, onOpen: (session: SessionConfig) => host?.openInBackground(session) ?? "" };
   return (
     <div className="dbt" style={{ display: visible ? "flex" : "none" }}>
       <div className="dbt-controls dbt-head">
@@ -441,36 +486,34 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
                 </div>
               )}
               <div className="dbt-ends">
-                <EndpointPicker end={source} set={setSource} panes={panes} side="source" reload={reload} />
+                <EndpointPicker end={source} set={setSource} side="source" {...picker} />
                 {needsTarget && (
                   <>
                     <button className="btn-ghost btn-xs dbt-swap" onClick={exchange} title={t("dbTools.swap")}>
                       <ArrowRightLeft size={16} />
                     </button>
-                    <EndpointPicker end={target} set={setTarget} panes={panes} side="target" reload={reload} />
+                    <EndpointPicker end={target} set={setTarget} side="target" {...picker} />
                   </>
                 )}
               </div>
-              {needsTarget && panes.length === 1 && <Notice>{t("dbTools.openOther")}</Notice>}
+              {needsTarget && panes.length === 1 && !saved.length && <Notice>{t("dbTools.openOther")}</Notice>}
               {transfer && (
                 <div className="dbt-controls">
                   {!file && (
                     <>
-                      <label>
-                        <input type="radio" checked={create} onChange={() => setCreate(true)} />
-                        {t("dbTools.create")}
-                      </label>
-                      <label>
-                        <input
-                          type="radio"
-                          checked={!create}
-                          onChange={() => {
-                            setCreate(false);
-                            setWithData(true);
-                          }}
-                        />
-                        {t("dbTools.append")}
-                      </label>
+                      {(["create", "replace", "append"] as const).map((m) => (
+                        <label key={m}>
+                          <input
+                            type="radio"
+                            checked={mode === m}
+                            onChange={() => {
+                              setMode(m);
+                              if (m !== "create") setWithData(true);
+                            }}
+                          />
+                          {t(`dbTools.${m}`)}
+                        </label>
+                      ))}
                     </>
                   )}
                   {file && (
@@ -496,7 +539,7 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
                   ))}
                 </div>
               )}
-              <Notice>{t(`dbTools.${hint}`)}</Notice>
+              <Notice warning={hint === "replaceHint"}>{t(`dbTools.${hint}`)}</Notice>
               {data && !single && <Notice>{t("dbTools.overviewHint")}</Notice>}
               {pending ? (
                 <div className="dbt-empty">{t("dbTools.loading")}</div>
@@ -508,6 +551,7 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
                   target={b.names}
                   showTarget={needsTarget}
                   create={transfer && create}
+                  replace={transfer && !file && replace}
                   picked={picked}
                   setPicked={setSelection}
                   map={mapping}
@@ -681,7 +725,7 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
           <>
             <div className="dbt-controls">
               <strong>{t("dbTools.total", { tables: stage.plans.length, rows: stage.plans.reduce((sum, p) => sum + p.plan.rows, 0) })}</strong>
-              <span className="dbt-badge">{t(create ? "dbTools.create" : "dbTools.append")}</span>
+              <span className="dbt-badge">{t(`dbTools.${mode}`)}</span>
             </div>
             <div className="dbt-scroll">
               {stage.plans.map(({ pair, plan }, i) => (
@@ -692,9 +736,10 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
                     </strong>{" "}
                     · {t("dbTools.tableRows", { rows: plan.rows })} · {t(i < committed ? "dbTools.committed" : "dbTools.pending")}
                   </summary>
+                  {plan.drop && <Notice warning>{t("dbTools.dropNotice", { table: pair.target, rows: plan.discarded.toLocaleString() })}</Notice>}
                   {withData && <p>{plan.columns.join(", ")}</p>}
                   <pre className="dbt-sql">
-                    {[...plan.ddl, plan.query]
+                    {[plan.drop, ...plan.ddl, plan.query]
                       .filter(Boolean)
                       .map((s) => s + ";")
                       .join("\n")}
@@ -703,7 +748,8 @@ export default function DbToolsTab({ ownerId, info, start, visible, onDirty, onT
               ))}
             </div>
             {create && <Notice>{t("dbTools.ddlHint")}</Notice>}
-            {info.engine === "mysql" && create && <Notice warning>{t("dbTools.mysqlHint")}</Notice>}
+            {replace && <Notice>{t(info.engine === "mysql" ? "dbTools.replaceMysql" : "dbTools.replaceAtomic")}</Notice>}
+            {info.engine === "mysql" && mode === "create" && <Notice warning>{t("dbTools.mysqlHint")}</Notice>}
             {info.engine === "postgres" && !create && <Notice warning>{t("dbTools.postgresHint")}</Notice>}
             <div className="dbt-controls dbt-actions">
               <span>{t("dbTools.confirmDirection")}</span>
