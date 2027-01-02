@@ -26,6 +26,7 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 import { completeVars, lookupVar, type VarIndex } from "../../utils/apiVars";
+import { editorChrome } from "../editorChrome";
 import { VarCard } from "./VarInput";
 
 export type CodeLanguage = "json" | "javascript" | "xml" | "text" | "markdown" | "graphql";
@@ -46,8 +47,6 @@ const theme = EditorView.theme({
   "&": { height: "100%", fontSize: "12.5px", backgroundColor: "var(--api-editor-bg, var(--bg-canvas))", color: "var(--fg-primary)" },
   ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.5" },
   ".cm-content": { caretColor: "var(--fg-strong)" },
-  // drawSelection() paints the caret itself, black unless told otherwise.
-  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--fg-strong)" },
   ".cm-foldPlaceholder": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--fg-muted)", padding: "0 4px" },
   ".cm-gutters": { backgroundColor: "var(--api-gutter-bg, var(--bg-surface))", color: "var(--fg-muted)", borderRight: "1px solid var(--border-subtle)" },
   ".cm-activeLine": { backgroundColor: "var(--bg-hover)" },
@@ -56,7 +55,6 @@ const theme = EditorView.theme({
   ".cm-tooltip": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-strong)", color: "var(--fg-primary)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "#fff" },
   ".cm-placeholder": { color: "var(--fg-muted)" },
-  ".cm-panels": { backgroundColor: "var(--bg-panel)", color: "var(--fg-primary)" },
 });
 
 /** Marks `{{name}}` by what the name resolves to (classes in api.css). */
@@ -184,6 +182,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, languag
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         theme,
+        editorChrome,
         wrapSlot.current.of(wrap ? EditorView.lineWrapping : []),
         cmPlaceholder(placeholder ?? ""),
         langSlot.current.of(languageOf(language)),

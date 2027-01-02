@@ -12,6 +12,7 @@ import { json } from "@codemirror/lang-json";
 import { tags } from "@lezer/highlight";
 import { changeCase, runText, type CaseMode, type Range, type RunMode } from "../utils/dbEditorRun";
 import { backend } from "../services/backend";
+import { editorChrome } from "./editorChrome";
 import { sqlQuerySupport, type SqlQuery } from "./dbSqlQuery";
 
 export type EditorLanguage = "mysql" | "mariadb" | "postgres" | "sqlite" | "sqlserver" | "clickhouse" | "sql" | "json" | "mongo";
@@ -92,7 +93,6 @@ const theme = EditorView.theme({
   ".cm-tooltip": { backgroundColor: "var(--bg-elevated)", border: "1px solid var(--border-strong)", color: "var(--fg-primary)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "#fff" },
   ".cm-placeholder": { color: "var(--fg-muted)" },
-  ".cm-panels": { backgroundColor: "var(--bg-panel)", color: "var(--fg-primary)" },
 });
 
 /** The statement running or failing, marked in the text. */
@@ -213,6 +213,7 @@ export const DbSqlEditor: React.FC<DbSqlEditorProps> = ({
           indentWithTab,
         ]),
         theme,
+        editorChrome,
         markField,
         EditorView.lineWrapping,
         cmPlaceholder(placeholder ?? ""),
